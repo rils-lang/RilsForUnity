@@ -1,0 +1,21 @@
+{
+    "name": "RilsForUnity.Tests.Editor",
+    "rootNamespace": "RilsForUnity.Tests",
+    "references": [
+        "Rils.CSharp",
+        "RilsForUnity.Runtime",
+        "RilsForUnity.Editor",
+        "RilsGeneratedBindings"
+    ],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

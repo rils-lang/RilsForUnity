@@ -1,0 +1,86 @@
+using System.Linq;
+using System.Text;
+using NUnit.Framework;
+using Rils.Unity.Editor;
+using Rils.CSharp;
+using RilsForUnity.Generated;
+
+namespace RilsForUnity.Tests
+{
+    public sealed class UnityBindingScannerTests
+    {
+        [Test]
+        public void CoreModuleTypesAreClassifiedFromClrMetadata()
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingReport report = UnityApiBindingScanner.Scan(configuration);
+
+            CollectionAssert.Contains(report.assemblies, "UnityEngine.CoreModule");
+            UnityBindingTypeReport vector3 = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.Vector3");
+            Assert.That(vector3.rilsType, Is.EqualTo("unity_engine::Vector3"));
+            Assert.That(vector3.transport, Is.EqualTo("InlineValue"));
+            Assert.That(vector3.layout, Is.EqualTo("fields(f32,f32,f32)"));
+            Assert.That(vector3.byteLength, Is.EqualTo(12));
+
+            UnityBindingTypeReport gameObject = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.GameObject");
+            Assert.That(gameObject.transport, Is.EqualTo("HostHandle"));
+
+            UnityBindingSkipReport matrix = report.skippedTypes.Single(type =>
+                type.managedName == "UnityEngine.Matrix4x4");
+            StringAssert.Contains("16-byte ABI payload", matrix.reason);
+            Assert.That(report.generatedMembers.Count(member =>
+                member.rilsMember == "unity_engine::Vector3::new"), Is.GreaterThanOrEqualTo(2));
+            Assert.That(report.conflicts.Any(conflict =>
+                conflict.rilsMember == "unity_engine::Vector3::new"), Is.False);
+        }
+
+        [Test]
+        public void DetailedScanDrivesManifestAndStaticHandlerOutputs()
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
+
+            Assert.That(configuration.ManifestDirectory, Is.EqualTo(".rils/manifest"));
+            Assert.That(configuration.CSharpOutputDirectory,
+                Is.EqualTo("Assets/RilsGenerated/Bindings"));
+            Assert.That(scan.Members.Count(member =>
+                member.Report.rilsMember == "unity_engine::Vector3::new"), Is.EqualTo(2));
+
+            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilhm"];
+            Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILHOST\0"));
+            var sources = UnityBindingCSharpEmitter.Emit(scan);
+            string vector3 = sources["UnityEngine_Vector3Bindings.g.cs"];
+            StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32())", vector3);
+            StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32())", vector3);
+        }
+
+        [Test]
+        public void GeneratedOutputsAreCurrent()
+        {
+            Assert.DoesNotThrow(() => UnityBindingGenerator.Generate(check: true));
+        }
+
+        [Test]
+        public void GeneratedHandlersExecuteOverloadedConstructorFromRilsSource()
+        {
+            using var handles = new UnityObjectHandleTable();
+            using var runtime = new RilsRuntime();
+            using var hosts = new RilsHostRegistry(runtime);
+            RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
+            RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
+            hosts.Freeze();
+
+            using RilsModule module = runtime.Compile(@"
+                use unity_engine::*;
+                let value: unity_engine::Vector3 = Vector3::new(3.0f32, 4.0f32);
+                value.magnitude()
+            ", "generated-vector3-overload.rils");
+            using RilsInstance instance = module.CreateInstance();
+            Assert.That(instance.Execute().AsF32(), Is.EqualTo(5.0F));
+        }
+    }
+}

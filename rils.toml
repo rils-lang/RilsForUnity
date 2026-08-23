@@ -1,7 +1,8 @@
 [project]
-name = "rils_for_unity_tests"
+name = "rils_for_unity_validation"
 script_paths = ["Assets/RilsTests"]
 
-[dependencies.rils_for_unity]
-path = "Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
-prelude = true
+[unity.bindings]
+assemblies = ["UnityEngine.CoreModule"]
+manifest_dir = ".rils/manifest"
+csharp_output = "Assets/RilsGenerated/Bindings"

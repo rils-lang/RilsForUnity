@@ -8,24 +8,41 @@ pub struct LifecycleBehaviour {
 
 impl RilsBehaviour for LifecycleBehaviour {
     fn awake(&mut self, go: GameObject) {
-        go.is_valid();
-        let transform = go.transform();
-        transform.position_x();
-        transform.position_y();
-        transform.position_z();
+        go.active_self();
+        let mut transform = go.transform();
+
+        // Exercise generated Host Manifest v4 overloads and inline values from
+        // real Rils source. The
+        // Play Mode restores the scene after exit, so the assigned position
+        // also remains externally observable while this validation is running.
+        let expected = Vector3::new(1.25f32, -2.5f32, 3.75f32);
+        transform.set_local_position(expected);
+        let actual: unity_engine::Vector3 = transform.local_position();
+        assert!(actual.x() == 1.25f32, "Vector3.x did not round-trip");
+        assert!(actual.y() == -2.5f32, "Vector3.y did not round-trip");
+        assert!(actual.z() == 3.75f32, "Vector3.z did not round-trip");
+        let planar: unity_engine::Vector2 = Vector2::new(3.0f32, 4.0f32);
+        assert!(planar.magnitude() == 5.0f32, "Vector2 magnitude is incorrect");
+        let identity = Quaternion::identity();
+        assert!(identity.w() == 1.0f32,
+            "Quaternion identity is incorrect");
+        let tint: unity_engine::Color =
+            Color::new(0.1f32, 0.2f32, 0.3f32, 0.5f32);
+        assert!(tint.a() == 0.5f32,
+            "Color alpha did not round-trip");
         go.active_self();
     }
 
     fn start(&mut self, go: GameObject) {
-        go.is_valid();
+        go.active_self();
     }
 
     fn update(&mut self, go: GameObject, delta_seconds: f32) {
-        go.is_valid();
+        go.active_self();
         let _ = delta_seconds;
     }
 
     fn on_destroy(&mut self, go: GameObject) {
-        go.is_valid();
+        go.active_self();
     }
 }

@@ -37,6 +37,19 @@ namespace Rils.Unity.Editor
                         {
                             runtime.RegisterHostManifest(fragment);
                         }
+                        // Generated Unity manifests use one capability per configured
+                        // assembly.  The importer previously authorized only the
+                        // legacy hand-written catalog capabilities, so scripts could
+                        // resolve generated symbols but failed during bytecode
+                        // loading with an unauthorized-capability error.
+                        UnityBindingConfiguration configuration =
+                            UnityBindingConfiguration.LoadProjectConfiguration();
+                        foreach (string assembly in configuration.Assemblies)
+                        {
+                            runtime.AllowCapability(
+                                "unity.generated." +
+                                UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
+                        }
                         UnityEngineBindingCatalog.AllowAllCapabilities(runtime);
                         runtime.FreezeHostRegistry();
                     }

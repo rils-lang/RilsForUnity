@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open or close the RilsForUnity Unity project on Windows."""
+"""Operate the RilsForUnity Unity project through stable Python commands."""
 
 from __future__ import annotations
 
@@ -341,6 +341,44 @@ def close_project(arguments: argparse.Namespace) -> int:
     )
 
 
+def generate_bindings(arguments: argparse.Namespace) -> int:
+    service = find_project_service()
+    if not service:
+        raise ToolError("RilsForUnity is not open or its Skills service is not ready.")
+
+    port, _health = service
+    status_path = PROJECT_DIR / ".rils" / "generated" / "unity-bindings-status.json"
+    if status_path.is_file():
+        status_path.unlink()
+    menu_path = "Rils/Check Generated Unity Bindings" if arguments.check else "Rils/Generate Unity Bindings"
+    try:
+        result = _request_json(
+            f"http://127.0.0.1:{port}/skill/editor_execute_menu",
+            {"menuPath": menu_path},
+            timeout=180.0,
+        )
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        raise ToolError(f"Could not generate Unity bindings: {error}") from error
+    if not isinstance(result, dict) or result.get("status") != "success":
+        raise ToolError(f"Unity binding generation failed: {result!r}")
+
+    if not status_path.is_file():
+        raise ToolError(f"Unity did not produce the expected command status: {status_path}")
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ToolError(f"Could not read Unity binding command status: {error}") from error
+    if not isinstance(status, dict) or not status.get("success"):
+        raise ToolError(str(status.get("message") or "Unity binding generation failed"))
+
+    report_path = PROJECT_DIR / ".rils" / "generated" / "unity-bindings-report.json"
+    if not report_path.is_file():
+        raise ToolError(f"Unity did not produce the expected report: {report_path}")
+    action = "Checked" if arguments.check else "Generated"
+    print(f"{action} Unity bindings; diagnostic report: {report_path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -354,6 +392,14 @@ def build_parser() -> argparse.ArgumentParser:
     close_parser = subparsers.add_parser("close", help="Close the matching Unity Editor normally")
     close_parser.add_argument("--timeout", type=float, default=30.0, help="Editor shutdown timeout in seconds")
     close_parser.set_defaults(handler=close_project)
+
+    bindings_parser = subparsers.add_parser(
+        "bindings", help="Generate manifests and static C# handlers for configured Unity assemblies"
+    )
+    bindings_parser.add_argument(
+        "--check", action="store_true", help="Fail when generated bindings are out of date"
+    )
+    bindings_parser.set_defaults(handler=generate_bindings)
     return parser
 
 

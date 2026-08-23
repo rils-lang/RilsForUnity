@@ -57,9 +57,11 @@ namespace RilsForUnity
         private static UnityHostBindingModule[] CreateModules()
         {
             UnityHostBindingModule[] objects = UnityObjectHostBindings.CreateModules();
-            var modules = new UnityHostBindingModule[objects.Length + 1];
+            UnityHostBindingModule[] values = UnityEngineValueBindings.CreateModules();
+            var modules = new UnityHostBindingModule[objects.Length + values.Length + 1];
             Array.Copy(objects, modules, objects.Length);
-            modules[objects.Length] = UnityEngineTimeBindings.CreateModule();
+            Array.Copy(values, 0, modules, objects.Length, values.Length);
+            modules[objects.Length + values.Length] = UnityEngineTimeBindings.CreateModule();
             return modules;
         }
     }

@@ -20,6 +20,8 @@ The Python entry point is also available directly:
 ```powershell
 python Tools/rils_for_unity.py open
 python Tools/rils_for_unity.py close
+python Tools/rils_for_unity.py bindings
+python Tools/rils_for_unity.py bindings --check
 ```
 
 Use `open --unity D:\path\to\Unity.exe` to replace the saved path. The selected editor version must
@@ -28,11 +30,18 @@ start with `2022.3.62f3`; Unity China builds such as `2022.3.62f3c1` are support
 Closing uses the running Skills service first and falls back to sending `WM_CLOSE` to the Unity
 window for this project. Unity can still show its normal confirmation dialog for unsaved changes.
 
+`bindings` requires the project and Skills service to be open. It invokes the package generator
+against the assemblies selected in `rils.toml`, writes Manifest fragments to `.rils/manifest/unity/`,
+and writes direct C# handlers to `Assets/RilsGenerated/Bindings/`. `--check` fails when either output is
+stale. The diagnostic report and command status stay under ignored `.rils/generated/`; generated C#
+sources are reproducible project source and may be committed with their `.meta` files.
+
 ## Maintenance
 
 - Implement reusable behavior in Python; keep `.bat` files as thin user-facing wrappers.
 - Store machine-specific settings and other local state under `Tools/.local/`. This directory is
   ignored by Git.
-- Do not commit `__pycache__`, generated files, or locally selected Unity paths.
+- Do not commit `__pycache__`, `.rils` output, or locally selected Unity paths. Generated C# handlers
+  under `Assets/RilsGenerated` are the exception and are verified with `bindings --check`.
 - Document each new tool here, including its purpose, invocation, prerequisites, and any generated
   or cached files.

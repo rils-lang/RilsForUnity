@@ -1,0 +1,429 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+
+namespace Rils.Unity.Editor
+{
+    internal static class UnityBindingCSharpEmitter
+    {
+        internal static IReadOnlyDictionary<string, string> Emit(UnityBindingScan scan)
+        {
+            var output = new SortedDictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["RilsGeneratedBindings.asmdef"] = Asmdef(),
+                ["RilsGeneratedBindingCatalog.g.cs"] = Catalog(scan),
+            };
+            Dictionary<Type, UnityBindingMember[]> membersByType = scan.Members
+                .GroupBy(member => member.Member.DeclaringType!)
+                .ToDictionary(group => group.Key, group => group.ToArray());
+            foreach (Type type in scan.Types
+                         .Where(pair => pair.Value.transport == "InlineValue" || membersByType.ContainsKey(pair.Key))
+                         .Select(pair => pair.Key)
+                         .OrderBy(ManagedTypeName, StringComparer.Ordinal))
+            {
+                output[ClassName(type) + ".g.cs"] = TypeBindings(
+                    type,
+                    scan.Types[type],
+                    membersByType.TryGetValue(type, out UnityBindingMember[]? members)
+                        ? members
+                        : Array.Empty<UnityBindingMember>(),
+                    scan.Types);
+            }
+            return output;
+        }
+
+        private static string Asmdef() =>
+            "{\n" +
+            "    \"name\": \"RilsGeneratedBindings\",\n" +
+            "    \"rootNamespace\": \"RilsForUnity.Generated\",\n" +
+            "    \"references\": [\"Rils.CSharp\", \"RilsForUnity.Runtime\"],\n" +
+            "    \"autoReferenced\": true,\n" +
+            "    \"noEngineReferences\": false\n" +
+            "}\n";
+
+        private static string Catalog(UnityBindingScan scan)
+        {
+            var source = Header();
+            source.AppendLine("    public static class RilsGeneratedBindingCatalog");
+            source.AppendLine("    {");
+            source.AppendLine("        [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.BeforeSceneLoad)]");
+            source.AppendLine("        private static void Install() => UnityGeneratedBindingRegistry.Install(");
+            source.AppendLine("            \"rils.unity.generated\", RegisterAll, AllowAllCapabilities);");
+            source.AppendLine();
+            source.AppendLine("        public static void RegisterAll(RilsHostRegistry registry, UnityObjectHandleTable handles)");
+            source.AppendLine("        {");
+            source.AppendLine("            if (registry == null) throw new ArgumentNullException(nameof(registry));");
+            source.AppendLine("            if (handles == null) throw new ArgumentNullException(nameof(handles));");
+            foreach (UnityBindingTypeReport type in scan.Types
+                         .Where(pair => pair.Value.transport != "StaticModule")
+                         .OrderBy(pair => UnityBindingManifestEmitter.InheritanceDepth(pair.Key))
+                         .ThenBy(pair => pair.Value.rilsType, StringComparer.Ordinal)
+                         .Select(pair => pair.Value))
+            {
+                source.Append("            registry.Register(")
+                    .Append(TypeDescriptorExpression(type)).AppendLine(");");
+            }
+            foreach (Type type in scan.Members.Select(member => member.Member.DeclaringType!)
+                         .Distinct().OrderBy(ManagedTypeName, StringComparer.Ordinal))
+            {
+                source.Append("            ").Append(ClassName(type))
+                    .AppendLine(".Register(registry, handles);");
+            }
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        public static void AllowAllCapabilities(RilsHostRegistry registry)");
+            source.AppendLine("        {");
+            foreach (string capability in scan.Members
+                         .Select(Capability).Distinct(StringComparer.Ordinal)
+                         .OrderBy(value => value, StringComparer.Ordinal))
+            {
+                source.Append("            registry.AllowCapability(\"")
+                    .Append(Escape(capability)).AppendLine("\");");
+            }
+            source.AppendLine("        }");
+            source.AppendLine("    }");
+            source.AppendLine();
+            source.AppendLine("    internal static class RilsGeneratedBindingSupport");
+            source.AppendLine("    {");
+            source.AppendLine("        internal static T Resolve<T>(UnityObjectHandleTable handles, RilsValue value) where T : UnityEngine.Object");
+            source.AppendLine("        {");
+            source.AppendLine("            if (!handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target) || target == null)");
+            source.AppendLine("                throw new InvalidOperationException($\"Rils host handle does not reference a live {typeof(T).FullName}.\");");
+            source.AppendLine("            return target;");
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        internal static RilsValue Box(UnityObjectHandleTable handles, UnityEngine.Object value)");
+            source.AppendLine("        {");
+            source.AppendLine("            if (value == null) throw new InvalidOperationException(\"Unity API returned null where a host handle was required.\");");
+            source.AppendLine("            return RilsValue.From(handles.Acquire(value));");
+            source.AppendLine("        }");
+            source.AppendLine("    }");
+            source.AppendLine("}");
+            return source.ToString();
+        }
+
+        private static string TypeBindings(
+            Type managedType,
+            UnityBindingTypeReport owner,
+            IReadOnlyList<UnityBindingMember> members,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            var source = Header();
+            string className = ClassName(managedType);
+            source.Append("    internal static class ").AppendLine(className);
+            source.AppendLine("    {");
+            source.AppendLine("        internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)");
+            source.AppendLine("        {");
+            foreach (UnityBindingMember member in members)
+            {
+                source.AppendLine("            registry.Register(new RilsHostFunction(");
+                source.Append("                ").Append(DescriptorExpression(member, types)).AppendLine(",");
+                source.AppendLine("                arguments =>");
+                source.AppendLine("                {");
+                AppendInvocation(source, member, types);
+                source.AppendLine("                }));");
+            }
+            source.AppendLine("        }");
+            if (owner.transport == "InlineValue") AppendInlineTransport(source, managedType);
+            source.AppendLine("    }");
+            source.AppendLine("}");
+            return source.ToString();
+        }
+
+        private static void AppendInvocation(
+            StringBuilder source,
+            UnityBindingMember binding,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            int argumentIndex = 0;
+            string? receiver = null;
+            bool isStatic = IsStatic(binding);
+            if (!isStatic && binding.Accessor != UnityBindingAccessor.Constructor)
+            {
+                receiver = ReadValue(binding.Member.DeclaringType!, argumentIndex++, types);
+                source.Append("                    ").Append(ManagedTypeName(binding.Member.DeclaringType!))
+                    .Append(" receiver = ").Append(receiver).AppendLine(";");
+                receiver = "receiver";
+            }
+
+            string invocation;
+            Type returnType;
+            switch (binding.Accessor)
+            {
+                case UnityBindingAccessor.Constructor:
+                    var constructor = (ConstructorInfo)binding.Member;
+                    invocation = "new " + ManagedTypeName(constructor.DeclaringType!) + "(" +
+                                 Arguments(constructor.GetParameters(), ref argumentIndex, types) + ")";
+                    returnType = constructor.DeclaringType!;
+                    break;
+                case UnityBindingAccessor.Method:
+                    var method = (MethodInfo)binding.Member;
+                    string target = method.IsStatic ? ManagedTypeName(method.DeclaringType!) : receiver!;
+                    invocation = target + ".@" + method.Name + "(" +
+                                 Arguments(method.GetParameters(), ref argumentIndex, types) + ")";
+                    returnType = method.ReturnType;
+                    break;
+                case UnityBindingAccessor.FieldGet:
+                    var getField = (FieldInfo)binding.Member;
+                    invocation = (getField.IsStatic ? ManagedTypeName(getField.DeclaringType!) : receiver!) +
+                                 ".@" + getField.Name;
+                    returnType = getField.FieldType;
+                    break;
+                case UnityBindingAccessor.FieldSet:
+                    var setField = (FieldInfo)binding.Member;
+                    invocation = (setField.IsStatic ? ManagedTypeName(setField.DeclaringType!) : receiver!) +
+                                 ".@" + setField.Name + " = " +
+                                 ReadValue(setField.FieldType, argumentIndex, types);
+                    returnType = typeof(void);
+                    break;
+                case UnityBindingAccessor.PropertyGet:
+                    var getProperty = (PropertyInfo)binding.Member;
+                    invocation = (getProperty.GetMethod!.IsStatic
+                                     ? ManagedTypeName(getProperty.DeclaringType!)
+                                     : receiver!) + ".@" + getProperty.Name;
+                    returnType = getProperty.PropertyType;
+                    break;
+                case UnityBindingAccessor.PropertySet:
+                    var setProperty = (PropertyInfo)binding.Member;
+                    invocation = (setProperty.SetMethod!.IsStatic
+                                     ? ManagedTypeName(setProperty.DeclaringType!)
+                                     : receiver!) + ".@" + setProperty.Name + " = " +
+                                 ReadValue(setProperty.PropertyType, argumentIndex, types);
+                    returnType = typeof(void);
+                    break;
+                default: throw new InvalidOperationException("Unsupported binding accessor.");
+            }
+
+            if (returnType == typeof(void))
+            {
+                source.Append("                    ").Append(invocation).AppendLine(";");
+                source.AppendLine("                    return RilsValue.Unit;");
+            }
+            else
+            {
+                source.Append("                    return ").Append(WriteValue(returnType, invocation, types))
+                    .AppendLine(";");
+            }
+        }
+
+        private static string Arguments(
+            IReadOnlyList<ParameterInfo> parameters,
+            ref int argumentIndex,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            var values = new string[parameters.Count];
+            for (int index = 0; index < parameters.Count; index++)
+                values[index] = ReadValue(parameters[index].ParameterType, argumentIndex++, types);
+            return string.Join(", ", values);
+        }
+
+        private static string ReadValue(
+            Type type,
+            int index,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            string value = $"arguments[{index}]";
+            if (type == typeof(bool)) return value + ".AsBool()";
+            if (type == typeof(sbyte)) return value + ".AsI8()";
+            if (type == typeof(short)) return value + ".AsI16()";
+            if (type == typeof(int)) return value + ".AsI32()";
+            if (type == typeof(long)) return value + ".AsI64()";
+            if (type == typeof(byte)) return value + ".AsU8()";
+            if (type == typeof(ushort)) return value + ".AsU16()";
+            if (type == typeof(uint)) return value + ".AsU32()";
+            if (type == typeof(ulong)) return value + ".AsU64()";
+            if (type == typeof(float)) return value + ".AsF32()";
+            if (type == typeof(double)) return value + ".AsF64()";
+            UnityBindingTypeReport mapped = types[type];
+            return mapped.transport == "InlineValue"
+                ? ClassName(type) + ".Read(" + value + ")"
+                : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(type) + ">(handles, " + value + ")";
+        }
+
+        private static string WriteValue(
+            Type type,
+            string expression,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            if (type == typeof(bool) || type == typeof(sbyte) || type == typeof(short) ||
+                type == typeof(int) || type == typeof(long) || type == typeof(byte) ||
+                type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong) ||
+                type == typeof(float) || type == typeof(double))
+                return "RilsValue.From(" + expression + ")";
+            UnityBindingTypeReport mapped = types[type];
+            return mapped.transport == "InlineValue"
+                ? ClassName(type) + ".Write(" + expression + ")"
+                : "RilsGeneratedBindingSupport.Box(handles, " + expression + ")";
+        }
+
+        private static void AppendInlineTransport(StringBuilder source, Type type)
+        {
+            source.AppendLine();
+            source.Append("        internal static ").Append(ManagedTypeName(type))
+                .AppendLine(" Read(RilsValue value)");
+            source.AppendLine("        {");
+            source.AppendLine("            var reader = new RilsInlineValueReader(value.AsInlineValue());");
+            source.Append("            var result = new ").Append(ManagedTypeName(type)).AppendLine("();");
+            foreach (FlattenedField field in FlattenFields(type))
+            {
+                source.Append("            result.").Append(field.Path)
+                    .Append(" = reader.").Append(ReadMethod(field.Type)).AppendLine("();");
+            }
+            source.AppendLine("            return result;");
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.Append("        internal static RilsValue Write(").Append(ManagedTypeName(type))
+                .AppendLine(" value)");
+            source.AppendLine("        {");
+            source.AppendLine("            var writer = new RilsInlineValueWriter();");
+            foreach (FlattenedField field in FlattenFields(type))
+            {
+                source.Append("            writer.").Append(WriteMethod(field.Type)).Append("(value.")
+                    .Append(field.Path).AppendLine(");");
+            }
+            source.AppendLine("            return RilsValue.From(writer.Build());");
+            source.AppendLine("        }");
+        }
+
+        private static IEnumerable<FlattenedField> FlattenFields(Type type) =>
+            FlattenFields(type, string.Empty);
+
+        private static IEnumerable<FlattenedField> FlattenFields(Type type, string prefix)
+        {
+            foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance)
+                         .OrderBy(field => field.MetadataToken))
+            {
+                string path = prefix + "@" + field.Name;
+                if (ScalarSuffix(field.FieldType) != null)
+                    yield return new FlattenedField(path, field.FieldType);
+                else
+                {
+                    foreach (FlattenedField nested in FlattenFields(field.FieldType, path + "."))
+                        yield return nested;
+                }
+            }
+        }
+
+        private sealed class FlattenedField
+        {
+            internal FlattenedField(string path, Type type)
+            {
+                Path = path;
+                Type = type;
+            }
+            internal string Path { get; }
+            internal Type Type { get; }
+        }
+
+        private static string ReadMethod(Type type) => "Read" + ScalarSuffix(type);
+        private static string WriteMethod(Type type) => "Write" + ScalarSuffix(type);
+
+        private static string? ScalarSuffix(Type type)
+        {
+            if (type == typeof(bool)) return "Bool";
+            if (type == typeof(sbyte)) return "I8";
+            if (type == typeof(short)) return "I16";
+            if (type == typeof(int)) return "I32";
+            if (type == typeof(long)) return "I64";
+            if (type == typeof(byte)) return "U8";
+            if (type == typeof(ushort)) return "U16";
+            if (type == typeof(uint)) return "U32";
+            if (type == typeof(ulong)) return "U64";
+            if (type == typeof(float)) return "F32";
+            if (type == typeof(double)) return "F64";
+            return null;
+        }
+
+        private static string DescriptorExpression(
+            UnityBindingMember member,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            string canonical = member.Report.assembly + ":" + member.Report.managedMember;
+            string parameters = string.Join(", ",
+                UnityBindingManifestEmitter.SplitParameters(member.Report.mappedParameters)
+                    .Select(type => ParameterExpression(type, types)));
+            return "new RilsHostFunctionDescriptor(" +
+                   "RilsHostStableId.FromCanonicalName(\"" + Escape(canonical) + "\"), " +
+                   "\"" + Escape(member.Report.rilsMember) + "\", " +
+                   "\"" + Escape(Capability(member)) + "\", " +
+                   ParameterExpression(member.Report.mappedReturn, types) + ", " +
+                   "new RilsHostParameter[] { " + parameters + " }, " +
+                   "receiver: RilsHostReceiver." + UnityBindingManifestEmitter.Receiver(member) + ", " +
+                   "managedMemberName: \"" + Escape(canonical) + "\")";
+        }
+
+        private static string TypeDescriptorExpression(UnityBindingTypeReport type)
+        {
+            if (type.transport == "HostHandle")
+            {
+                return "new RilsHostTypeDescriptor(\"" + Escape(type.rilsType) + "\"" +
+                       (string.IsNullOrEmpty(type.baseRilsType)
+                           ? ")"
+                           : ", \"" + Escape(type.baseRilsType) + "\")");
+            }
+            string fields = type.layout.Substring("fields(".Length,
+                type.layout.Length - "fields(".Length - 1);
+            string values = string.Join(", ", fields.Split(',').Select(field =>
+                "RilsHostValueFieldType." + char.ToUpperInvariant(field[0]) + field.Substring(1)));
+            return "RilsHostTypeDescriptor.InlineValue(\"" + Escape(type.rilsType) +
+                   "\", RilsHostValueLayout.FromFields(" + values + "))";
+        }
+
+        private static string ParameterExpression(
+            string name,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            var tags = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",
+                ["i32"] = "I32", ["i64"] = "I64", ["u8"] = "U8", ["u16"] = "U16",
+                ["u32"] = "U32", ["u64"] = "U64", ["f32"] = "F32", ["f64"] = "F64",
+            };
+            if (tags.TryGetValue(name, out string tag))
+                return "new RilsHostParameter(RilsValueTag." + tag + ")";
+            UnityBindingTypeReport type = types.Values.Single(candidate => candidate.rilsType == name);
+            return type.transport == "InlineValue"
+                ? "RilsHostParameter.NamedValue(\"" + Escape(name) + "\")"
+                : "RilsHostParameter.NamedHandle(\"" + Escape(name) + "\")";
+        }
+
+        private static bool IsStatic(UnityBindingMember member)
+        {
+            if (member.Member is MethodBase method) return method.IsStatic;
+            if (member.Member is FieldInfo field) return field.IsStatic;
+            if (member.Member is PropertyInfo property)
+                return (property.GetMethod ?? property.SetMethod)!.IsStatic;
+            return false;
+        }
+
+        private static string Capability(UnityBindingMember member) =>
+            "unity.generated." + UnityBindingManifestEmitter.SafeFileName(member.Report.assembly)
+                .ToLowerInvariant();
+
+        private static StringBuilder Header()
+        {
+            var source = new StringBuilder();
+            source.AppendLine("// <auto-generated by RilsForUnity />");
+            source.AppendLine("#nullable enable");
+            source.AppendLine("using System;");
+            source.AppendLine("using Rils.CSharp;");
+            source.AppendLine("using RilsForUnity;");
+            source.AppendLine();
+            source.AppendLine("namespace RilsForUnity.Generated");
+            source.AppendLine("{");
+            return source;
+        }
+
+        private static string ManagedTypeName(Type type) =>
+            "global::" + (type.FullName ?? type.Name).Replace('+', '.');
+
+        private static string ClassName(Type type) =>
+            UnityBindingManifestEmitter.SafeFileName(type.FullName ?? type.Name) + "Bindings";
+
+        private static string Escape(string value) =>
+            value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    }
+}

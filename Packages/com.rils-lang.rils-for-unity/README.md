@@ -6,7 +6,8 @@ This package integrates the Rils runtime with Unity 2022.3 LTS and later in the
 - the host-neutral `Rils.CSharp` facade and native plugin location;
 - a synchronous scalar host bridge for the first C# ↔ Rils interop prototype;
 - a session-bound `UnityObjectHandleTable` for Unity-side opaque object identity;
-- descriptor-backed `unity_engine` object, component, transform, and time host modules;
+- descriptor-backed `unity_engine` object, game object, component, behaviour, transform, and time
+  host modules;
 - a `ScriptedImporter` for `.rils` source assets;
 - `RilsScriptAsset` for each imported source and `RilsEntryAsset` sub-assets for each detected
   `RilsBehaviour` implementation;
@@ -37,10 +38,16 @@ basic object validity/identity queries:
 - C# calls a public Rils function;
 - Rils calls a registered scalar C# host function.
 
+`Assets/Scenes/Lifecycle.unity` provides the script-side value transport validation. Its imported
+`Assets/RilsTests/Lifecycle/Lifecycle.rils` entry constructs `Vector2`, `Vector3`, `Quaternion`, and
+`Color` values, invokes their Rils-visible methods, and round-trips a Transform local position. Enter
+Play Mode with that scene open; any failed boundary assertion is reported by `RilsBehaviour` as an
+execution error, and the temporary `(1.25, -2.5, 3.75)` position is visible until Play Mode exits.
+
 Host registration must be completed before freezing the registry, and calls
 must stay on the thread that created the `RilsRuntime` (the Unity main thread
-in normal use). Primitive values and session-bound Unity object handles are
-supported; string, collection, and value-struct transports remain future work.
+in normal use). Primitive values, session-bound Unity object handles, and fixed-layout Unity values
+are supported; string and collection transports remain future work.
 
 ## RilsForUnity project dependency
 
@@ -89,30 +96,65 @@ Rils value for the component lifetime, and invoked through `RilsBehaviour` trait
 The first UnityEngine binding catalog is available through these modules:
 
 - `unity_engine::object`: validity and instance ID checks.
-- `unity_engine::game_object`: active-state queries, activation changes, and `Transform` lookup.
-- `unity_engine::transform`: position component queries and position updates.
-- `unity_engine::component`: lookup of the owning `GameObject`.
-- `unity_engine::time`: delta time, fixed delta time, elapsed time, and frame count.
+- `unity_engine::game_object`: hierarchy/self active state, activation, layer/static state, and
+  `Transform` lookup.
+- `unity_engine::component`: lookup of the owning `GameObject` and `Transform`.
+- `unity_engine::behaviour`: enabled and active/enabled state for `Behaviour`-derived components.
+- `unity_engine::transform`: `Vector3` world/local position, local scale, and Euler-angle getters and
+  setters, with scalar coordinate getters retained for convenient inspection.
+- `unity_engine::Vector2` / `Vector3`: constructors, components, magnitude, squared magnitude, and
+  normalized values.
+- `unity_engine::Quaternion`: identity, Euler construction, and components.
+- `unity_engine::Color`: RGB/RGBA construction and components.
+- `unity_engine::time`: scaled/unscaled frame deltas and clocks, time scale, maximum delta time,
+  frame counters, and fixed-step state.
 
 Each catalog module owns immutable function descriptors with deterministic IDs and separate static
 handlers. The Editor serializes descriptors without executing handlers; the Player binds those same
-descriptors to direct C# calls, keeping the path AOT/IL2CPP friendly. Host Manifest v2 declares
-`unity_engine::Object`, `Component : Object`, `GameObject : Object`, and
-`Transform : Component`. Rils and the Analyzer retain these logical types and inherited methods,
-while C ABI version 4 transports their values as opaque `HostHandle` records. String, value-struct,
-collection, enum, constant, and general project API exports require later work.
+descriptors to direct C# calls, keeping the path AOT/IL2CPP friendly. Host Manifest v4 declares
+`unity_engine::Object`, `Component : Object`, `Behaviour : Component`,
+`MonoBehaviour : Behaviour`, `GameObject : Object`, and `Transform : Component`. Rils and the
+Analyzer retain these logical types and inherited methods, while C ABI version 5 transports their
+values as opaque `HostHandle` records. `Vector2`, `Vector3`, `Quaternion`, and `Color` are copied as
+explicit little-endian `fields(f32,...)` inline payloads rather than managed struct memory.
+String, collection, enum, constant, and general project API exports require later work.
+
+Unity binding discovery is configured by assembly only in the project `rils.toml`:
+
+```toml
+[unity.bindings]
+assemblies = ["UnityEngine.CoreModule"]
+manifest_dir = ".rils/manifest"
+csharp_output = "Assets/RilsGenerated/Bindings"
+```
+
+`Rils > Generate Unity Bindings` scans the assemblies loaded by the current Editor. CLR namespaces
+become snake_case Rils module paths, `UnityEngine.Object` subclasses use `HostHandle`, and eligible
+structs are classified from their public instance fields into a canonical `fields(...)` layout.
+Distinct mapped overload signatures retain one Rils member name. Unsupported types and members,
+`ref/out/in`, generics, payload overflows, and overloads that collapse to the same mapped parameter
+signature are written to `.rils/generated/unity-bindings-report.json`. The same IR writes binary fragments to
+`.rils/manifest/unity/` and direct, AOT-safe C# handlers to `Assets/RilsGenerated/Bindings/`.
+
+Scripts can glob-import the catalog and use Unity type names directly:
+
+```rils
+use unity_engine::*;
+
+let position = Vector3::new(1.0f32, 2.0f32, 3.0f32);
+let tint = Color::new(1.0f32, 0.5f32, 0.25f32, 1.0f32);
+```
 
 ## Host manifests
 
-When the Editor loads, RilsForUnity synchronizes one fragment per catalog module under
-`.rils/manifest/unity-engine/`. Missing, damaged, outdated, and stale owned fragments are updated
-atomically and `.rils` assets are reimported automatically. `Rils > Generate Unity Host Manifest`
-remains available as an explicit force-regenerate command. Project modules can add independent
-`.rilhm` fragments outside the owned `unity-engine` directory. Player builds do not need the project
-source directory; generated manifest files are ignored by the integration repository.
+`Rils > Generate Unity Bindings` writes one fragment per configured assembly under
+`.rils/manifest/unity/` and project-local static handlers under `Assets/RilsGenerated/Bindings/`.
+`Rils > Check Generated Unity Bindings` verifies both outputs without modifying them. Other tools can add
+independent `.rilhm` fragments outside the owned `unity` directory. Player builds do not need the project
+manifest directory; generated manifest files are ignored, while generated C# participates in the Unity build.
 
-The runtime can still load v1 fragments, but every fragment generated by this package uses Host
-Manifest v2. Regeneration is therefore also the migration path for stale v1 built-in fragments.
+The runtime can still load v1/v2 fragments, but every fragment generated by this package uses Host
+Manifest v4. Regeneration is therefore also the migration path for stale built-in fragments.
 
 ## Rils library artifacts
 

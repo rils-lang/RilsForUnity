@@ -2,6 +2,25 @@
 
 ## [0.1.0] - Unreleased
 
+- Upgraded generated host fragments to Host Manifest v4 and the bundled facade to C ABI version 5;
+  distinct mapped overload signatures now keep the same Rils member name.
+  Added fixed-layout inline transport for `Vector2`, `Vector3`, `Quaternion`, and `Color`; Transform
+  vector properties now use logical `Vector3` values instead of flattened setter arguments.
+- Added `unity_engine::Vector2`, `Vector3`, `Quaternion`, and `Color` modules with constructors,
+  component access, and common vector properties.
+- Rils scripts can now use associated Unity value functions through `use unity_engine::*;`, for
+  example `Vector3::new(...)`, without spelling the full host path.
+- Added assembly-driven Unity API discovery from `[unity.bindings].assemblies` in `rils.toml`.
+  Namespaces and CLR type categories are mapped automatically, eligible structs receive canonical
+  field layouts, and unsupported signatures or mapped overload collisions are written to a generated report.
+- Added deterministic generation of `.rils/manifest/unity/*.rilhm` and project-local direct C# handlers
+  under `Assets/RilsGenerated/Bindings`, including an automatic Player registration bridge and `--check`.
+- Extended the checked-in `Lifecycle.rils` Play Mode scenario with script-side assertions for all
+  inline value layouts and a restoring Transform `Vector3` round trip.
+- Expanded the shared `unity_engine` Binding Catalog with `Behaviour` / `MonoBehaviour` host types,
+  GameObject hierarchy and layer/static state, Component Transform lookup, scalar world/local
+  Transform accessors, and scaled/unscaled Time controls. Editor manifests and Player handlers
+  continue to consume the same descriptors.
 - Upgraded generated Unity host fragments to Host Manifest v2 and the bundled native facade to
   C ABI version 4. The binding catalog now declares `Object`, `Component`, `GameObject`, and
   `Transform` as named host types with Unity inheritance while retaining `HostHandle` transport.

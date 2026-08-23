@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace Rils.Unity.Editor
+{
+    [Serializable]
+    internal sealed class UnityBindingReport
+    {
+        public string unityVersion = string.Empty;
+        public List<string> assemblies = new List<string>();
+        public List<UnityBindingTypeReport> generatedTypes = new List<UnityBindingTypeReport>();
+        public List<UnityBindingSkipReport> skippedTypes = new List<UnityBindingSkipReport>();
+        public List<UnityBindingMemberReport> generatedMembers = new List<UnityBindingMemberReport>();
+        public List<UnityBindingSkipReport> skippedMembers = new List<UnityBindingSkipReport>();
+        public List<UnityBindingConflictReport> conflicts = new List<UnityBindingConflictReport>();
+    }
+
+    [Serializable]
+    internal sealed class UnityBindingTypeReport
+    {
+        public string assembly = string.Empty;
+        public string managedType = string.Empty;
+        public string rilsType = string.Empty;
+        public string baseRilsType = string.Empty;
+        public string transport = string.Empty;
+        public string layout = string.Empty;
+        public int byteLength;
+    }
+
+    internal enum UnityBindingAccessor
+    {
+        Constructor,
+        Method,
+        FieldGet,
+        FieldSet,
+        PropertyGet,
+        PropertySet,
+    }
+
+    internal sealed class UnityBindingMember
+    {
+        internal UnityBindingMember(
+            UnityBindingMemberReport report,
+            MemberInfo member,
+            UnityBindingAccessor accessor,
+            UnityBindingTypeReport owner)
+        {
+            Report = report;
+            Member = member;
+            Accessor = accessor;
+            Owner = owner;
+        }
+
+        internal UnityBindingMemberReport Report { get; }
+        internal MemberInfo Member { get; }
+        internal UnityBindingAccessor Accessor { get; }
+        internal UnityBindingTypeReport Owner { get; }
+    }
+
+    internal sealed class UnityBindingScan
+    {
+        internal UnityBindingScan(
+            UnityBindingReport report,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            IReadOnlyList<UnityBindingMember> members)
+        {
+            Report = report;
+            Types = types;
+            Members = members;
+        }
+
+        internal UnityBindingReport Report { get; }
+        internal IReadOnlyDictionary<Type, UnityBindingTypeReport> Types { get; }
+        internal IReadOnlyList<UnityBindingMember> Members { get; }
+    }
+
+    [Serializable]
+    internal sealed class UnityBindingMemberReport
+    {
+        public string assembly = string.Empty;
+        public string managedMember = string.Empty;
+        public string rilsMember = string.Empty;
+        public string mappedParameters = string.Empty;
+        public string mappedReturn = string.Empty;
+    }
+
+    [Serializable]
+    internal sealed class UnityBindingSkipReport
+    {
+        public string assembly = string.Empty;
+        public string managedName = string.Empty;
+        public string reason = string.Empty;
+    }
+
+    [Serializable]
+    internal sealed class UnityBindingConflictReport
+    {
+        public string rilsMember = string.Empty;
+        public string mappedParameters = string.Empty;
+        public List<string> managedMembers = new List<string>();
+    }
+}

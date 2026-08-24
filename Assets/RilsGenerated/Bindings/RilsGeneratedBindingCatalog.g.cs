@@ -10,7 +10,7 @@ namespace RilsForUnity.Generated
     {
         [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Install() => UnityGeneratedBindingRegistry.Install(
-            "rils.unity.generated", RegisterAll, AllowAllCapabilities);
+            "rils.unity.generated", RegisterAll, AllowAllCapabilities, TryFormat);
 
         public static void RegisterAll(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
@@ -96,26 +96,35 @@ namespace RilsForUnity.Generated
             Unity_IO_LowLevel_Unsafe_AsyncReadManagerMetricsBindings.Register(registry, handles);
             Unity_Jobs_LowLevel_Unsafe_JobsUtilityBindings.Register(registry, handles);
             Unity_Profiling_LowLevel_Unsafe_ProfilerUnsafeUtilityBindings.Register(registry, handles);
+            UnityEngine_Apple_FrameCaptureBindings.Register(registry, handles);
             UnityEngine_Apple_ReplayKit_ReplayKitBindings.Register(registry, handles);
+            UnityEngine_ApplicationBindings.Register(registry, handles);
             UnityEngine_Assertions_AssertBindings.Register(registry, handles);
             UnityEngine_BehaviourBindings.Register(registry, handles);
             UnityEngine_BillboardAssetBindings.Register(registry, handles);
             UnityEngine_BillboardRendererBindings.Register(registry, handles);
             UnityEngine_BoundingSphereBindings.Register(registry, handles);
+            UnityEngine_CachingBindings.Register(registry, handles);
             UnityEngine_CameraBindings.Register(registry, handles);
+            UnityEngine_CloudStreamingBindings.Register(registry, handles);
+            UnityEngine_ClusterDisplayBindings.Register(registry, handles);
             UnityEngine_ColorBindings.Register(registry, handles);
             UnityEngine_ComponentBindings.Register(registry, handles);
             UnityEngine_ComputeShaderBindings.Register(registry, handles);
             UnityEngine_CubemapBindings.Register(registry, handles);
             UnityEngine_CubemapArrayBindings.Register(registry, handles);
+            UnityEngine_CursorBindings.Register(registry, handles);
             UnityEngine_CustomRenderTextureBindings.Register(registry, handles);
+            UnityEngine_DebugBindings.Register(registry, handles);
             UnityEngine_Device_ApplicationBindings.Register(registry, handles);
             UnityEngine_Device_ScreenBindings.Register(registry, handles);
             UnityEngine_Device_SystemInfoBindings.Register(registry, handles);
             UnityEngine_Diagnostics_UtilsBindings.Register(registry, handles);
+            UnityEngine_DynamicGIBindings.Register(registry, handles);
             UnityEngine_Experimental_GlobalIllumination_CookieBindings.Register(registry, handles);
             UnityEngine_Experimental_GlobalIllumination_LightmapperUtilsBindings.Register(registry, handles);
             UnityEngine_Experimental_GlobalIllumination_LightmappingBindings.Register(registry, handles);
+            UnityEngine_Experimental_GlobalIllumination_RenderSettingsBindings.Register(registry, handles);
             UnityEngine_Experimental_Rendering_ExternalGPUProfilerBindings.Register(registry, handles);
             UnityEngine_Experimental_Rendering_RayTracingInstanceCullingTestBindings.Register(registry, handles);
             UnityEngine_Experimental_Rendering_RayTracingInstanceMaterialCRCBindings.Register(registry, handles);
@@ -123,8 +132,12 @@ namespace RilsForUnity.Generated
             UnityEngine_FlareBindings.Register(registry, handles);
             UnityEngine_FrameDebuggerBindings.Register(registry, handles);
             UnityEngine_FrameTimingManagerBindings.Register(registry, handles);
+            UnityEngine_GLBindings.Register(registry, handles);
             UnityEngine_GameObjectBindings.Register(registry, handles);
+            UnityEngine_GizmosBindings.Register(registry, handles);
             UnityEngine_GradientAlphaKeyBindings.Register(registry, handles);
+            UnityEngine_GraphicsBindings.Register(registry, handles);
+            UnityEngine_HandheldBindings.Register(registry, handles);
             UnityEngine_LODGroupBindings.Register(registry, handles);
             UnityEngine_LensFlareBindings.Register(registry, handles);
             UnityEngine_LightBindings.Register(registry, handles);
@@ -144,6 +157,8 @@ namespace RilsForUnity.Generated
             UnityEngine_OcclusionAreaBindings.Register(registry, handles);
             UnityEngine_OcclusionPortalBindings.Register(registry, handles);
             UnityEngine_Playables_PlayableAssetBindings.Register(registry, handles);
+            UnityEngine_PlayerPrefsBindings.Register(registry, handles);
+            UnityEngine_Profiling_ProfilerBindings.Register(registry, handles);
             UnityEngine_ProjectorBindings.Register(registry, handles);
             UnityEngine_QualitySettingsBindings.Register(registry, handles);
             UnityEngine_QuaternionBindings.Register(registry, handles);
@@ -163,26 +178,38 @@ namespace RilsForUnity.Generated
             UnityEngine_Rendering_GraphicsSettingsBindings.Register(registry, handles);
             UnityEngine_Rendering_LoadStoreActionDebugModeSettingsBindings.Register(registry, handles);
             UnityEngine_Rendering_MetadataValueBindings.Register(registry, handles);
+            UnityEngine_Rendering_OnDemandRenderingBindings.Register(registry, handles);
+            UnityEngine_Rendering_PIXBindings.Register(registry, handles);
             UnityEngine_Rendering_RenderPipelineAssetBindings.Register(registry, handles);
             UnityEngine_Rendering_RenderPipelineManagerBindings.Register(registry, handles);
             UnityEngine_Rendering_SortingGroupBindings.Register(registry, handles);
+            UnityEngine_Rendering_SplashScreenBindings.Register(registry, handles);
+            UnityEngine_ResourcesBindings.Register(registry, handles);
             UnityEngine_ScalableBufferManagerBindings.Register(registry, handles);
+            UnityEngine_SceneManagement_SceneManagerBindings.Register(registry, handles);
+            UnityEngine_ScreenBindings.Register(registry, handles);
             UnityEngine_ScriptableObjectBindings.Register(registry, handles);
             UnityEngine_Scripting_GarbageCollectorBindings.Register(registry, handles);
+            UnityEngine_Serialization_ManagedReferenceUtilityBindings.Register(registry, handles);
             UnityEngine_ShaderBindings.Register(registry, handles);
             UnityEngine_ShaderVariantCollectionBindings.Register(registry, handles);
             UnityEngine_SkinnedMeshRendererBindings.Register(registry, handles);
             UnityEngine_SkyboxBindings.Register(registry, handles);
+            UnityEngine_SleepTimeoutBindings.Register(registry, handles);
             UnityEngine_SnappingBindings.Register(registry, handles);
             UnityEngine_SparseTextureBindings.Register(registry, handles);
             UnityEngine_SpriteBindings.Register(registry, handles);
             UnityEngine_SpriteRendererBindings.Register(registry, handles);
+            UnityEngine_Sprites_DataUtilityBindings.Register(registry, handles);
+            UnityEngine_StaticBatchingUtilityBindings.Register(registry, handles);
+            UnityEngine_SystemInfoBindings.Register(registry, handles);
             UnityEngine_TestTools_CoverageBindings.Register(registry, handles);
             UnityEngine_TextAssetBindings.Register(registry, handles);
             UnityEngine_TextureBindings.Register(registry, handles);
             UnityEngine_Texture2DBindings.Register(registry, handles);
             UnityEngine_Texture2DArrayBindings.Register(registry, handles);
             UnityEngine_Texture3DBindings.Register(registry, handles);
+            UnityEngine_TimeBindings.Register(registry, handles);
             UnityEngine_TrailRendererBindings.Register(registry, handles);
             UnityEngine_TransformBindings.Register(registry, handles);
             UnityEngine_U2D_PixelPerfectRenderingBindings.Register(registry, handles);
@@ -192,16 +219,105 @@ namespace RilsForUnity.Generated
             UnityEngine_Vector2Bindings.Register(registry, handles);
             UnityEngine_Vector3Bindings.Register(registry, handles);
             UnityEngine_Vector4Bindings.Register(registry, handles);
+            UnityEngine_WSA_ApplicationBindings.Register(registry, handles);
             UnityEngine_WSA_CursorBindings.Register(registry, handles);
             UnityEngine_Windows_LicenseInformationBindings.Register(registry, handles);
             UnityEngine_Windows_Speech_PhraseRecognitionSystemBindings.Register(registry, handles);
+            UnityEngine_iOS_DeviceBindings.Register(registry, handles);
             UnityEngine_iOS_OnDemandResourcesBindings.Register(registry, handles);
+            UnityEngine_tvOS_DeviceBindings.Register(registry, handles);
+            UnityEngine_tvOS_RemoteBindings.Register(registry, handles);
             UnityEngineInternal_GIDebugVisualisationBindings.Register(registry, handles);
         }
 
         public static void AllowAllCapabilities(RilsHostRegistry registry)
         {
             registry.AllowCapability("unity.generated.unityengine_coremodule");
+        }
+
+        public static string? TryFormat(string logicalType, RilsValue value, RilsHostFormatSpec spec, UnityObjectHandleTable handles)
+        {
+            _ = spec;
+            switch (logicalType)
+            {
+                case "unity_engine::Behaviour": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Behaviour>(handles, value).ToString();
+                case "unity_engine::BillboardAsset": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.BillboardAsset>(handles, value).ToString();
+                case "unity_engine::BillboardRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.BillboardRenderer>(handles, value).ToString();
+                case "unity_engine::BoundingSphere": return UnityEngine_BoundingSphereBindings.Read(value).ToString();
+                case "unity_engine::Camera": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Camera>(handles, value).ToString();
+                case "unity_engine::Color": return UnityEngine_ColorBindings.Read(value).ToString();
+                case "unity_engine::Component": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Component>(handles, value).ToString();
+                case "unity_engine::ComputeShader": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.ComputeShader>(handles, value).ToString();
+                case "unity_engine::Cubemap": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Cubemap>(handles, value).ToString();
+                case "unity_engine::CubemapArray": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.CubemapArray>(handles, value).ToString();
+                case "unity_engine::CustomRenderTexture": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.CustomRenderTexture>(handles, value).ToString();
+                case "unity_engine::Flare": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Flare>(handles, value).ToString();
+                case "unity_engine::FlareLayer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.FlareLayer>(handles, value).ToString();
+                case "unity_engine::GameObject": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.GameObject>(handles, value).ToString();
+                case "unity_engine::GradientAlphaKey": return UnityEngine_GradientAlphaKeyBindings.Read(value).ToString();
+                case "unity_engine::LODGroup": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LODGroup>(handles, value).ToString();
+                case "unity_engine::LensFlare": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LensFlare>(handles, value).ToString();
+                case "unity_engine::Light": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Light>(handles, value).ToString();
+                case "unity_engine::LightProbeGroup": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LightProbeGroup>(handles, value).ToString();
+                case "unity_engine::LightProbeProxyVolume": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LightProbeProxyVolume>(handles, value).ToString();
+                case "unity_engine::LightProbes": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LightProbes>(handles, value).ToString();
+                case "unity_engine::LightingSettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LightingSettings>(handles, value).ToString();
+                case "unity_engine::LightmapSettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LightmapSettings>(handles, value).ToString();
+                case "unity_engine::LineRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.LineRenderer>(handles, value).ToString();
+                case "unity_engine::Material": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Material>(handles, value).ToString();
+                case "unity_engine::Mesh": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Mesh>(handles, value).ToString();
+                case "unity_engine::MeshFilter": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.MeshFilter>(handles, value).ToString();
+                case "unity_engine::MeshRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.MeshRenderer>(handles, value).ToString();
+                case "unity_engine::MonoBehaviour": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.MonoBehaviour>(handles, value).ToString();
+                case "unity_engine::Object": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Object>(handles, value).ToString();
+                case "unity_engine::OcclusionArea": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.OcclusionArea>(handles, value).ToString();
+                case "unity_engine::OcclusionPortal": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.OcclusionPortal>(handles, value).ToString();
+                case "unity_engine::Projector": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Projector>(handles, value).ToString();
+                case "unity_engine::QualitySettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.QualitySettings>(handles, value).ToString();
+                case "unity_engine::Quaternion": return UnityEngine_QuaternionBindings.Read(value).ToString();
+                case "unity_engine::RangeInt": return UnityEngine_RangeIntBindings.Read(value).ToString();
+                case "unity_engine::RectTransform": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.RectTransform>(handles, value).ToString();
+                case "unity_engine::ReflectionProbe": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.ReflectionProbe>(handles, value).ToString();
+                case "unity_engine::RefreshRate": return UnityEngine_RefreshRateBindings.Read(value).ToString();
+                case "unity_engine::RenderSettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.RenderSettings>(handles, value).ToString();
+                case "unity_engine::RenderTexture": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.RenderTexture>(handles, value).ToString();
+                case "unity_engine::Renderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Renderer>(handles, value).ToString();
+                case "unity_engine::ScriptableObject": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.ScriptableObject>(handles, value).ToString();
+                case "unity_engine::Shader": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Shader>(handles, value).ToString();
+                case "unity_engine::ShaderVariantCollection": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.ShaderVariantCollection>(handles, value).ToString();
+                case "unity_engine::SkinnedMeshRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.SkinnedMeshRenderer>(handles, value).ToString();
+                case "unity_engine::Skybox": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Skybox>(handles, value).ToString();
+                case "unity_engine::SparseTexture": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.SparseTexture>(handles, value).ToString();
+                case "unity_engine::Sprite": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Sprite>(handles, value).ToString();
+                case "unity_engine::SpriteRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.SpriteRenderer>(handles, value).ToString();
+                case "unity_engine::TextAsset": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.TextAsset>(handles, value).ToString();
+                case "unity_engine::Texture": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Texture>(handles, value).ToString();
+                case "unity_engine::Texture2D": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Texture2D>(handles, value).ToString();
+                case "unity_engine::Texture2DArray": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Texture2DArray>(handles, value).ToString();
+                case "unity_engine::Texture3D": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Texture3D>(handles, value).ToString();
+                case "unity_engine::TrailRenderer": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.TrailRenderer>(handles, value).ToString();
+                case "unity_engine::Transform": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Transform>(handles, value).ToString();
+                case "unity_engine::Vector2": return UnityEngine_Vector2Bindings.Read(value).ToString();
+                case "unity_engine::Vector3": return UnityEngine_Vector3Bindings.Read(value).ToString();
+                case "unity_engine::Vector4": return UnityEngine_Vector4Bindings.Read(value).ToString();
+                case "unity_engine::experimental::global_illumination::Cookie": return UnityEngine_Experimental_GlobalIllumination_CookieBindings.Read(value).ToString();
+                case "unity_engine::experimental::rendering::RayTracingInstanceCullingTest": return UnityEngine_Experimental_Rendering_RayTracingInstanceCullingTestBindings.Read(value).ToString();
+                case "unity_engine::experimental::rendering::RayTracingInstanceMaterialCRC": return UnityEngine_Experimental_Rendering_RayTracingInstanceMaterialCRCBindings.Read(value).ToString();
+                case "unity_engine::experimental::rendering::RayTracingShader": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Experimental.Rendering.RayTracingShader>(handles, value).ToString();
+                case "unity_engine::networking::player_connection::PlayerConnection": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Networking.PlayerConnection.PlayerConnection>(handles, value).ToString();
+                case "unity_engine::playables::PlayableAsset": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Playables.PlayableAsset>(handles, value).ToString();
+                case "unity_engine::rendering::BatchID": return UnityEngine_Rendering_BatchIDBindings.Read(value).ToString();
+                case "unity_engine::rendering::BatchMaterialID": return UnityEngine_Rendering_BatchMaterialIDBindings.Read(value).ToString();
+                case "unity_engine::rendering::BatchMeshID": return UnityEngine_Rendering_BatchMeshIDBindings.Read(value).ToString();
+                case "unity_engine::rendering::GraphicsSettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Rendering.GraphicsSettings>(handles, value).ToString();
+                case "unity_engine::rendering::MetadataValue": return UnityEngine_Rendering_MetadataValueBindings.Read(value).ToString();
+                case "unity_engine::rendering::RenderPipelineAsset": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Rendering.RenderPipelineAsset>(handles, value).ToString();
+                case "unity_engine::rendering::RenderPipelineGlobalSettings": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Rendering.RenderPipelineGlobalSettings>(handles, value).ToString();
+                case "unity_engine::rendering::SortingGroup": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Rendering.SortingGroup>(handles, value).ToString();
+                case "unity_engine::u2d::Light2DBase": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.U2D.Light2DBase>(handles, value).ToString();
+                case "unity_engine::u2d::SpriteAtlas": return RilsGeneratedBindingSupport.Resolve<global::UnityEngine.U2D.SpriteAtlas>(handles, value).ToString();
+                default: return null;
+            }
         }
     }
 

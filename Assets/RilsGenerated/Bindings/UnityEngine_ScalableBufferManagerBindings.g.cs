@@ -11,20 +11,20 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.heightScaleFactor [get]"), "unity_engine::ScalableBufferManager::height_scale_factor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.heightScaleFactor [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.heightScaleFactor [get]"), "unity_engine::scalable_buffer_manager::height_scale_factor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.heightScaleFactor [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.ScalableBufferManager.@heightScaleFactor);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.ResizeBuffers(System.Single,System.Single)"), "unity_engine::ScalableBufferManager::resize_buffers", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.ResizeBuffers(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.ResizeBuffers(System.Single,System.Single)"), "unity_engine::scalable_buffer_manager::resize_buffers", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.ResizeBuffers(System.Single,System.Single)"),
                 arguments =>
                 {
                     global::UnityEngine.ScalableBufferManager.@ResizeBuffers(arguments[0].AsF32(), arguments[1].AsF32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.widthScaleFactor [get]"), "unity_engine::ScalableBufferManager::width_scale_factor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.widthScaleFactor [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.widthScaleFactor [get]"), "unity_engine::scalable_buffer_manager::width_scale_factor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.ScalableBufferManager.widthScaleFactor [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.ScalableBufferManager.@widthScaleFactor);

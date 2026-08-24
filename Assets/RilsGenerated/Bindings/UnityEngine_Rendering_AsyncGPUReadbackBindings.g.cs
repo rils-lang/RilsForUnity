@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.AsyncGPUReadback.WaitAllRequests()"), "unity_engine::rendering::AsyncGPUReadback::wait_all_requests", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.AsyncGPUReadback.WaitAllRequests()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.AsyncGPUReadback.WaitAllRequests()"), "unity_engine::rendering::async_gpu_readback::wait_all_requests", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.AsyncGPUReadback.WaitAllRequests()"),
                 arguments =>
                 {
                     global::UnityEngine.Rendering.AsyncGPUReadback.@WaitAllRequests();

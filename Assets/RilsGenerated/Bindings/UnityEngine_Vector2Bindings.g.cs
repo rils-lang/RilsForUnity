@@ -181,6 +181,13 @@ namespace RilsForUnity.Generated
                     return RilsValue.From(global::UnityEngine.Vector2.@SignedAngle(UnityEngine_Vector2Bindings.Read(arguments[0]), UnityEngine_Vector2Bindings.Read(arguments[1])));
                 }));
             registry.Register(new RilsHostFunction(
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector2.sqrMagnitude [get]"), "unity_engine::Vector2::sqr_magnitude", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector2") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector2.sqrMagnitude [get]"),
+                arguments =>
+                {
+                    global::UnityEngine.Vector2 receiver = UnityEngine_Vector2Bindings.Read(arguments[0]);
+                    return RilsValue.From(receiver.@sqrMagnitude);
+                }));
+            registry.Register(new RilsHostFunction(
                 new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector2.up [get]"), "unity_engine::Vector2::up", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector2"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector2.up [get]"),
                 arguments =>
                 {

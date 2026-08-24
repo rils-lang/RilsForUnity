@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.LightmapperUtils.ExtractInnerCone(UnityEngine.Light)"), "unity_engine::experimental::global_illumination::LightmapperUtils::extract_inner_cone", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Light") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.LightmapperUtils.ExtractInnerCone(UnityEngine.Light)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.LightmapperUtils.ExtractInnerCone(UnityEngine.Light)"), "unity_engine::experimental::global_illumination::lightmapper_utils::extract_inner_cone", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Light") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.LightmapperUtils.ExtractInnerCone(UnityEngine.Light)"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Experimental.GlobalIllumination.LightmapperUtils.@ExtractInnerCone(RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Light>(handles, arguments[0])));

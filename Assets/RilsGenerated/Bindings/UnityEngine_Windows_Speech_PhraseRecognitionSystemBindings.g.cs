@@ -11,20 +11,20 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.isSupported [get]"), "unity_engine::windows::speech::PhraseRecognitionSystem::is_supported", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.isSupported [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.isSupported [get]"), "unity_engine::windows::speech::phrase_recognition_system::is_supported", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.isSupported [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Windows.Speech.PhraseRecognitionSystem.@isSupported);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Restart()"), "unity_engine::windows::speech::PhraseRecognitionSystem::restart", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Restart()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Restart()"), "unity_engine::windows::speech::phrase_recognition_system::restart", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Restart()"),
                 arguments =>
                 {
                     global::UnityEngine.Windows.Speech.PhraseRecognitionSystem.@Restart();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Shutdown()"), "unity_engine::windows::speech::PhraseRecognitionSystem::shutdown", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Shutdown()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Shutdown()"), "unity_engine::windows::speech::phrase_recognition_system::shutdown", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Windows.Speech.PhraseRecognitionSystem.Shutdown()"),
                 arguments =>
                 {
                     global::UnityEngine.Windows.Speech.PhraseRecognitionSystem.@Shutdown();

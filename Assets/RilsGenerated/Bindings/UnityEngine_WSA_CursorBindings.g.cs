@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.WSA.Cursor.SetCustomCursor(System.UInt32)"), "unity_engine::wsa::Cursor::set_custom_cursor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.WSA.Cursor.SetCustomCursor(System.UInt32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.WSA.Cursor.SetCustomCursor(System.UInt32)"), "unity_engine::wsa::cursor::set_custom_cursor", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.WSA.Cursor.SetCustomCursor(System.UInt32)"),
                 arguments =>
                 {
                     global::UnityEngine.WSA.Cursor.@SetCustomCursor(arguments[0].AsU32());

@@ -11,25 +11,25 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.CollectIncremental(System.UInt64)"), "unity_engine::scripting::GarbageCollector::collect_incremental", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.CollectIncremental(System.UInt64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.CollectIncremental(System.UInt64)"), "unity_engine::scripting::garbage_collector::collect_incremental", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.CollectIncremental(System.UInt64)"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Scripting.GarbageCollector.@CollectIncremental(arguments[0].AsU64()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [get]"), "unity_engine::scripting::GarbageCollector::incremental_time_slice_nanoseconds", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [get]"), "unity_engine::scripting::garbage_collector::incremental_time_slice_nanoseconds", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Scripting.GarbageCollector.@incrementalTimeSliceNanoseconds);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.isIncremental [get]"), "unity_engine::scripting::GarbageCollector::is_incremental", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.isIncremental [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.isIncremental [get]"), "unity_engine::scripting::garbage_collector::is_incremental", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.isIncremental [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Scripting.GarbageCollector.@isIncremental);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [set]"), "unity_engine::scripting::GarbageCollector::set_incremental_time_slice_nanoseconds", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [set]"), "unity_engine::scripting::garbage_collector::set_incremental_time_slice_nanoseconds", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Scripting.GarbageCollector.@incrementalTimeSliceNanoseconds = arguments[0].AsU64();

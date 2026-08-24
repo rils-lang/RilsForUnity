@@ -60,10 +60,13 @@ namespace RilsForUnity.Tests
                     }
                     return RilsValue.From(handle);
                 }));
-            UnityEngineBindingCatalog.RegisterAll(_hosts, _handles);
+            if (!UnityGeneratedBindingRegistry.RegisterAll(_hosts, _handles))
+            {
+                throw new InvalidOperationException(
+                    "Generate the Unity bindings before running the interop prototype.");
+            }
             _hosts.AllowCapability("unity.math");
             _hosts.AllowCapability("unity.object");
-            UnityEngineBindingCatalog.AllowAllCapabilities(_hosts);
             _hosts.Freeze();
 
             _module = _runtime.Compile(@"
@@ -76,12 +79,6 @@ namespace RilsForUnity.Tests
                 }
                 pub fn echo_handle(handle: HostHandle) -> HostHandle {
                     unity::object::echo_handle(handle)
-                }
-                pub fn is_valid(handle: HostHandle) -> bool {
-                    unity_engine::object::is_valid(handle)
-                }
-                pub fn instance_id(handle: HostHandle) -> i64 {
-                    unity_engine::object::instance_id(handle)
                 }
                 pub fn host_delta_time() -> f32 {
                     unity_engine::time::delta_time()
@@ -102,17 +99,10 @@ namespace RilsForUnity.Tests
             {
                 throw new InvalidOperationException("Rils host-handle round-trip failed.");
             }
-            bool isValid = _instance.Call("is_valid", RilsValue.From(echoedHandle)).AsBool();
-            long instanceId = _instance.Call("instance_id", RilsValue.From(echoedHandle)).AsI64();
             float hostDeltaTime = _instance.Call("host_delta_time").AsF32();
             int hostFrameCount = _instance.Call("host_frame_count").AsI32();
-            if (!isValid || instanceId != gameObject.GetInstanceID())
-            {
-                throw new InvalidOperationException("Unity object query binding failed.");
-            }
             Debug.Log($"RilsForUnity M0 interop: C# -> Rils = {fromRils}, Rils -> C# = {fromHost}");
             Debug.Log($"RilsForUnity host handle round-trip: object={echoedHandle.ObjectId}");
-            Debug.Log($"RilsForUnity object query: valid={isValid}, instance_id={instanceId}");
             Debug.Log($"RilsForUnity time query: delta_time={hostDeltaTime}, frame_count={hostFrameCount}");
         }
 

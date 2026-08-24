@@ -11,20 +11,20 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [get]"), "unity_engine::test_tools::Coverage::enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [get]"), "unity_engine::test_tools::coverage::enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.TestTools.Coverage.@enabled);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.ResetAll()"), "unity_engine::test_tools::Coverage::reset_all", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.ResetAll()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.ResetAll()"), "unity_engine::test_tools::coverage::reset_all", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.ResetAll()"),
                 arguments =>
                 {
                     global::UnityEngine.TestTools.Coverage.@ResetAll();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [set]"), "unity_engine::test_tools::Coverage::set_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [set]"), "unity_engine::test_tools::coverage::set_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.TestTools.Coverage.enabled [set]"),
                 arguments =>
                 {
                     global::UnityEngine.TestTools.Coverage.@enabled = arguments[0].AsBool();

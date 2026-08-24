@@ -11,13 +11,13 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [get]"), "unity_engine::u2d::PixelPerfectRendering::pixel_snap_spacing", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [get]"), "unity_engine::u2d::pixel_perfect_rendering::pixel_snap_spacing", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.U2D.PixelPerfectRendering.@pixelSnapSpacing);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [set]"), "unity_engine::u2d::PixelPerfectRendering::set_pixel_snap_spacing", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [set]"), "unity_engine::u2d::pixel_perfect_rendering::set_pixel_snap_spacing", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.U2D.PixelPerfectRendering.pixelSnapSpacing [set]"),
                 arguments =>
                 {
                     global::UnityEngine.U2D.PixelPerfectRendering.@pixelSnapSpacing = arguments[0].AsF32();

@@ -11,32 +11,32 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.CaptureFrameTimings()"), "unity_engine::FrameTimingManager::capture_frame_timings", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.CaptureFrameTimings()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.CaptureFrameTimings()"), "unity_engine::frame_timing_manager::capture_frame_timings", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.CaptureFrameTimings()"),
                 arguments =>
                 {
                     global::UnityEngine.FrameTimingManager.@CaptureFrameTimings();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetCpuTimerFrequency()"), "unity_engine::FrameTimingManager::get_cpu_timer_frequency", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetCpuTimerFrequency()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetCpuTimerFrequency()"), "unity_engine::frame_timing_manager::get_cpu_timer_frequency", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetCpuTimerFrequency()"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.FrameTimingManager.@GetCpuTimerFrequency());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetGpuTimerFrequency()"), "unity_engine::FrameTimingManager::get_gpu_timer_frequency", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetGpuTimerFrequency()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetGpuTimerFrequency()"), "unity_engine::frame_timing_manager::get_gpu_timer_frequency", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetGpuTimerFrequency()"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.FrameTimingManager.@GetGpuTimerFrequency());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetVSyncsPerSecond()"), "unity_engine::FrameTimingManager::get_v_syncs_per_second", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetVSyncsPerSecond()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetVSyncsPerSecond()"), "unity_engine::frame_timing_manager::get_v_syncs_per_second", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.GetVSyncsPerSecond()"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.FrameTimingManager.@GetVSyncsPerSecond());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.IsFeatureEnabled()"), "unity_engine::FrameTimingManager::is_feature_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.IsFeatureEnabled()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.FrameTimingManager.IsFeatureEnabled()"), "unity_engine::frame_timing_manager::is_feature_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.FrameTimingManager.IsFeatureEnabled()"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.FrameTimingManager.@IsFeatureEnabled());

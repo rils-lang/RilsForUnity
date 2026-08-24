@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.RenderPipelineManager.pipelineSwitchCompleted [get]"), "unity_engine::rendering::RenderPipelineManager::pipeline_switch_completed", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.RenderPipelineManager.pipelineSwitchCompleted [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.RenderPipelineManager.pipelineSwitchCompleted [get]"), "unity_engine::rendering::render_pipeline_manager::pipeline_switch_completed", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.RenderPipelineManager.pipelineSwitchCompleted [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Rendering.RenderPipelineManager.@pipelineSwitchCompleted);

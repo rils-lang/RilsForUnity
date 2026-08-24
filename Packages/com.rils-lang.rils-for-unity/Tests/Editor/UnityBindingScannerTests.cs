@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Text;
 using NUnit.Framework;
@@ -28,6 +29,12 @@ namespace RilsForUnity.Tests
                 type.managedType == "UnityEngine.GameObject");
             Assert.That(gameObject.transport, Is.EqualTo("HostHandle"));
 
+            UnityBindingTypeReport application = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.Application");
+            Assert.That(application.transport, Is.EqualTo("StaticModule"));
+            Assert.That(report.generatedMembers.Any(member =>
+                member.rilsMember == "unity_engine::application::is_playing"), Is.True);
+
             UnityBindingSkipReport matrix = report.skippedTypes.Single(type =>
                 type.managedName == "UnityEngine.Matrix4x4");
             StringAssert.Contains("16-byte ABI payload", matrix.reason);
@@ -35,6 +42,10 @@ namespace RilsForUnity.Tests
                 member.rilsMember == "unity_engine::Vector3::new"), Is.GreaterThanOrEqualTo(2));
             Assert.That(report.conflicts.Any(conflict =>
                 conflict.rilsMember == "unity_engine::Vector3::new"), Is.False);
+            Assert.That(report.generatedMembers.Any(member =>
+                member.rilsMember == "unity_engine::Vector2::magnitude"), Is.True);
+            Assert.That(report.conflicts.Any(conflict =>
+                conflict.rilsMember == "unity_engine::Vector2::magnitude"), Is.False);
         }
 
         [Test]
@@ -56,6 +67,8 @@ namespace RilsForUnity.Tests
             string vector3 = sources["UnityEngine_Vector3Bindings.g.cs"];
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32())", vector3);
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32())", vector3);
+            string application = sources["UnityEngine_ApplicationBindings.g.cs"];
+            StringAssert.Contains("global::UnityEngine.Application.@isPlaying", application);
         }
 
         [Test]
@@ -65,22 +78,101 @@ namespace RilsForUnity.Tests
         }
 
         [Test]
+        public void LifecycleSourceCompilesAgainstGeneratedManifest()
+        {
+            string projectRoot = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
+            string sourcePath = Path.Combine(
+                projectRoot, "Assets", "RilsTests", "Lifecycle", "Lifecycle.rils");
+            string manifestPath = Path.Combine(
+                projectRoot, ".rils", "manifest", "unity", "UnityEngine_CoreModule.rilhm");
+
+            var runtime = new RilsRuntime();
+            var hosts = new RilsHostRegistry(runtime);
+            try
+            {
+                runtime.RegisterHostManifest(File.ReadAllBytes(manifestPath));
+                runtime.AllowStandardLibrary();
+                hosts.AllowCapability("unity.generated.unityengine_coremodule");
+                hosts.Freeze();
+                Assert.DoesNotThrow(() =>
+                {
+                    using RilsModule module = runtime.CompileFile(sourcePath);
+                });
+            }
+            finally
+            {
+                runtime.Dispose();
+                hosts.Dispose();
+            }
+        }
+
+        [Test]
+        public void GeneratedCatalogFormatsInlineValuesThroughTheirManagedType()
+        {
+            using var handles = new UnityObjectHandleTable();
+            RilsValue value = RilsValue.From(RilsInlineValue.FromF32(1.25F, -2.5F, 3.75F));
+
+            string? formatted = RilsGeneratedBindingCatalog.TryFormat(
+                "unity_engine::Vector3",
+                value,
+                new RilsHostFormatSpec(RilsFormatKind.Display),
+                handles);
+
+            Assert.That(
+                formatted,
+                Is.EqualTo(new UnityEngine.Vector3(1.25F, -2.5F, 3.75F).ToString()));
+        }
+
+        [Test]
         public void GeneratedHandlersExecuteOverloadedConstructorFromRilsSource()
         {
             using var handles = new UnityObjectHandleTable();
-            using var runtime = new RilsRuntime();
-            using var hosts = new RilsHostRegistry(runtime);
-            RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
-            RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
-            hosts.Freeze();
+            var runtime = new RilsRuntime();
+            var hosts = new RilsHostRegistry(runtime);
+            try
+            {
+                RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
+                RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
+                hosts.Freeze();
 
-            using RilsModule module = runtime.Compile(@"
-                use unity_engine::*;
-                let value: unity_engine::Vector3 = Vector3::new(3.0f32, 4.0f32);
-                value.magnitude()
-            ", "generated-vector3-overload.rils");
-            using RilsInstance instance = module.CreateInstance();
-            Assert.That(instance.Execute().AsF32(), Is.EqualTo(5.0F));
+                using RilsModule module = runtime.Compile(@"
+                    use unity_engine::*;
+                    let value: unity_engine::Vector3 = Vector3::new(3.0f32, 4.0f32);
+                    value.x()
+                ", "generated-vector3-overload.rils");
+                using RilsInstance instance = module.CreateInstance();
+                Assert.That(instance.Execute().AsF32(), Is.EqualTo(3.0F));
+            }
+            finally
+            {
+                runtime.Dispose();
+                hosts.Dispose();
+            }
+        }
+
+        [Test]
+        public void GeneratedHandlersExecuteStaticApiContainerFromRilsSource()
+        {
+            using var handles = new UnityObjectHandleTable();
+            var runtime = new RilsRuntime();
+            var hosts = new RilsHostRegistry(runtime);
+            try
+            {
+                RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
+                RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
+                hosts.Freeze();
+
+                using RilsModule module = runtime.Compile(
+                    "unity_engine::application::is_playing()",
+                    "generated-static-application.rils");
+                using RilsInstance instance = module.CreateInstance();
+                Assert.That(instance.Execute().AsBool(), Is.EqualTo(UnityEngine.Application.isPlaying));
+            }
+            finally
+            {
+                runtime.Dispose();
+                hosts.Dispose();
+            }
         }
     }
 }

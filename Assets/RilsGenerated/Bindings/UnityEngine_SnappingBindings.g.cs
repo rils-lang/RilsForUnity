@@ -11,13 +11,13 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Snapping.Snap(System.Single,System.Single)"), "unity_engine::Snapping::snap", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Snapping.Snap(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Snapping.Snap(System.Single,System.Single)"), "unity_engine::snapping::snap", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Snapping.Snap(System.Single,System.Single)"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Snapping.@Snap(arguments[0].AsF32(), arguments[1].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Snapping.Snap(UnityEngine.Vector2,UnityEngine.Vector2)"), "unity_engine::Snapping::snap", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector2"), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector2"), RilsHostParameter.NamedValue("unity_engine::Vector2") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Snapping.Snap(UnityEngine.Vector2,UnityEngine.Vector2)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Snapping.Snap(UnityEngine.Vector2,UnityEngine.Vector2)"), "unity_engine::snapping::snap", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector2"), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector2"), RilsHostParameter.NamedValue("unity_engine::Vector2") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Snapping.Snap(UnityEngine.Vector2,UnityEngine.Vector2)"),
                 arguments =>
                 {
                     return UnityEngine_Vector2Bindings.Write(global::UnityEngine.Snapping.@Snap(UnityEngine_Vector2Bindings.Read(arguments[0]), UnityEngine_Vector2Bindings.Read(arguments[1])));

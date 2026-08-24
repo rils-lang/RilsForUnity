@@ -11,13 +11,13 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [get]"), "unity_engine::rendering::LoadStoreActionDebugModeSettings::load_store_debug_mode_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [get]"), "unity_engine::rendering::load_store_action_debug_mode_settings::load_store_debug_mode_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Rendering.LoadStoreActionDebugModeSettings.@LoadStoreDebugModeEnabled);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [set]"), "unity_engine::rendering::LoadStoreActionDebugModeSettings::set_load_store_debug_mode_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [set]"), "unity_engine::rendering::load_store_action_debug_mode_settings::set_load_store_debug_mode_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Rendering.LoadStoreActionDebugModeSettings.LoadStoreDebugModeEnabled [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Rendering.LoadStoreActionDebugModeSettings.@LoadStoreDebugModeEnabled = arguments[0].AsBool();

@@ -11,98 +11,98 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single)"), "unity_engine::assertions::Assert::are_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single)"), "unity_engine::assertions::assert::are_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreApproximatelyEqual(arguments[0].AsF32(), arguments[1].AsF32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single,System.Single)"), "unity_engine::assertions::Assert::are_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single,System.Single)"), "unity_engine::assertions::assert::are_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreApproximatelyEqual(System.Single,System.Single,System.Single)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreApproximatelyEqual(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int32,System.Int32)"), "unity_engine::assertions::Assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int32,System.Int32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int32,System.Int32)"), "unity_engine::assertions::assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int32,System.Int32)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreEqual(arguments[0].AsI32(), arguments[1].AsI32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int64,System.Int64)"), "unity_engine::assertions::Assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter(RilsValueTag.I64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int64,System.Int64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int64,System.Int64)"), "unity_engine::assertions::assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter(RilsValueTag.I64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.Int64,System.Int64)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreEqual(arguments[0].AsI64(), arguments[1].AsI64());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt32,System.UInt32)"), "unity_engine::assertions::Assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32), new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt32,System.UInt32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt32,System.UInt32)"), "unity_engine::assertions::assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32), new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt32,System.UInt32)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreEqual(arguments[0].AsU32(), arguments[1].AsU32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt64,System.UInt64)"), "unity_engine::assertions::Assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt64,System.UInt64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt64,System.UInt64)"), "unity_engine::assertions::assert::are_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreEqual(System.UInt64,System.UInt64)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreEqual(arguments[0].AsU64(), arguments[1].AsU64());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single)"), "unity_engine::assertions::Assert::are_not_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single)"), "unity_engine::assertions::assert::are_not_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotApproximatelyEqual(arguments[0].AsF32(), arguments[1].AsF32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single,System.Single)"), "unity_engine::assertions::Assert::are_not_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single,System.Single)"), "unity_engine::assertions::assert::are_not_approximately_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotApproximatelyEqual(System.Single,System.Single,System.Single)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotApproximatelyEqual(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int32,System.Int32)"), "unity_engine::assertions::Assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int32,System.Int32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int32,System.Int32)"), "unity_engine::assertions::assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int32,System.Int32)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotEqual(arguments[0].AsI32(), arguments[1].AsI32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int64,System.Int64)"), "unity_engine::assertions::Assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter(RilsValueTag.I64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int64,System.Int64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int64,System.Int64)"), "unity_engine::assertions::assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter(RilsValueTag.I64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.Int64,System.Int64)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotEqual(arguments[0].AsI64(), arguments[1].AsI64());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt32,System.UInt32)"), "unity_engine::assertions::Assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32), new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt32,System.UInt32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt32,System.UInt32)"), "unity_engine::assertions::assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U32), new RilsHostParameter(RilsValueTag.U32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt32,System.UInt32)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotEqual(arguments[0].AsU32(), arguments[1].AsU32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt64,System.UInt64)"), "unity_engine::assertions::Assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt64,System.UInt64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt64,System.UInt64)"), "unity_engine::assertions::assert::are_not_equal", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.AreNotEqual(System.UInt64,System.UInt64)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@AreNotEqual(arguments[0].AsU64(), arguments[1].AsU64());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsFalse(System.Boolean)"), "unity_engine::assertions::Assert::is_false", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsFalse(System.Boolean)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsFalse(System.Boolean)"), "unity_engine::assertions::assert::is_false", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsFalse(System.Boolean)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@IsFalse(arguments[0].AsBool());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsTrue(System.Boolean)"), "unity_engine::assertions::Assert::is_true", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsTrue(System.Boolean)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsTrue(System.Boolean)"), "unity_engine::assertions::assert::is_true", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Assertions.Assert.IsTrue(System.Boolean)"),
                 arguments =>
                 {
                     global::UnityEngine.Assertions.Assert.@IsTrue(arguments[0].AsBool());

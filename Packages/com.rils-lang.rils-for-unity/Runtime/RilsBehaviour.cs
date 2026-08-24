@@ -19,6 +19,7 @@ namespace Rils.Unity
         private RilsScriptValue? _state;
         private UnityObjectHandleTable? _handles;
         private RilsObjectHandle _selfHandle;
+        private RilsUnityOutput? _output;
         private bool _destroyed;
 
         public RilsEntryAsset? Entry => _entry;
@@ -34,18 +35,25 @@ namespace Rils.Unity
             try
             {
                 _runtime = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                _handles = handles;
+                _output = new RilsUnityOutput(this);
+                _runtime.SetOutputHandler(_output.Write);
+                _runtime.SetHostValueFormatter((logicalType, value, spec) =>
+                    UnityGeneratedBindingRegistry.TryFormat(logicalType, value, spec, handles));
+                _runtime.AllowStandardLibrary();
                 byte[] hostManifest = _entry.GetHostManifest();
                 if (hostManifest.Length != 0)
                 {
                     _runtime.RegisterHostManifest(hostManifest);
                 }
-                _handles = new UnityObjectHandleTable();
-                _selfHandle = _handles.Acquire(gameObject);
+                _selfHandle = handles.Acquire(gameObject);
                 _hosts = new RilsHostRegistry(_runtime);
-                if (!UnityGeneratedBindingRegistry.RegisterAll(_hosts, _handles))
+                if (!UnityGeneratedBindingRegistry.RegisterAll(_hosts, handles))
                 {
-                    UnityEngineBindingCatalog.RegisterAll(_hosts, _handles);
-                    UnityEngineBindingCatalog.AllowAllCapabilities(_hosts);
+                    throw new InvalidOperationException(
+                        "No generated Unity binding catalog is installed. " +
+                        "Run 'Rils/Generate Unity Bindings' before entering Play Mode or building the Player.");
                 }
                 _hosts.Freeze();
                 _module = _runtime.LoadBytecode(_entry.GetBytecode());
@@ -87,6 +95,7 @@ namespace Rils.Unity
             _state?.Dispose();
             _instance?.Dispose();
             _module?.Dispose();
+            _output?.Flush();
             _runtime?.Dispose();
             _hosts?.Dispose();
             _handles?.Dispose();

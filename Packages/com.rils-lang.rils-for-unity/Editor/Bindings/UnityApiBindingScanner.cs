@@ -172,13 +172,13 @@ namespace Rils.Unity.Editor
                 reason = string.Empty;
                 return true;
             }
-            if (type.IsAbstract && type.IsSealed)
+            if (IsStaticApiContainer(type))
             {
                 report = new UnityBindingTypeReport
                 {
                     assembly = assemblyName,
                     managedType = TypeIdentity(type),
-                    rilsType = RilsTypeName(type),
+                    rilsType = RilsModuleName(type),
                     transport = "StaticModule",
                 };
                 reason = string.Empty;
@@ -186,6 +186,34 @@ namespace Rils.Unity.Editor
             }
             reason = "managed classes that do not inherit UnityEngine.Object are not supported";
             return false;
+        }
+
+        private static bool IsStaticApiContainer(Type type)
+        {
+            if (!type.IsClass) return false;
+            if (type.IsAbstract && type.IsSealed) return true;
+            if (type.BaseType != typeof(object)) return false;
+
+            bool hasStaticMember = false;
+            foreach (FieldInfo field in type.GetFields(DeclaredPublic))
+            {
+                if (!field.IsStatic) return false;
+                hasStaticMember = true;
+            }
+            foreach (PropertyInfo property in type.GetProperties(DeclaredPublic))
+            {
+                MethodInfo? accessor = property.GetMethod ?? property.SetMethod;
+                if (accessor == null) continue;
+                if (!accessor.IsStatic) return false;
+                hasStaticMember = true;
+            }
+            foreach (MethodInfo method in type.GetMethods(DeclaredPublic))
+            {
+                if (method.IsSpecialName) continue;
+                if (!method.IsStatic) return false;
+                hasStaticMember = true;
+            }
+            return hasStaticMember;
         }
 
         private static bool TryFlattenStruct(
@@ -275,6 +303,7 @@ namespace Rils.Unity.Editor
             List<UnityBindingMember> candidates,
             UnityBindingReport report)
         {
+            if (owner.transport == "StaticModule") return;
             foreach (ConstructorInfo constructor in type.GetConstructors(DeclaredPublic))
             {
                 if (SkipObsolete(assembly, constructor, report)) continue;
@@ -447,8 +476,18 @@ namespace Rils.Unity.Editor
                 reason = string.Empty;
                 return true;
             }
-            if (IsPortableCallableScalar(type) || types.ContainsKey(type))
+            if (IsPortableCallableScalar(type))
             {
+                reason = string.Empty;
+                return true;
+            }
+            if (types.TryGetValue(type, out UnityBindingTypeReport? mapped))
+            {
+                if (mapped.transport == "StaticModule")
+                {
+                    reason = $"type '{TypeIdentity(type)}' is a static API container and cannot be transported as a value";
+                    return false;
+                }
                 reason = string.Empty;
                 return true;
             }
@@ -494,6 +533,20 @@ namespace Rils.Unity.Editor
                         selected.Add(members[0]);
                         continue;
                     }
+                    UnityBindingMember? preferred = PreferredEquivalentMember(members);
+                    if (preferred != null)
+                    {
+                        report.generatedMembers.Add(preferred.Report);
+                        selected.Add(preferred);
+                        foreach (UnityBindingMember shadowed in members.Where(member => member != preferred))
+                        {
+                            report.skippedMembers.Add(Skip(
+                                shadowed.Report.assembly,
+                                shadowed.Report.managedMember,
+                                $"mapped signature is provided by preferred member '{preferred.Report.managedMember}'"));
+                        }
+                        continue;
+                    }
                     report.conflicts.Add(new UnityBindingConflictReport
                     {
                         rilsMember = group.Key,
@@ -509,6 +562,37 @@ namespace Rils.Unity.Editor
                     left.Report.mappedParameters, right.Report.mappedParameters);
             });
             return selected.AsReadOnly();
+        }
+
+        private static UnityBindingMember? PreferredEquivalentMember(
+            IReadOnlyList<UnityBindingMember> members)
+        {
+            if (members.Select(member => member.Report.mappedReturn)
+                .Distinct(StringComparer.Ordinal).Count() != 1)
+                return null;
+
+            int bestRank = members.Min(EquivalentMemberRank);
+            UnityBindingMember[] preferred = members
+                .Where(member => EquivalentMemberRank(member) == bestRank)
+                .ToArray();
+            return preferred.Length == 1 ? preferred[0] : null;
+        }
+
+        private static int EquivalentMemberRank(UnityBindingMember member)
+        {
+            bool isStatic = member.Member switch
+            {
+                MethodBase method => method.IsStatic,
+                FieldInfo field => field.IsStatic,
+                PropertyInfo property => (property.GetMethod ?? property.SetMethod)!.IsStatic,
+                _ => true,
+            };
+            if (!isStatic && (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                              member.Accessor == UnityBindingAccessor.FieldGet)) return 0;
+            if (!isStatic) return 1;
+            if (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                member.Accessor == UnityBindingAccessor.FieldGet) return 2;
+            return 3;
         }
 
         private static string RilsTransportType(
@@ -547,6 +631,15 @@ namespace Rils.Unity.Editor
                 .Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(SnakeCase));
             return string.IsNullOrEmpty(module) ? type.Name : module + "::" + type.Name;
+        }
+
+        private static string RilsModuleName(Type type)
+        {
+            string module = string.Join("::", (type.Namespace ?? string.Empty)
+                .Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(SnakeCase));
+            string name = SnakeCase(type.Name);
+            return string.IsNullOrEmpty(module) ? name : module + "::" + name;
         }
 
         private static string SnakeCase(string value)

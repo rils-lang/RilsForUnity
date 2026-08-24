@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Diagnostics.Utils.ValidateHeap()"), "unity_engine::diagnostics::Utils::validate_heap", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Diagnostics.Utils.ValidateHeap()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Diagnostics.Utils.ValidateHeap()"), "unity_engine::diagnostics::utils::validate_heap", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Diagnostics.Utils.ValidateHeap()"),
                 arguments =>
                 {
                     global::UnityEngine.Diagnostics.Utils.@ValidateHeap();

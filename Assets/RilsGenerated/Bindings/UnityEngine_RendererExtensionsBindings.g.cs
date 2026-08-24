@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.RendererExtensions.UpdateGIMaterials(UnityEngine.Renderer)"), "unity_engine::RendererExtensions::update_gi_materials", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Renderer") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.RendererExtensions.UpdateGIMaterials(UnityEngine.Renderer)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.RendererExtensions.UpdateGIMaterials(UnityEngine.Renderer)"), "unity_engine::renderer_extensions::update_gi_materials", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Renderer") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.RendererExtensions.UpdateGIMaterials(UnityEngine.Renderer)"),
                 arguments =>
                 {
                     global::UnityEngine.RendererExtensions.@UpdateGIMaterials(RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Renderer>(handles, arguments[0]));

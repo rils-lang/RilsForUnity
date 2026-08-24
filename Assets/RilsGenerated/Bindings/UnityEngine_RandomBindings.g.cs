@@ -11,86 +11,86 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV()"), "unity_engine::Random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV()"), "unity_engine::random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV()"),
                 arguments =>
                 {
                     return UnityEngine_ColorBindings.Write(global::UnityEngine.Random.@ColorHSV());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single)"), "unity_engine::Random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single)"), "unity_engine::random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single)"),
                 arguments =>
                 {
                     return UnityEngine_ColorBindings.Write(global::UnityEngine.Random.@ColorHSV(arguments[0].AsF32(), arguments[1].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single)"), "unity_engine::Random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single)"), "unity_engine::random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single)"),
                 arguments =>
                 {
                     return UnityEngine_ColorBindings.Write(global::UnityEngine.Random.@ColorHSV(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32(), arguments[3].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"), "unity_engine::Random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"), "unity_engine::random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"),
                 arguments =>
                 {
                     return UnityEngine_ColorBindings.Write(global::UnityEngine.Random.@ColorHSV(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32(), arguments[3].AsF32(), arguments[4].AsF32(), arguments[5].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"), "unity_engine::Random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"), "unity_engine::random::color_hsv", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Color"), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.ColorHSV(System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single,System.Single)"),
                 arguments =>
                 {
                     return UnityEngine_ColorBindings.Write(global::UnityEngine.Random.@ColorHSV(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32(), arguments[3].AsF32(), arguments[4].AsF32(), arguments[5].AsF32(), arguments[6].AsF32(), arguments[7].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.InitState(System.Int32)"), "unity_engine::Random::init_state", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.InitState(System.Int32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.InitState(System.Int32)"), "unity_engine::random::init_state", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.InitState(System.Int32)"),
                 arguments =>
                 {
                     global::UnityEngine.Random.@InitState(arguments[0].AsI32());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.insideUnitCircle [get]"), "unity_engine::Random::inside_unit_circle", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector2"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.insideUnitCircle [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.insideUnitCircle [get]"), "unity_engine::random::inside_unit_circle", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector2"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.insideUnitCircle [get]"),
                 arguments =>
                 {
                     return UnityEngine_Vector2Bindings.Write(global::UnityEngine.Random.@insideUnitCircle);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.insideUnitSphere [get]"), "unity_engine::Random::inside_unit_sphere", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector3"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.insideUnitSphere [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.insideUnitSphere [get]"), "unity_engine::random::inside_unit_sphere", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector3"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.insideUnitSphere [get]"),
                 arguments =>
                 {
                     return UnityEngine_Vector3Bindings.Write(global::UnityEngine.Random.@insideUnitSphere);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.onUnitSphere [get]"), "unity_engine::Random::on_unit_sphere", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector3"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.onUnitSphere [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.onUnitSphere [get]"), "unity_engine::random::on_unit_sphere", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector3"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.onUnitSphere [get]"),
                 arguments =>
                 {
                     return UnityEngine_Vector3Bindings.Write(global::UnityEngine.Random.@onUnitSphere);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.Range(System.Single,System.Single)"), "unity_engine::Random::range", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.Range(System.Single,System.Single)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.Range(System.Single,System.Single)"), "unity_engine::random::range", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.Range(System.Single,System.Single)"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Random.@Range(arguments[0].AsF32(), arguments[1].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.Range(System.Int32,System.Int32)"), "unity_engine::Random::range", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.Range(System.Int32,System.Int32)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.Range(System.Int32,System.Int32)"), "unity_engine::random::range", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.Range(System.Int32,System.Int32)"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Random.@Range(arguments[0].AsI32(), arguments[1].AsI32()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.rotation [get]"), "unity_engine::Random::rotation", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Quaternion"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.rotation [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.rotation [get]"), "unity_engine::random::rotation", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Quaternion"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.rotation [get]"),
                 arguments =>
                 {
                     return UnityEngine_QuaternionBindings.Write(global::UnityEngine.Random.@rotation);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.rotationUniform [get]"), "unity_engine::Random::rotation_uniform", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Quaternion"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.rotationUniform [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.rotationUniform [get]"), "unity_engine::random::rotation_uniform", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Quaternion"), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.rotationUniform [get]"),
                 arguments =>
                 {
                     return UnityEngine_QuaternionBindings.Write(global::UnityEngine.Random.@rotationUniform);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.value [get]"), "unity_engine::Random::value", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.value [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Random.value [get]"), "unity_engine::random::value", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Random.value [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Random.@value);

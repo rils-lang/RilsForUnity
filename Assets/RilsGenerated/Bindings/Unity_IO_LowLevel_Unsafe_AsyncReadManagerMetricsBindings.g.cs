@@ -11,33 +11,33 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.ClearCompletedMetrics()"), "unity::io::low_level::unsafe::AsyncReadManagerMetrics::clear_completed_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.ClearCompletedMetrics()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.ClearCompletedMetrics()"), "unity::io::low_level::unsafe::async_read_manager_metrics::clear_completed_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.ClearCompletedMetrics()"),
                 arguments =>
                 {
                     global::Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.@ClearCompletedMetrics();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.GetTotalSizeOfNonASRMReadsBytes(System.Boolean)"), "unity::io::low_level::unsafe::AsyncReadManagerMetrics::get_total_size_of_non_asrm_reads_bytes", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.GetTotalSizeOfNonASRMReadsBytes(System.Boolean)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.GetTotalSizeOfNonASRMReadsBytes(System.Boolean)"), "unity::io::low_level::unsafe::async_read_manager_metrics::get_total_size_of_non_asrm_reads_bytes", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.U64), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.GetTotalSizeOfNonASRMReadsBytes(System.Boolean)"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.@GetTotalSizeOfNonASRMReadsBytes(arguments[0].AsBool()));
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.IsEnabled()"), "unity::io::low_level::unsafe::AsyncReadManagerMetrics::is_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.IsEnabled()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.IsEnabled()"), "unity::io::low_level::unsafe::async_read_manager_metrics::is_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.IsEnabled()"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.@IsEnabled());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StartCollectingMetrics()"), "unity::io::low_level::unsafe::AsyncReadManagerMetrics::start_collecting_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StartCollectingMetrics()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StartCollectingMetrics()"), "unity::io::low_level::unsafe::async_read_manager_metrics::start_collecting_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StartCollectingMetrics()"),
                 arguments =>
                 {
                     global::Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.@StartCollectingMetrics();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StopCollectingMetrics()"), "unity::io::low_level::unsafe::AsyncReadManagerMetrics::stop_collecting_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StopCollectingMetrics()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StopCollectingMetrics()"), "unity::io::low_level::unsafe::async_read_manager_metrics::stop_collecting_metrics", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.StopCollectingMetrics()"),
                 arguments =>
                 {
                     global::Unity.IO.LowLevel.Unsafe.AsyncReadManagerMetrics.@StopCollectingMetrics();

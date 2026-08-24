@@ -217,6 +217,13 @@ namespace RilsForUnity.Generated
                     return RilsValue.From(global::UnityEngine.Camera.@HorizontalToVerticalFieldOfView(arguments[0].AsF32(), arguments[1].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Camera.IsDistributedCamera [get]"), "unity_engine::Camera::is_distributed_camera", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Camera") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Camera.IsDistributedCamera [get]"),
+                arguments =>
+                {
+                    global::UnityEngine.Camera receiver = RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Camera>(handles, arguments[0]);
+                    return RilsValue.From(receiver.@IsDistributedCamera);
+                }));
+            registry.Register(new RilsHostFunction(
                 new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Camera.iso [get]"), "unity_engine::Camera::iso", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Camera") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Camera.iso [get]"),
                 arguments =>
                 {
@@ -624,6 +631,14 @@ namespace RilsForUnity.Generated
                 {
                     global::UnityEngine.Camera receiver = RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Camera>(handles, arguments[0]);
                     receiver.@forceIntoRenderTexture = arguments[1].AsBool();
+                    return RilsValue.Unit;
+                }));
+            registry.Register(new RilsHostFunction(
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Camera.IsDistributedCamera [set]"), "unity_engine::Camera::set_is_distributed_camera", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { RilsHostParameter.NamedHandle("unity_engine::Camera"), new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.RefMutSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Camera.IsDistributedCamera [set]"),
+                arguments =>
+                {
+                    global::UnityEngine.Camera receiver = RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Camera>(handles, arguments[0]);
+                    receiver.@IsDistributedCamera = arguments[1].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(

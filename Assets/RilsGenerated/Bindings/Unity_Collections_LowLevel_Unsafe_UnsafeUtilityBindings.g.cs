@@ -11,19 +11,19 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.CheckForLeaks()"), "unity::collections::low_level::unsafe::UnsafeUtility::check_for_leaks", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.CheckForLeaks()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.CheckForLeaks()"), "unity::collections::low_level::unsafe::unsafe_utility::check_for_leaks", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.CheckForLeaks()"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.@CheckForLeaks());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ForgiveLeaks()"), "unity::collections::low_level::unsafe::UnsafeUtility::forgive_leaks", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ForgiveLeaks()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ForgiveLeaks()"), "unity::collections::low_level::unsafe::unsafe_utility::forgive_leaks", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ForgiveLeaks()"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.@ForgiveLeaks());
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ReleaseGCObject(System.UInt64)"), "unity::collections::low_level::unsafe::UnsafeUtility::release_gc_object", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ReleaseGCObject(System.UInt64)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ReleaseGCObject(System.UInt64)"), "unity::collections::low_level::unsafe::unsafe_utility::release_gc_object", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.U64) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Collections.LowLevel.Unsafe.UnsafeUtility.ReleaseGCObject(System.UInt64)"),
                 arguments =>
                 {
                     global::Unity.Collections.LowLevel.Unsafe.UnsafeUtility.@ReleaseGCObject(arguments[0].AsU64());

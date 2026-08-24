@@ -11,83 +11,83 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.CacheLineSize"), "unity::jobs::low_level::unsafe::JobsUtility::cache_line_size", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.CacheLineSize"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.CacheLineSize"), "unity::jobs::low_level::unsafe::jobs_utility::cache_line_size", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.CacheLineSize"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@CacheLineSize);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.IsExecutingJob [get]"), "unity::jobs::low_level::unsafe::JobsUtility::is_executing_job", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.IsExecutingJob [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.IsExecutingJob [get]"), "unity::jobs::low_level::unsafe::jobs_utility::is_executing_job", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.IsExecutingJob [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@IsExecutingJob);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [get]"), "unity::jobs::low_level::unsafe::JobsUtility::job_compiler_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [get]"), "unity::jobs::low_level::unsafe::jobs_utility::job_compiler_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobCompilerEnabled);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [get]"), "unity::jobs::low_level::unsafe::JobsUtility::job_debugger_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [get]"), "unity::jobs::low_level::unsafe::jobs_utility::job_debugger_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobDebuggerEnabled);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [get]"), "unity::jobs::low_level::unsafe::JobsUtility::job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [get]"), "unity::jobs::low_level::unsafe::jobs_utility::job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobWorkerCount);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount [get]"), "unity::jobs::low_level::unsafe::JobsUtility::job_worker_maximum_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount [get]"), "unity::jobs::low_level::unsafe::jobs_utility::job_worker_maximum_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerMaximumCount [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobWorkerMaximumCount);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount"), "unity::jobs::low_level::unsafe::JobsUtility::max_job_thread_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount"), "unity::jobs::low_level::unsafe::jobs_utility::max_job_thread_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.MaxJobThreadCount"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@MaxJobThreadCount);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount()"), "unity::jobs::low_level::unsafe::JobsUtility::reset_job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount()"), "unity::jobs::low_level::unsafe::jobs_utility::reset_job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ResetJobWorkerCount()"),
                 arguments =>
                 {
                     global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@ResetJobWorkerCount();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [set]"), "unity::jobs::low_level::unsafe::JobsUtility::set_job_compiler_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [set]"), "unity::jobs::low_level::unsafe::jobs_utility::set_job_compiler_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobCompilerEnabled [set]"),
                 arguments =>
                 {
                     global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobCompilerEnabled = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [set]"), "unity::jobs::low_level::unsafe::JobsUtility::set_job_debugger_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [set]"), "unity::jobs::low_level::unsafe::jobs_utility::set_job_debugger_enabled", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobDebuggerEnabled [set]"),
                 arguments =>
                 {
                     global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobDebuggerEnabled = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [set]"), "unity::jobs::low_level::unsafe::JobsUtility::set_job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [set]"), "unity::jobs::low_level::unsafe::jobs_utility::set_job_worker_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount [set]"),
                 arguments =>
                 {
                     global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@JobWorkerCount = arguments[0].AsI32();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndex [get]"), "unity::jobs::low_level::unsafe::JobsUtility::thread_index", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndex [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndex [get]"), "unity::jobs::low_level::unsafe::jobs_utility::thread_index", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndex [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@ThreadIndex);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndexCount [get]"), "unity::jobs::low_level::unsafe::JobsUtility::thread_index_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndexCount [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndexCount [get]"), "unity::jobs::low_level::unsafe::jobs_utility::thread_index_count", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Jobs.LowLevel.Unsafe.JobsUtility.ThreadIndexCount [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Jobs.LowLevel.Unsafe.JobsUtility.@ThreadIndexCount);

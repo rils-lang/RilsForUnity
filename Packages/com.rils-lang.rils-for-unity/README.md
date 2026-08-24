@@ -14,6 +14,9 @@ This package integrates the Rils runtime with Unity 2022.3 LTS and later in the
 - `RilsLibraryAsset` importing explicitly distributed `.rilslib` artifacts;
 - the `rils_for_unity` Rils library, including the `RilsBehaviour` lifecycle trait;
 - `RilsBehaviour`, which runs a dragged bytecode asset from Unity lifecycle callbacks;
+- Unity Console routing for Rils `print!` and `println!` output;
+- managed formatting for generated inline values and Unity object handles in formatted output;
+- standard-library host capabilities enabled consistently during Editor compilation and Player execution;
 - an editor command that generates Unity host manifest fragments under `.rils/manifest/`;
 - optional Addressables loading support.
 
@@ -93,31 +96,17 @@ filters them by declaring source, so each main asset owns only the entries decla
 At runtime the selected entry is constructed through `Default::default()`, retained as one opaque
 Rils value for the component lifetime, and invoked through `RilsBehaviour` trait-method identity.
 
-The first UnityEngine binding catalog is available through these modules:
+Unity API declarations and Player handlers come entirely from the generated binding catalog; the
+package no longer carries a second hand-written UnityEngine catalog. `UnityEngine.Object` subclasses
+retain their logical inheritance and use opaque `HostHandle` transport. Eligible structs such as
+`Vector2`, `Vector3`, `Quaternion`, and `Color` use explicit little-endian `fields(f32,...)` inline
+payloads. Static API containers become snake_case modules such as `unity_engine::time` and
+`unity_engine::application`, while object and value members remain available through their generated
+logical types. String, collection, enum, constant, and general project API exports require later work.
 
-- `unity_engine::object`: validity and instance ID checks.
-- `unity_engine::game_object`: hierarchy/self active state, activation, layer/static state, and
-  `Transform` lookup.
-- `unity_engine::component`: lookup of the owning `GameObject` and `Transform`.
-- `unity_engine::behaviour`: enabled and active/enabled state for `Behaviour`-derived components.
-- `unity_engine::transform`: `Vector3` world/local position, local scale, and Euler-angle getters and
-  setters, with scalar coordinate getters retained for convenient inspection.
-- `unity_engine::Vector2` / `Vector3`: constructors, components, magnitude, squared magnitude, and
-  normalized values.
-- `unity_engine::Quaternion`: identity, Euler construction, and components.
-- `unity_engine::Color`: RGB/RGBA construction and components.
-- `unity_engine::time`: scaled/unscaled frame deltas and clocks, time scale, maximum delta time,
-  frame counters, and fixed-step state.
-
-Each catalog module owns immutable function descriptors with deterministic IDs and separate static
-handlers. The Editor serializes descriptors without executing handlers; the Player binds those same
-descriptors to direct C# calls, keeping the path AOT/IL2CPP friendly. Host Manifest v4 declares
-`unity_engine::Object`, `Component : Object`, `Behaviour : Component`,
-`MonoBehaviour : Behaviour`, `GameObject : Object`, and `Transform : Component`. Rils and the
-Analyzer retain these logical types and inherited methods, while C ABI version 5 transports their
-values as opaque `HostHandle` records. `Vector2`, `Vector3`, `Quaternion`, and `Color` are copied as
-explicit little-endian `fields(f32,...)` inline payloads rather than managed struct memory.
-String, collection, enum, constant, and general project API exports require later work.
+The generated C# catalog is required in both the Editor and Player. If it is missing,
+`RilsBehaviour` reports an explicit instruction to run `Rils > Generate Unity Bindings` instead of
+silently falling back to a smaller API surface.
 
 Unity binding discovery is configured by assembly only in the project `rils.toml`:
 
@@ -130,7 +119,9 @@ csharp_output = "Assets/RilsGenerated/Bindings"
 
 `Rils > Generate Unity Bindings` scans the assemblies loaded by the current Editor. CLR namespaces
 become snake_case Rils module paths, `UnityEngine.Object` subclasses use `HostHandle`, and eligible
-structs are classified from their public instance fields into a canonical `fields(...)` layout.
+structs are classified from their public instance fields into a canonical `fields(...)` layout. CLR
+static classes and classes whose declared public API is entirely static become Rils modules rather
+than transportable values.
 Distinct mapped overload signatures retain one Rils member name. Unsupported types and members,
 `ref/out/in`, generics, payload overflows, and overloads that collapse to the same mapped parameter
 signature are written to `.rils/generated/unity-bindings-report.json`. The same IR writes binary fragments to
@@ -143,6 +134,7 @@ use unity_engine::*;
 
 let position = Vector3::new(1.0f32, 2.0f32, 3.0f32);
 let tint = Color::new(1.0f32, 0.5f32, 0.25f32, 1.0f32);
+let is_playing = application::is_playing();
 ```
 
 ## Host manifests

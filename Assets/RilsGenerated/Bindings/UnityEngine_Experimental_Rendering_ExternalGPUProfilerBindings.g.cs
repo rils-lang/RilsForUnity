@@ -11,21 +11,21 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.BeginGPUCapture()"), "unity_engine::experimental::rendering::ExternalGPUProfiler::begin_gpu_capture", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.BeginGPUCapture()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.BeginGPUCapture()"), "unity_engine::experimental::rendering::external_gpu_profiler::begin_gpu_capture", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.BeginGPUCapture()"),
                 arguments =>
                 {
                     global::UnityEngine.Experimental.Rendering.ExternalGPUProfiler.@BeginGPUCapture();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.EndGPUCapture()"), "unity_engine::experimental::rendering::ExternalGPUProfiler::end_gpu_capture", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.EndGPUCapture()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.EndGPUCapture()"), "unity_engine::experimental::rendering::external_gpu_profiler::end_gpu_capture", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.EndGPUCapture()"),
                 arguments =>
                 {
                     global::UnityEngine.Experimental.Rendering.ExternalGPUProfiler.@EndGPUCapture();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.IsAttached()"), "unity_engine::experimental::rendering::ExternalGPUProfiler::is_attached", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.IsAttached()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.IsAttached()"), "unity_engine::experimental::rendering::external_gpu_profiler::is_attached", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.Rendering.ExternalGPUProfiler.IsAttached()"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Experimental.Rendering.ExternalGPUProfiler.@IsAttached());

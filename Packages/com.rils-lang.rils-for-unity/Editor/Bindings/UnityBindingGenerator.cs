@@ -23,6 +23,7 @@ namespace Rils.Unity.Editor
                 UnityBindingGenerationResult result = Generate(check: false);
                 WriteStatus(success: true, "generated");
                 AssetDatabase.Refresh();
+                ReimportRilsAssets();
                 Debug.Log(Summary(result));
             }
             catch (Exception exception)
@@ -69,6 +70,8 @@ namespace Rils.Unity.Editor
             SynchronizeText(csharpRoot, sources, check, differences);
             RemoveLegacyAssemblyManifest(
                 Path.Combine(manifestRoot, "UnityEngine_CoreModule.rilhm"), check, differences);
+            RemoveLegacyManifestDirectory(
+                Path.Combine(manifestRoot, "unity-engine"), check, differences);
 
             string reportPath = Path.Combine(projectRoot, RelativeReportPath);
             if (!check)
@@ -113,12 +116,16 @@ namespace Rils.Unity.Editor
         {
             Synchronize(
                 root,
-                expected.ToDictionary(pair => pair.Key, pair => Utf8.GetBytes(pair.Value),
+                expected.ToDictionary(pair => pair.Key,
+                    pair => Utf8.GetBytes(NormalizeLineEndings(pair.Value)),
                     StringComparer.Ordinal),
                 null,
                 check,
                 differences);
         }
+
+        private static string NormalizeLineEndings(string value) =>
+            value.Replace("\r\n", "\n").Replace('\r', '\n');
 
         private static void Synchronize(
             string root,
@@ -186,6 +193,29 @@ namespace Rils.Unity.Editor
             if (!File.Exists(path)) return;
             differences.Add(RelativeProjectPath(path));
             if (!check) File.Delete(path);
+        }
+
+        private static void RemoveLegacyManifestDirectory(
+            string path,
+            bool check,
+            List<string> differences)
+        {
+            if (!Directory.Exists(path)) return;
+            differences.Add(RelativeProjectPath(path));
+            if (!check) Directory.Delete(path, recursive: true);
+        }
+
+        private static void ReimportRilsAssets()
+        {
+            foreach (string sourcePath in Directory.GetFiles(
+                         Application.dataPath,
+                         "*.rils",
+                         SearchOption.AllDirectories))
+            {
+                string assetPath = "Assets" + sourcePath.Substring(Application.dataPath.Length)
+                    .Replace(Path.DirectorySeparatorChar, '/');
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            }
         }
 
         private static string RelativeProjectPath(string path)

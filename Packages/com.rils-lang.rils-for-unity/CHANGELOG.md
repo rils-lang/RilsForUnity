@@ -2,6 +2,17 @@
 
 ## [0.1.0] - Unreleased
 
+- Routed Rils `print!` and `println!` output through the C ABI v6 managed callback into the Unity
+  Console. Adjacent `print!` fragments are buffered until a line boundary and logs retain their
+  `RilsBehaviour` context. Editor compilation and Player execution enable all host-backed Rils
+  standard-library capabilities before freezing the host registry. Generated bindings also decode
+  inline values and object handles before formatting, so values such as `Vector3` use Unity's
+  managed `ToString()` representation instead of a logical-type placeholder.
+- Removed the parallel hand-written UnityEngine binding catalog. Editor manifests and Player handlers
+  now use the assembly-generated catalog exclusively; generation also removes obsolete
+  `.rils/manifest/unity-engine` fragments and reimports Rils assets.
+- Generated bindings now expose CLR static classes and Unity classes whose declared public API is
+  entirely static as Rils modules, including APIs such as `unity_engine::application::is_playing()`.
 - Upgraded generated host fragments to Host Manifest v4 and the bundled facade to C ABI version 5;
   distinct mapped overload signatures now keep the same Rils member name.
   Added fixed-layout inline transport for `Vector2`, `Vector3`, `Quaternion`, and `Color`; Transform

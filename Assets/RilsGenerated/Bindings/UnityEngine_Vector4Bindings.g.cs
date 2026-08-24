@@ -55,6 +55,13 @@ namespace RilsForUnity.Generated
                     return UnityEngine_Vector4Bindings.Write(global::UnityEngine.Vector4.@LerpUnclamped(UnityEngine_Vector4Bindings.Read(arguments[0]), UnityEngine_Vector4Bindings.Read(arguments[1]), arguments[2].AsF32()));
                 }));
             registry.Register(new RilsHostFunction(
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector4.magnitude [get]"), "unity_engine::Vector4::magnitude", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector4") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector4.magnitude [get]"),
+                arguments =>
+                {
+                    global::UnityEngine.Vector4 receiver = UnityEngine_Vector4Bindings.Read(arguments[0]);
+                    return RilsValue.From(receiver.@magnitude);
+                }));
+            registry.Register(new RilsHostFunction(
                 new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector4.Max(UnityEngine.Vector4,UnityEngine.Vector4)"), "unity_engine::Vector4::max", "unity.generated.unityengine_coremodule", RilsHostParameter.NamedValue("unity_engine::Vector4"), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector4"), RilsHostParameter.NamedValue("unity_engine::Vector4") }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector4.Max(UnityEngine.Vector4,UnityEngine.Vector4)"),
                 arguments =>
                 {
@@ -128,6 +135,13 @@ namespace RilsForUnity.Generated
                     global::UnityEngine.Vector4 receiver = UnityEngine_Vector4Bindings.Read(arguments[0]);
                     receiver.@Set(arguments[1].AsF32(), arguments[2].AsF32(), arguments[3].AsF32(), arguments[4].AsF32());
                     return RilsValue.Unit;
+                }));
+            registry.Register(new RilsHostFunction(
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector4.sqrMagnitude [get]"), "unity_engine::Vector4::sqr_magnitude", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector4") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector4.sqrMagnitude [get]"),
+                arguments =>
+                {
+                    global::UnityEngine.Vector4 receiver = UnityEngine_Vector4Bindings.Read(arguments[0]);
+                    return RilsValue.From(receiver.@sqrMagnitude);
                 }));
             registry.Register(new RilsHostFunction(
                 new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Vector4.w"), "unity_engine::Vector4::w", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] { RilsHostParameter.NamedValue("unity_engine::Vector4") }, receiver: RilsHostReceiver.RefSelf, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Vector4.w"),

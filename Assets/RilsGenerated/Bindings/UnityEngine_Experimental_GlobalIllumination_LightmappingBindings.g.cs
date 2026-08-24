@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.Lightmapping.ResetDelegate()"), "unity_engine::experimental::global_illumination::Lightmapping::reset_delegate", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.Lightmapping.ResetDelegate()"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.Lightmapping.ResetDelegate()"), "unity_engine::experimental::global_illumination::lightmapping::reset_delegate", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Experimental.GlobalIllumination.Lightmapping.ResetDelegate()"),
                 arguments =>
                 {
                     global::UnityEngine.Experimental.GlobalIllumination.Lightmapping.@ResetDelegate();

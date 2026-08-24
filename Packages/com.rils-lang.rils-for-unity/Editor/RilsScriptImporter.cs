@@ -30,6 +30,7 @@ namespace Rils.Unity.Editor
                 RilsHostRegistry? hosts = null;
                 try
                 {
+                    runtime.AllowStandardLibrary();
                     if (hostManifestFragments.Count != 0)
                     {
                         hosts = new RilsHostRegistry(runtime);
@@ -50,7 +51,6 @@ namespace Rils.Unity.Editor
                                 "unity.generated." +
                                 UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
                         }
-                        UnityEngineBindingCatalog.AllowAllCapabilities(runtime);
                         runtime.FreezeHostRegistry();
                     }
                     using (RilsModule module = runtime.CompileFile(fullPath))

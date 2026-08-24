@@ -11,7 +11,7 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.Timestamp [get]"), "unity::profiling::low_level::unsafe::ProfilerUnsafeUtility::timestamp", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.Timestamp [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.Timestamp [get]"), "unity::profiling::low_level::unsafe::profiler_unsafe_utility::timestamp", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I64), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.Timestamp [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.@Timestamp);

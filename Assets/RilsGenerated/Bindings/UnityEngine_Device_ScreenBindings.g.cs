@@ -11,117 +11,117 @@ namespace RilsForUnity.Generated
         internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)
         {
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [get]"), "unity_engine::device::Screen::autorotate_to_landscape_left", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [get]"), "unity_engine::device::screen::autorotate_to_landscape_left", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@autorotateToLandscapeLeft);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [get]"), "unity_engine::device::Screen::autorotate_to_landscape_right", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [get]"), "unity_engine::device::screen::autorotate_to_landscape_right", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@autorotateToLandscapeRight);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [get]"), "unity_engine::device::Screen::autorotate_to_portrait", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [get]"), "unity_engine::device::screen::autorotate_to_portrait", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@autorotateToPortrait);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [get]"), "unity_engine::device::Screen::autorotate_to_portrait_upside_down", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [get]"), "unity_engine::device::screen::autorotate_to_portrait_upside_down", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@autorotateToPortraitUpsideDown);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [get]"), "unity_engine::device::Screen::brightness", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [get]"), "unity_engine::device::screen::brightness", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@brightness);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.dpi [get]"), "unity_engine::device::Screen::dpi", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.dpi [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.dpi [get]"), "unity_engine::device::screen::dpi", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.F32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.dpi [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@dpi);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [get]"), "unity_engine::device::Screen::full_screen", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [get]"), "unity_engine::device::screen::full_screen", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Bool), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@fullScreen);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.height [get]"), "unity_engine::device::Screen::height", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.height [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.height [get]"), "unity_engine::device::screen::height", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.height [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@height);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [set]"), "unity_engine::device::Screen::set_autorotate_to_landscape_left", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [set]"), "unity_engine::device::screen::set_autorotate_to_landscape_left", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeLeft [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@autorotateToLandscapeLeft = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [set]"), "unity_engine::device::Screen::set_autorotate_to_landscape_right", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [set]"), "unity_engine::device::screen::set_autorotate_to_landscape_right", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToLandscapeRight [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@autorotateToLandscapeRight = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [set]"), "unity_engine::device::Screen::set_autorotate_to_portrait", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [set]"), "unity_engine::device::screen::set_autorotate_to_portrait", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortrait [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@autorotateToPortrait = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [set]"), "unity_engine::device::Screen::set_autorotate_to_portrait_upside_down", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [set]"), "unity_engine::device::screen::set_autorotate_to_portrait_upside_down", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.autorotateToPortraitUpsideDown [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@autorotateToPortraitUpsideDown = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [set]"), "unity_engine::device::Screen::set_brightness", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [set]"), "unity_engine::device::screen::set_brightness", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.F32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.brightness [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@brightness = arguments[0].AsF32();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [set]"), "unity_engine::device::Screen::set_full_screen", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [set]"), "unity_engine::device::screen::set_full_screen", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.fullScreen [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@fullScreen = arguments[0].AsBool();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.SetResolution(System.Int32,System.Int32,System.Boolean)"), "unity_engine::device::Screen::set_resolution", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.SetResolution(System.Int32,System.Int32,System.Boolean)"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.SetResolution(System.Int32,System.Int32,System.Boolean)"), "unity_engine::device::screen::set_resolution", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter(RilsValueTag.Bool) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.SetResolution(System.Int32,System.Int32,System.Boolean)"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@SetResolution(arguments[0].AsI32(), arguments[1].AsI32(), arguments[2].AsBool());
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [set]"), "unity_engine::device::Screen::set_sleep_timeout", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [set]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [set]"), "unity_engine::device::screen::set_sleep_timeout", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.Unit), new RilsHostParameter[] { new RilsHostParameter(RilsValueTag.I32) }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [set]"),
                 arguments =>
                 {
                     global::UnityEngine.Device.Screen.@sleepTimeout = arguments[0].AsI32();
                     return RilsValue.Unit;
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [get]"), "unity_engine::device::Screen::sleep_timeout", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [get]"), "unity_engine::device::screen::sleep_timeout", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.sleepTimeout [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@sleepTimeout);
                 }));
             registry.Register(new RilsHostFunction(
-                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.width [get]"), "unity_engine::device::Screen::width", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.width [get]"),
+                new RilsHostFunctionDescriptor(RilsHostStableId.FromCanonicalName("UnityEngine.CoreModule:UnityEngine.Device.Screen.width [get]"), "unity_engine::device::screen::width", "unity.generated.unityengine_coremodule", new RilsHostParameter(RilsValueTag.I32), new RilsHostParameter[] {  }, receiver: RilsHostReceiver.None, managedMemberName: "UnityEngine.CoreModule:UnityEngine.Device.Screen.width [get]"),
                 arguments =>
                 {
                     return RilsValue.From(global::UnityEngine.Device.Screen.@width);

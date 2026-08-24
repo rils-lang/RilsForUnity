@@ -51,7 +51,7 @@ namespace Rils.Unity.Editor
             source.AppendLine("    {");
             source.AppendLine("        [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.BeforeSceneLoad)]");
             source.AppendLine("        private static void Install() => UnityGeneratedBindingRegistry.Install(");
-            source.AppendLine("            \"rils.unity.generated\", RegisterAll, AllowAllCapabilities);");
+            source.AppendLine("            \"rils.unity.generated\", RegisterAll, AllowAllCapabilities, TryFormat);");
             source.AppendLine();
             source.AppendLine("        public static void RegisterAll(RilsHostRegistry registry, UnityObjectHandleTable handles)");
             source.AppendLine("        {");
@@ -83,6 +83,25 @@ namespace Rils.Unity.Editor
                 source.Append("            registry.AllowCapability(\"")
                     .Append(Escape(capability)).AppendLine("\");");
             }
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        public static string? TryFormat(string logicalType, RilsValue value, RilsHostFormatSpec spec, UnityObjectHandleTable handles)");
+            source.AppendLine("        {");
+            source.AppendLine("            _ = spec;");
+            source.AppendLine("            switch (logicalType)");
+            source.AppendLine("            {");
+            foreach (KeyValuePair<Type, UnityBindingTypeReport> pair in scan.Types
+                         .Where(pair => pair.Value.transport != "StaticModule")
+                         .OrderBy(pair => pair.Value.rilsType, StringComparer.Ordinal))
+            {
+                string managedValue = pair.Value.transport == "InlineValue"
+                    ? ClassName(pair.Key) + ".Read(value)"
+                    : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(pair.Key) + ">(handles, value)";
+                source.Append("                case \"").Append(Escape(pair.Value.rilsType))
+                    .Append("\": return ").Append(managedValue).AppendLine(".ToString();");
+            }
+            source.AppendLine("                default: return null;");
+            source.AppendLine("            }");
             source.AppendLine("        }");
             source.AppendLine("    }");
             source.AppendLine();

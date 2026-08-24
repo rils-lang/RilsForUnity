@@ -22,6 +22,8 @@ python Tools/rils_for_unity.py open
 python Tools/rils_for_unity.py close
 python Tools/rils_for_unity.py bindings
 python Tools/rils_for_unity.py bindings --check
+python Tools/rils_for_unity.py roslyn
+python Tools/rils_for_unity.py roslyn --check
 ```
 
 Use `open --unity D:\path\to\Unity.exe` to replace the saved path. The selected editor version must
@@ -35,6 +37,12 @@ against the assemblies selected in `rils.toml`, writes Manifest fragments to `.r
 and writes direct C# handlers to `Assets/RilsGenerated/Bindings/`. `--check` fails when either output is
 stale. The diagnostic report and command status stay under ignored `.rils/generated/`; generated C#
 sources are reproducible project source and may be committed with their `.meta` files.
+
+`roslyn` restores, builds, and runs the tests under `Roslyn/`, then copies the deterministic
+`RilsForUnity.SourceGenerator.dll` into the Unity package. The packaged DLL is a committed UPM
+artifact labelled `RoslynAnalyzer`; its `Microsoft.CodeAnalysis` dependencies are supplied by Unity
+2022.3 and are not copied into the package. `--check` rebuilds and fails when the packaged DLL is
+missing or stale. Local `bin/` and `obj/` directories remain ignored.
 
 ## Maintenance
 

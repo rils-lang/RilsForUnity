@@ -2,6 +2,11 @@
 
 ## [0.1.0] - Unreleased
 
+- Added an attribute-driven Roslyn incremental generator for project-local static C# modules. It
+  emits direct handlers during normal Unity compilation and automatically synchronizes local Host
+  Manifest fragments after assembly reloads, removing the manual regeneration step for frequently
+  changing project APIs. The initial transport surface covers primitive scalar parameters and
+  returns.
 - Routed Rils `print!` and `println!` output through the C ABI v6 managed callback into the Unity
   Console. Adjacent `print!` fragments are buffered until a line boundary and logs retain their
   `RilsBehaviour` context. Editor compilation and Player execution enable all host-backed Rils

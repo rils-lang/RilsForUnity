@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -379,6 +380,64 @@ def generate_bindings(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def build_roslyn_generator(arguments: argparse.Namespace) -> int:
+    test_project = (
+        PROJECT_DIR
+        / "Roslyn"
+        / "RilsForUnity.SourceGenerator.Tests"
+        / "RilsForUnity.SourceGenerator.Tests.csproj"
+    )
+    command = [
+        "dotnet",
+        "run",
+        "--project",
+        str(test_project),
+        "-c",
+        "Release",
+    ]
+    result = subprocess.run(command, cwd=PROJECT_DIR, check=False)
+    if result.returncode != 0:
+        raise ToolError("Roslyn source generator build or tests failed.")
+
+    built_dll = (
+        PROJECT_DIR
+        / "Roslyn"
+        / "RilsForUnity.SourceGenerator"
+        / "bin"
+        / "Release"
+        / "netstandard2.0"
+        / "RilsForUnity.SourceGenerator.dll"
+    )
+    package_dll = (
+        PROJECT_DIR
+        / "Packages"
+        / "com.rils-lang.rils-for-unity"
+        / "Editor"
+        / "SourceGenerators"
+        / "RilsForUnity.SourceGenerator.dll"
+    )
+    if not built_dll.is_file():
+        raise ToolError(f"Roslyn build did not produce the expected DLL: {built_dll}")
+
+    built_bytes = built_dll.read_bytes()
+    packaged_bytes = package_dll.read_bytes() if package_dll.is_file() else None
+    if arguments.check:
+        if packaged_bytes != built_bytes:
+            raise ToolError(
+                "The packaged Roslyn source generator is out of date; "
+                "run 'python Tools/rils_for_unity.py roslyn'."
+            )
+        print(f"Checked packaged Roslyn generator ({hashlib.sha256(built_bytes).hexdigest()[:12]}).")
+        return 0
+
+    package_dll.parent.mkdir(parents=True, exist_ok=True)
+    temporary = package_dll.with_suffix(".dll.tmp")
+    temporary.write_bytes(built_bytes)
+    temporary.replace(package_dll)
+    print(f"Built and packaged Roslyn generator: {package_dll}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -400,6 +459,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--check", action="store_true", help="Fail when generated bindings are out of date"
     )
     bindings_parser.set_defaults(handler=generate_bindings)
+
+    roslyn_parser = subparsers.add_parser(
+        "roslyn", help="Build, test, and package the project-local Roslyn binding generator"
+    )
+    roslyn_parser.add_argument(
+        "--check", action="store_true", help="Fail when the packaged generator DLL is out of date"
+    )
+    roslyn_parser.set_defaults(handler=build_roslyn_generator)
     return parser
 
 

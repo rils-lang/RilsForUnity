@@ -108,6 +108,37 @@ The generated C# catalog is required in both the Editor and Player. If it is mis
 `RilsBehaviour` reports an explicit instruction to run `Rils > Generate Unity Bindings` instead of
 silently falling back to a smaller API surface.
 
+### Project-local C# bindings
+
+Project code can expose public static methods without running the UnityEngine binding command after
+each edit. Mark a static class with `RilsModule` and opt individual methods in with `RilsExport`:
+
+```csharp
+using RilsForUnity;
+
+[RilsModule("game::math")]
+public static class GameMath
+{
+    [RilsExport]
+    public static int Add(int left, int right) => left + right;
+
+    [RilsExport("is_positive")]
+    public static bool IsPositive(float value) => value > 0.0F;
+}
+```
+
+The packaged Roslyn incremental generator runs as part of the affected C# assembly compilation,
+emits direct handlers into that assembly, and installs them automatically in the Editor and Player.
+After an assembly reload, the Editor updates changed Host Manifest bytes under
+`.rils/manifest/local/` and reimports Rils assets after the generated providers are installed. The
+directory is local generated state and must not be committed.
+
+This first project-binding slice supports `void`, `bool`, signed and unsigned 8/16/32/64-bit integers,
+`float`, and `double` parameters and returns. Exported methods must be public, static, non-generic,
+and cannot use `ref`, `out`, or `in`. Unsupported declarations produce `RILSUNITY001` through
+`RILSUNITY004` C# compiler diagnostics. UnityEngine bindings remain on the explicit version-oriented
+generation workflow described below.
+
 Unity binding discovery is configured by assembly only in the project `rils.toml`:
 
 ```toml

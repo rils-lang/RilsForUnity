@@ -51,6 +51,7 @@ namespace Rils.Unity.Editor
                                 "unity.generated." +
                                 UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
                         }
+                        UnityGeneratedBindingRegistry.AllowInstalledCapabilities(hosts);
                         runtime.FreezeHostRegistry();
                     }
                     using (RilsModule module = runtime.CompileFile(fullPath))

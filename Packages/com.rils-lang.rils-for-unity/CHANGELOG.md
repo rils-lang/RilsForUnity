@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Updated the bundled native compiler so standard macros such as `assert!`, `print!`, and
+  `println!` remain available when Unity imports a different entry file from the same Rils project.
 - Added an attribute-driven Roslyn incremental generator for project-local static C# modules. It
   emits direct handlers during normal Unity compilation and automatically synchronizes local Host
   Manifest fragments after assembly reloads, removing the manual regeneration step for frequently

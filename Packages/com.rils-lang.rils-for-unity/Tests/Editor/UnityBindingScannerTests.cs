@@ -47,6 +47,35 @@ namespace RilsForUnity.Tests
                 member.rilsMember == "unity_engine::Vector2::magnitude"), Is.True);
             Assert.That(report.conflicts.Any(conflict =>
                 conflict.rilsMember == "unity_engine::Vector2::magnitude"), Is.False);
+            Assert.That(report.conflicts, Is.Empty);
+            Assert.That(report.skippedMembers.Any(member =>
+                member.reason.Contains("type 'System.UInt16' has no supported host transport")),
+                Is.False);
+            Assert.That(report.generatedMembers.Any(member =>
+                member.managedMember ==
+                "Unity.Profiling.LowLevel.Unsafe.ProfilerUnsafeUtility.CategoryAi" &&
+                member.mappedReturn == "u16"), Is.True);
+
+            UnityBindingTypeReport cameraType = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.CameraType");
+            Assert.That(cameraType.transport, Is.EqualTo("Enum"));
+            Assert.That(cameraType.enumUnderlying, Is.EqualTo("i32"));
+            Assert.That(cameraType.enumVariants.Any(variant =>
+                variant.rilsName == "Game"), Is.True);
+
+            UnityBindingTypeReport hideFlags = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.HideFlags");
+            Assert.That(hideFlags.enumFlags, Is.True);
+
+            UnityBindingTypeReport nestedEye = report.generatedTypes.Single(type =>
+                type.managedType == "UnityEngine.Camera+MonoOrStereoscopicEye");
+            Assert.That(nestedEye.rilsType,
+                Is.EqualTo("unity_engine::camera::MonoOrStereoscopicEye"));
+            Assert.That(report.generatedTypes.Any(type =>
+                type.managedType.Contains("ADBannerView")), Is.False);
+            Assert.That(report.skippedTypes.Any(type =>
+                type.managedName.Contains("ADBannerView") &&
+                type.reason.Contains("obsolete Unity API")), Is.True);
         }
 
         [Test]
@@ -64,7 +93,12 @@ namespace RilsForUnity.Tests
 
             byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilhm"];
             Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILHOST\0"));
+            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(5));
             var sources = UnityBindingCSharpEmitter.Emit(scan);
+            string catalog = sources["RilsGeneratedBindingCatalog.g.cs"];
+            StringAssert.Contains(
+                "((global::UnityEngine.CameraType)value.AsI32()).ToString()",
+                catalog);
             string vector3 = sources["UnityEngine_Vector3Bindings.g.cs"];
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32())", vector3);
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32())", vector3);

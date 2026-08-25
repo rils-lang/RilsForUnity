@@ -61,6 +61,7 @@ namespace Rils.Unity.Editor
                 foreach (Type type in ExportedTypes(assembly).OrderBy(TypeIdentity, StringComparer.Ordinal))
                 {
                     if (!supportedTypes.TryGetValue(type, out UnityBindingTypeReport? owner)) continue;
+                    if (owner.transport == "Enum") continue;
                     ScanConstructors(assemblyName, type, owner, supportedTypes, candidates, report);
                     ScanFields(assemblyName, type, owner, supportedTypes, candidates, report);
                     ScanProperties(assemblyName, type, owner, supportedTypes, candidates, report);
@@ -91,14 +92,14 @@ namespace Rils.Unity.Editor
             out string reason)
         {
             report = null;
-            ObsoleteAttribute? obsolete = type.GetCustomAttribute<ObsoleteAttribute>();
+            ObsoleteAttribute? obsolete = FindObsoleteType(type);
             if (obsolete != null)
             {
                 reason = "obsolete Unity API" +
                     (string.IsNullOrWhiteSpace(obsolete.Message) ? string.Empty : ": " + obsolete.Message);
                 return false;
             }
-            if (type.IsNested)
+            if (type.IsNested && !type.IsEnum)
             {
                 reason = "nested types are not supported";
                 return false;
@@ -115,8 +116,34 @@ namespace Rils.Unity.Editor
             }
             if (type.IsEnum)
             {
-                reason = "enum transport is not implemented";
-                return false;
+                Type underlying = Enum.GetUnderlyingType(type);
+                report = new UnityBindingTypeReport
+                {
+                    assembly = assemblyName,
+                    managedType = TypeIdentity(type),
+                    rilsType = RilsTypeName(type),
+                    transport = "Enum",
+                    enumUnderlying = RilsTransportType(underlying,
+                        new Dictionary<Type, UnityBindingTypeReport>()),
+                    enumFlags = type.IsDefined(typeof(FlagsAttribute), inherit: false),
+                    enumVariants = type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                        .OrderBy(field => field.MetadataToken)
+                        .Select(field =>
+                        {
+                            (ulong low, ulong high) = EnumRawBits(
+                                field.GetRawConstantValue()!, underlying);
+                            return new UnityBindingEnumVariantReport
+                            {
+                                managedName = field.Name,
+                                rilsName = field.Name,
+                                rawLow = low,
+                                rawHigh = high,
+                            };
+                        })
+                        .ToList(),
+                };
+                reason = string.Empty;
+                return true;
             }
             if (typeof(UnityObject).IsAssignableFrom(type))
             {
@@ -186,6 +213,16 @@ namespace Rils.Unity.Editor
             }
             reason = "managed classes that do not inherit UnityEngine.Object are not supported";
             return false;
+        }
+
+        private static ObsoleteAttribute? FindObsoleteType(Type type)
+        {
+            for (Type? current = type; current != null; current = current.DeclaringType)
+            {
+                ObsoleteAttribute? obsolete = current.GetCustomAttribute<ObsoleteAttribute>();
+                if (obsolete != null) return obsolete;
+            }
+            return null;
         }
 
         private static bool IsStaticApiContainer(Type type)
@@ -496,9 +533,11 @@ namespace Rils.Unity.Editor
         }
 
         private static bool IsPortableCallableScalar(Type type) =>
-            type == typeof(bool) || type == typeof(int) || type == typeof(long) ||
-            type == typeof(uint) || type == typeof(ulong) ||
-            type == typeof(float) || type == typeof(double);
+            type == typeof(bool) || type == typeof(sbyte) || type == typeof(short) ||
+            type == typeof(int) || type == typeof(long) || type == typeof(byte) ||
+            type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong) ||
+            type == typeof(float) || type == typeof(double) || type == typeof(char) ||
+            type == typeof(string);
 
         private static bool SkipObsolete(
             string assembly,
@@ -567,9 +606,12 @@ namespace Rils.Unity.Editor
         private static UnityBindingMember? PreferredEquivalentMember(
             IReadOnlyList<UnityBindingMember> members)
         {
+            UnityBindingMember[] nonUnit = members
+                .Where(member => member.Report.mappedReturn != "()")
+                .ToArray();
+            if (nonUnit.Length == 1) return nonUnit[0];
             if (members.Select(member => member.Report.mappedReturn)
-                .Distinct(StringComparer.Ordinal).Count() != 1)
-                return null;
+                .Distinct(StringComparer.Ordinal).Count() != 1) return null;
 
             int bestRank = members.Min(EquivalentMemberRank);
             UnityBindingMember[] preferred = members
@@ -587,12 +629,16 @@ namespace Rils.Unity.Editor
                 PropertyInfo property => (property.GetMethod ?? property.SetMethod)!.IsStatic,
                 _ => true,
             };
-            if (!isStatic && (member.Accessor == UnityBindingAccessor.PropertyGet ||
-                              member.Accessor == UnityBindingAccessor.FieldGet)) return 0;
-            if (!isStatic) return 1;
-            if (member.Accessor == UnityBindingAccessor.PropertyGet ||
-                member.Accessor == UnityBindingAccessor.FieldGet) return 2;
-            return 3;
+            bool isGet = member.Accessor == UnityBindingAccessor.PropertyGet ||
+                         member.Accessor == UnityBindingAccessor.FieldGet;
+            bool isSet = member.Accessor == UnityBindingAccessor.PropertySet ||
+                         member.Accessor == UnityBindingAccessor.FieldSet;
+            if (!isStatic && isGet) return 0;
+            if (!isStatic && !isSet) return 1;
+            if (!isStatic) return 2;
+            if (isGet) return 3;
+            if (!isSet) return 4;
+            return 5;
         }
 
         private static string RilsTransportType(
@@ -600,6 +646,15 @@ namespace Rils.Unity.Editor
         {
             if (type == typeof(void)) return "()";
             if (type == typeof(string)) return "string";
+            string? scalar = RilsScalarType(type);
+            if (scalar != null) return scalar;
+            return types.TryGetValue(type, out UnityBindingTypeReport? report)
+                ? report.rilsType
+                : RilsTypeName(type);
+        }
+
+        internal static string? RilsScalarType(Type type)
+        {
             if (type == typeof(bool)) return "bool";
             if (type == typeof(sbyte)) return "i8";
             if (type == typeof(short)) return "i16";
@@ -611,9 +666,8 @@ namespace Rils.Unity.Editor
             if (type == typeof(ulong)) return "u64";
             if (type == typeof(float)) return "f32";
             if (type == typeof(double)) return "f64";
-            return types.TryGetValue(type, out UnityBindingTypeReport? report)
-                ? report.rilsType
-                : RilsTypeName(type);
+            if (type == typeof(char)) return "char";
+            return null;
         }
 
         private static string Parameters(params string[] parameters) =>
@@ -627,10 +681,29 @@ namespace Rils.Unity.Editor
 
         private static string RilsTypeName(Type type)
         {
-            string module = string.Join("::", (type.Namespace ?? string.Empty)
+            var modules = (type.Namespace ?? string.Empty)
                 .Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(SnakeCase));
+                .Select(SnakeCase)
+                .ToList();
+            var declaring = new Stack<Type>();
+            for (Type? current = type.DeclaringType; current != null; current = current.DeclaringType)
+                declaring.Push(current);
+            modules.AddRange(declaring.Select(owner => SnakeCase(owner.Name)));
+            string module = string.Join("::", modules);
             return string.IsNullOrEmpty(module) ? type.Name : module + "::" + type.Name;
+        }
+
+        private static (ulong Low, ulong High) EnumRawBits(object value, Type underlying)
+        {
+            if (underlying == typeof(sbyte)) return (unchecked((byte)(sbyte)value), 0);
+            if (underlying == typeof(short)) return (unchecked((ushort)(short)value), 0);
+            if (underlying == typeof(int)) return (unchecked((uint)(int)value), 0);
+            if (underlying == typeof(long)) return (unchecked((ulong)(long)value), 0);
+            if (underlying == typeof(byte)) return ((byte)value, 0);
+            if (underlying == typeof(ushort)) return ((ushort)value, 0);
+            if (underlying == typeof(uint)) return ((uint)value, 0);
+            if (underlying == typeof(ulong)) return ((ulong)value, 0);
+            throw new NotSupportedException($"Unsupported enum underlying type '{underlying}'.");
         }
 
         private static string RilsModuleName(Type type)

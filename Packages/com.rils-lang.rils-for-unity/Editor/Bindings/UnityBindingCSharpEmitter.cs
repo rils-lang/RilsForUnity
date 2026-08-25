@@ -96,7 +96,9 @@ namespace Rils.Unity.Editor
             {
                 string managedValue = pair.Value.transport == "InlineValue"
                     ? ClassName(pair.Key) + ".Read(value)"
-                    : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(pair.Key) + ">(handles, value)";
+                    : pair.Value.transport == "Enum"
+                        ? ReadEnumValue(pair.Key, "value")
+                        : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(pair.Key) + ">(handles, value)";
                 source.Append("                case \"").Append(Escape(pair.Value.rilsType))
                     .Append("\": return ").Append(managedValue).AppendLine(".ToString();");
             }
@@ -256,7 +258,10 @@ namespace Rils.Unity.Editor
             if (type == typeof(ulong)) return value + ".AsU64()";
             if (type == typeof(float)) return value + ".AsF32()";
             if (type == typeof(double)) return value + ".AsF64()";
+            if (type == typeof(char)) return "checked((char)" + value + ".AsChar().Value)";
+            if (type == typeof(string)) return value + ".AsString()";
             UnityBindingTypeReport mapped = types[type];
+            if (mapped.transport == "Enum") return ReadEnumValue(type, value);
             return mapped.transport == "InlineValue"
                 ? ClassName(type) + ".Read(" + value + ")"
                 : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(type) + ">(handles, " + value + ")";
@@ -270,9 +275,13 @@ namespace Rils.Unity.Editor
             if (type == typeof(bool) || type == typeof(sbyte) || type == typeof(short) ||
                 type == typeof(int) || type == typeof(long) || type == typeof(byte) ||
                 type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong) ||
-                type == typeof(float) || type == typeof(double))
+                type == typeof(float) || type == typeof(double) || type == typeof(char) ||
+                type == typeof(string))
                 return "RilsValue.From(" + expression + ")";
             UnityBindingTypeReport mapped = types[type];
+            if (mapped.transport == "Enum")
+                return "RilsValue.From((" + ManagedTypeName(Enum.GetUnderlyingType(type)) + ")(" +
+                       expression + "))";
             return mapped.transport == "InlineValue"
                 ? ClassName(type) + ".Write(" + expression + ")"
                 : "RilsGeneratedBindingSupport.Box(handles, " + expression + ")";
@@ -383,6 +392,16 @@ namespace Rils.Unity.Editor
                            ? ")"
                            : ", \"" + Escape(type.baseRilsType) + "\")");
             }
+            if (type.transport == "Enum")
+            {
+                string variants = string.Join(", ", type.enumVariants.Select(variant =>
+                    "new RilsHostEnumVariantDescriptor(\"" + Escape(variant.rilsName) + "\", " +
+                    variant.rawLow + "UL, " + variant.rawHigh + "UL)"));
+                return "RilsHostTypeDescriptor.Enum(\"" + Escape(type.rilsType) + "\", " +
+                       "RilsValueTag." + TagName(type.enumUnderlying) + ", " +
+                       (type.enumFlags ? "true" : "false") + ", new RilsHostEnumVariantDescriptor[] { " +
+                       variants + " })";
+            }
             string fields = type.layout.Substring("fields(".Length,
                 type.layout.Length - "fields(".Length - 1);
             string values = string.Join(", ", fields.Split(',').Select(field =>
@@ -400,14 +419,25 @@ namespace Rils.Unity.Editor
                 ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",
                 ["i32"] = "I32", ["i64"] = "I64", ["u8"] = "U8", ["u16"] = "U16",
                 ["u32"] = "U32", ["u64"] = "U64", ["f32"] = "F32", ["f64"] = "F64",
+                ["char"] = "Char",
+                ["string"] = "String",
             };
             if (tags.TryGetValue(name, out string tag))
                 return "new RilsHostParameter(RilsValueTag." + tag + ")";
             UnityBindingTypeReport type = types.Values.Single(candidate => candidate.rilsType == name);
-            return type.transport == "InlineValue"
-                ? "RilsHostParameter.NamedValue(\"" + Escape(name) + "\")"
-                : "RilsHostParameter.NamedHandle(\"" + Escape(name) + "\")";
+            if (type.transport == "InlineValue")
+                return "RilsHostParameter.NamedValue(\"" + Escape(name) + "\")";
+            if (type.transport == "Enum")
+                return "RilsHostParameter.NamedEnum(\"" + Escape(name) + "\", RilsValueTag." +
+                       TagName(type.enumUnderlying) + ")";
+            return "RilsHostParameter.NamedHandle(\"" + Escape(name) + "\")";
         }
+
+        private static string ReadEnumValue(Type enumType, string value) =>
+            "((" + ManagedTypeName(enumType) + ")" + value + ".As" +
+            TagName(UnityApiBindingScanner.RilsScalarType(Enum.GetUnderlyingType(enumType))) + "())";
+
+        private static string TagName(string name) => char.ToUpperInvariant(name[0]) + name.Substring(1);
 
         private static bool IsStatic(UnityBindingMember member)
         {

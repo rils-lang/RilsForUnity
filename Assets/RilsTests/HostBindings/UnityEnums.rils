@@ -1,0 +1,23 @@
+use unity_engine::CameraType;
+use unity_engine::camera::MonoOrStereoscopicEye;
+
+impl CameraType {
+    fn is_game(&self) -> bool {
+        match self {
+            CameraType::Game => true,
+            _ => false,
+        }
+    }
+}
+
+/// Verifies that top-level and nested C# enums are exposed as real Rils enums,
+/// including construction, matching, and script-side inherent methods.
+pub fn validate_unity_enum_bindings() -> bool {
+    let camera_type = CameraType::Game;
+    let eye = MonoOrStereoscopicEye::Left;
+
+    camera_type.is_game() && match eye {
+        MonoOrStereoscopicEye::Left => true,
+        _ => false,
+    }
+}

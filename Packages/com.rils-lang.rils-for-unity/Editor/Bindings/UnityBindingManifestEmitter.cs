@@ -39,6 +39,17 @@ namespace Rils.Unity.Editor
                     type.rilsType,
                     string.IsNullOrEmpty(type.baseRilsType) ? null : type.baseRilsType);
             }
+            if (type.transport == "Enum")
+            {
+                return RilsHostTypeDescriptor.Enum(
+                    type.rilsType,
+                    ValueTag(type.enumUnderlying),
+                    type.enumFlags,
+                    type.enumVariants.Select(variant => new RilsHostEnumVariantDescriptor(
+                        variant.rilsName,
+                        variant.rawLow,
+                        variant.rawHigh)).ToArray());
+            }
             if (type.transport != "InlineValue")
                 throw new InvalidOperationException($"'{type.managedType}' is not a manifest value type.");
             return RilsHostTypeDescriptor.InlineValue(
@@ -81,15 +92,31 @@ namespace Rils.Unity.Editor
                 case "u64": return new RilsHostParameter(RilsValueTag.U64);
                 case "f32": return new RilsHostParameter(RilsValueTag.F32);
                 case "f64": return new RilsHostParameter(RilsValueTag.F64);
+                case "char": return new RilsHostParameter(RilsValueTag.Char);
+                case "string": return new RilsHostParameter(RilsValueTag.String);
             }
             UnityBindingTypeReport? type = types.Values.FirstOrDefault(candidate =>
                 string.Equals(candidate.rilsType, name, StringComparison.Ordinal));
             if (type == null)
                 throw new InvalidOperationException($"Mapped type '{name}' has no generated declaration.");
-            return type.transport == "InlineValue"
-                ? RilsHostParameter.NamedValue(name)
-                : RilsHostParameter.NamedHandle(name);
+            if (type.transport == "InlineValue") return RilsHostParameter.NamedValue(name);
+            if (type.transport == "Enum")
+                return RilsHostParameter.NamedEnum(name, ValueTag(type.enumUnderlying));
+            return RilsHostParameter.NamedHandle(name);
         }
+
+        internal static RilsValueTag ValueTag(string name) => name switch
+        {
+            "i8" => RilsValueTag.I8,
+            "i16" => RilsValueTag.I16,
+            "i32" => RilsValueTag.I32,
+            "i64" => RilsValueTag.I64,
+            "u8" => RilsValueTag.U8,
+            "u16" => RilsValueTag.U16,
+            "u32" => RilsValueTag.U32,
+            "u64" => RilsValueTag.U64,
+            _ => throw new InvalidOperationException($"Unsupported integer transport '{name}'."),
+        };
 
         internal static string[] SplitParameters(string parameters) =>
             string.IsNullOrEmpty(parameters)

@@ -1,6 +1,10 @@
 use unity_engine::*;
 use crate::rils_for_unity::behaviour::RilsBehaviour;
 
+fn preserve_flags<T: BitFlags>(value: T) -> T {
+    value
+}
+
 #[derive(Default)]
 pub struct LifecycleBehaviour {
     enabled: bool,
@@ -17,6 +21,12 @@ impl RilsBehaviour for LifecycleBehaviour {
         // also remains externally observable while this validation is running.
         let expected = Vector3::new(1.25f32, -2.5f32, 3.75f32);
         transform.set_local_position(expected);
+
+        // Round-trip a real [Flags] enum through Unity and the generated host
+        // binding. This keeps the current value unchanged while exercising
+        // both the getter and setter transports.
+        let hide_flags = go.hide_flags();
+        go.set_hide_flags(preserve_flags(hide_flags));
 
         go.active_self();
 

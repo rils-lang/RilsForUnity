@@ -26,6 +26,18 @@ namespace Rils.Unity.Editor
         public string transport = string.Empty;
         public string layout = string.Empty;
         public int byteLength;
+        public string enumUnderlying = string.Empty;
+        public bool enumFlags;
+        public List<UnityBindingEnumVariantReport> enumVariants = new List<UnityBindingEnumVariantReport>();
+    }
+
+    [Serializable]
+    internal sealed class UnityBindingEnumVariantReport
+    {
+        public string managedName = string.Empty;
+        public string rilsName = string.Empty;
+        public ulong rawLow;
+        public ulong rawHigh;
     }
 
     internal enum UnityBindingAccessor

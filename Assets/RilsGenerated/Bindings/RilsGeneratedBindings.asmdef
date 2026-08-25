@@ -1,7 +1,0 @@
-{
-    "name": "RilsGeneratedBindings",
-    "rootNamespace": "RilsForUnity.Generated",
-    "references": ["Rils.CSharp", "RilsForUnity.Runtime"],
-    "autoReferenced": true,
-    "noEngineReferences": false
-}

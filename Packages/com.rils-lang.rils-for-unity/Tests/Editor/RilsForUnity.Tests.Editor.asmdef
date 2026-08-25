@@ -4,8 +4,7 @@
     "references": [
         "Rils.CSharp",
         "RilsForUnity.Runtime",
-        "RilsForUnity.Editor",
-        "RilsGeneratedBindings"
+        "RilsForUnity.Editor"
     ],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],

@@ -1,10 +1,11 @@
+using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using NUnit.Framework;
 using Rils.Unity.Editor;
 using Rils.CSharp;
-using RilsForUnity.Generated;
 
 namespace RilsForUnity.Tests
 {
@@ -83,16 +84,23 @@ namespace RilsForUnity.Tests
             string projectRoot = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
             string sourcePath = Path.Combine(
                 projectRoot, "Assets", "RilsTests", "Lifecycle", "Lifecycle.rils");
-            string manifestPath = Path.Combine(
-                projectRoot, ".rils", "manifest", "unity", "UnityEngine_CoreModule.rilhm");
+            string manifestRoot = Path.Combine(projectRoot, ".rils", "manifest");
 
             var runtime = new RilsRuntime();
             var hosts = new RilsHostRegistry(runtime);
             try
             {
-                runtime.RegisterHostManifest(File.ReadAllBytes(manifestPath));
+                foreach (string manifestPath in Directory.GetFiles(
+                             manifestRoot,
+                             "*.rilhm",
+                             SearchOption.AllDirectories))
+                {
+                    runtime.RegisterHostManifest(File.ReadAllBytes(manifestPath));
+                }
                 runtime.AllowStandardLibrary();
                 hosts.AllowCapability("unity.generated.unityengine_coremodule");
+                RoslynBindingManifestSynchronizer.InstallDiscoveredProviders();
+                UnityGeneratedBindingRegistry.AllowInstalledCapabilities(hosts);
                 hosts.Freeze();
                 Assert.DoesNotThrow(() =>
                 {
@@ -112,11 +120,12 @@ namespace RilsForUnity.Tests
             using var handles = new UnityObjectHandleTable();
             RilsValue value = RilsValue.From(RilsInlineValue.FromF32(1.25F, -2.5F, 3.75F));
 
-            string? formatted = RilsGeneratedBindingCatalog.TryFormat(
+            string? formatted = InvokeGeneratedCatalog(
+                "TryFormat",
                 "unity_engine::Vector3",
                 value,
                 new RilsHostFormatSpec(RilsFormatKind.Display),
-                handles);
+                handles) as string;
 
             Assert.That(
                 formatted,
@@ -131,8 +140,8 @@ namespace RilsForUnity.Tests
             var hosts = new RilsHostRegistry(runtime);
             try
             {
-                RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
-                RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
+                InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
                 hosts.Freeze();
 
                 using RilsModule module = runtime.Compile(@"
@@ -158,8 +167,8 @@ namespace RilsForUnity.Tests
             var hosts = new RilsHostRegistry(runtime);
             try
             {
-                RilsGeneratedBindingCatalog.RegisterAll(hosts, handles);
-                RilsGeneratedBindingCatalog.AllowAllCapabilities(hosts);
+                InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
                 hosts.Freeze();
 
                 using RilsModule module = runtime.Compile(
@@ -173,6 +182,24 @@ namespace RilsForUnity.Tests
                 runtime.Dispose();
                 hosts.Dispose();
             }
+        }
+
+        private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)
+        {
+            Type? catalogType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType(
+                    "RilsForUnity.Generated.RilsGeneratedBindingCatalog",
+                    throwOnError: false))
+                .SingleOrDefault(candidate => candidate != null);
+            Assert.That(
+                catalogType,
+                Is.Not.Null,
+                "Run Rils > Generate Unity Bindings before executing generated-binding tests.");
+            MethodInfo? method = catalogType!.GetMethod(
+                methodName,
+                BindingFlags.Public | BindingFlags.Static);
+            Assert.That(method, Is.Not.Null, $"Generated catalog method '{methodName}' is missing.");
+            return method!.Invoke(null, arguments);
         }
     }
 }

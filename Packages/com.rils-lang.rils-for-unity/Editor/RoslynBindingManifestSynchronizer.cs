@@ -55,7 +55,7 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private static void InstallDiscoveredProviders()
+        internal static void InstallDiscoveredProviders()
         {
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies()
                          .OrderBy(candidate => candidate.GetName().Name, StringComparer.Ordinal))

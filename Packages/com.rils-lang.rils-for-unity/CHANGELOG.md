@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Generated Unity roots now receive an automatic local `.gitignore` for their binding subdirectory;
+  generated sources, asmdefs, and Unity metadata no longer need to participate in version control.
 - Updated the bundled native compiler so standard macros such as `assert!`, `print!`, and
   `println!` remain available when Unity imports a different entry file from the same Rils project.
 - Added an attribute-driven Roslyn incremental generator for project-local static C# modules. It

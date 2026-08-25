@@ -34,9 +34,10 @@ window for this project. Unity can still show its normal confirmation dialog for
 
 `bindings` requires the project and Skills service to be open. It invokes the package generator
 against the assemblies selected in `rils.toml`, writes Manifest fragments to `.rils/manifest/unity/`,
-and writes direct C# handlers to `Assets/RilsGenerated/Bindings/`. `--check` fails when either output is
-stale. The diagnostic report and command status stay under ignored `.rils/generated/`; generated C#
-sources are reproducible project source and may be committed with their `.meta` files.
+and writes direct C# handlers to `Assets/RilsGenerated/Bindings/`. `--check` fails when either local
+output is stale. Before writing C# output, the generator creates `Assets/RilsGenerated/.gitignore`
+to ignore the configured binding subdirectory, so generated sources and their `.meta` files stay out
+of version control. The diagnostic report and command status stay under ignored `.rils/generated/`.
 
 `roslyn` restores, builds, and runs the tests under `Roslyn/`, then copies the deterministic
 `RilsForUnity.SourceGenerator.dll` into the Unity package. The packaged DLL is a committed UPM
@@ -49,7 +50,7 @@ missing or stale. Local `bin/` and `obj/` directories remain ignored.
 - Implement reusable behavior in Python; keep `.bat` files as thin user-facing wrappers.
 - Store machine-specific settings and other local state under `Tools/.local/`. This directory is
   ignored by Git.
-- Do not commit `__pycache__`, `.rils` output, or locally selected Unity paths. Generated C# handlers
-  under `Assets/RilsGenerated` are the exception and are verified with `bindings --check`.
+- Do not commit `__pycache__`, `.rils` output, locally selected Unity paths, or generated C# handlers
+  under `Assets/RilsGenerated`. Verify local binding output with `bindings --check`.
 - Document each new tool here, including its purpose, invocation, prerequisites, and any generated
   or cached files.

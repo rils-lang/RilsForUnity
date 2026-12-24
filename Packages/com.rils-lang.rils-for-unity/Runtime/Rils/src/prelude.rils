@@ -2,5 +2,6 @@
 //
 // The project loader injects this file before user project modules. The
 // Behaviour trait remains addressable as
-// `crate::rils_for_unity::behaviour::RilsBehaviour` so analyzers and IDEs can show
-// its declaration and documentation.
+// `rils_for_unity::behaviour::RilsBehaviour` (and `rils_for_unity::RilsBehaviour`)
+// so analyzers and IDEs can show its declaration and documentation.
+pub use crate::behaviour::RilsBehaviour;

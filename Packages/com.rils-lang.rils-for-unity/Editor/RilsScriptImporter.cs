@@ -11,17 +11,17 @@ using UnityEngine;
 
 namespace Rils.Unity.Editor
 {
-    [ScriptedImporter(2, "rils")]
+    [ScriptedImporter(3, "rils")]
     internal sealed class RilsScriptImporter : ScriptedImporter
     {
         private static readonly Regex ModuleDeclaration = new Regex(
-            @"^\s*mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
+            @"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
             RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
         public override void OnImportAsset(AssetImportContext context)
         {
             string fullPath = Path.GetFullPath(context.assetPath);
-            RegisterModuleDependencies(context, fullPath, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            RegisterModuleDependencies(context, fullPath, new HashSet<string>(StringComparer.OrdinalIgnoreCase), isRoot: true);
 
             try
             {
@@ -51,10 +51,14 @@ namespace Rils.Unity.Editor
                                 "unity.generated." +
                                 UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
                         }
+                        RoslynBindingManifestSynchronizer.InstallDiscoveredProviders();
                         UnityGeneratedBindingRegistry.AllowInstalledCapabilities(hosts);
                         runtime.FreezeHostRegistry();
                     }
-                    using (RilsModule module = runtime.CompileFile(fullPath))
+                    string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                    string cacheDirectory = Path.Combine(projectRoot, ".rils", "cache");
+                    EnsureLocalRilsGitIgnore(projectRoot);
+                    using (RilsModule module = runtime.CompileFileCached(fullPath, cacheDirectory))
                     {
                         var script = ScriptableObject.CreateInstance<RilsScriptAsset>();
                         script.name = Path.GetFileNameWithoutExtension(context.assetPath);
@@ -67,9 +71,20 @@ namespace Rils.Unity.Editor
                         context.AddObjectToAsset("script", script);
                         context.SetMainObject(script);
 
-                        foreach (string entryId in module.GetTraitImplementations(
-                                     "RilsBehaviour",
-                                     fullPath))
+                        IReadOnlyList<string> entryIds = module.GetTraitImplementations(
+                            "RilsBehaviour",
+                            fullPath);
+                        if (entryIds.Count == 0)
+                        {
+                            string relativeOsPath = context.assetPath.Replace('/', Path.DirectorySeparatorChar);
+                            entryIds = module.GetTraitImplementations("RilsBehaviour", relativeOsPath);
+                        }
+                        if (entryIds.Count == 0)
+                        {
+                            entryIds = module.GetTraitImplementations("RilsBehaviour", context.assetPath);
+                        }
+
+                        foreach (string entryId in entryIds)
                         {
                             var entry = ScriptableObject.CreateInstance<RilsEntryAsset>();
                             entry.name = GetEntryDisplayName(entryId);
@@ -91,6 +106,24 @@ namespace Rils.Unity.Editor
             }
         }
 
+        private static void EnsureLocalRilsGitIgnore(string projectRoot)
+        {
+            string rilsDirectory = Path.Combine(projectRoot, ".rils");
+            string gitIgnorePath = Path.Combine(rilsDirectory, ".gitignore");
+            if (File.Exists(gitIgnorePath))
+            {
+                return;
+            }
+            Directory.CreateDirectory(rilsDirectory);
+            File.WriteAllText(
+                gitIgnorePath,
+                "# Local RilsForUnity generated state (host manifests, incremental compile cache, diagnostic reports).\n" +
+                "/cache/\n" +
+                "/generated/\n" +
+                "/manifest/\n",
+                new UTF8Encoding(false));
+        }
+
         private static string GetEntryDisplayName(string entryId)
         {
             int separatorIndex = entryId.LastIndexOf("::", StringComparison.Ordinal);
@@ -107,7 +140,7 @@ namespace Rils.Unity.Editor
             {
                 return new List<byte[]>();
             }
-            return Directory.GetFiles(manifestDirectory, "*.rilhm", SearchOption.AllDirectories)
+            return Directory.GetFiles(manifestDirectory, "*.rilshm", SearchOption.AllDirectories)
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .Select(File.ReadAllBytes)
                 .ToList();
@@ -116,7 +149,8 @@ namespace Rils.Unity.Editor
         private static void RegisterModuleDependencies(
             AssetImportContext context,
             string sourcePath,
-            HashSet<string> visited)
+            HashSet<string> visited,
+            bool isRoot)
         {
             sourcePath = Path.GetFullPath(sourcePath);
             if (!visited.Add(sourcePath) || !File.Exists(sourcePath))
@@ -126,11 +160,17 @@ namespace Rils.Unity.Editor
 
             string source = File.ReadAllText(sourcePath, Encoding.UTF8);
             string directory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
+            string fileName = Path.GetFileName(sourcePath);
+            bool usesSiblingDirectory = isRoot || string.Equals(fileName, "mod.rils", StringComparison.OrdinalIgnoreCase);
+            string searchDirectory = usesSiblingDirectory
+                ? directory
+                : Path.Combine(directory, Path.GetFileNameWithoutExtension(sourcePath));
+
             foreach (Match match in ModuleDeclaration.Matches(source))
             {
                 string moduleName = match.Groups[1].Value;
-                string siblingPath = Path.Combine(directory, moduleName + ".rils");
-                string nestedPath = Path.Combine(directory, moduleName, "mod.rils");
+                string siblingPath = Path.Combine(searchDirectory, moduleName + ".rils");
+                string nestedPath = Path.Combine(searchDirectory, moduleName, "mod.rils");
                 string dependencyPath = File.Exists(siblingPath) ? siblingPath : nestedPath;
                 if (!File.Exists(dependencyPath))
                 {
@@ -142,7 +182,7 @@ namespace Rils.Unity.Editor
                 {
                     context.DependsOnSourceAsset(assetPath);
                 }
-                RegisterModuleDependencies(context, dependencyPath, visited);
+                RegisterModuleDependencies(context, dependencyPath, visited, isRoot: false);
             }
         }
 

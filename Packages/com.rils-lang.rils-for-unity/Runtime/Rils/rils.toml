@@ -1,6 +1,7 @@
 [project]
 name = "rils_for_unity"
-script_paths = ["src"]
+src = ["src"]
 
 [lib]
+path = "src/lib.rils"
 prelude = "src/prelude.rils"

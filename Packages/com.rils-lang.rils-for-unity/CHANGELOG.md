@@ -2,6 +2,15 @@
 
 ## [0.1.0] - Unreleased
 
+- Upgraded embedded `Rils.CSharp` and `rils_capi.dll` to Rils `v0.5.0` (C ABI v8, `.rilsbc` v9,
+  `.rilshm` Host Manifest v5, reusable `LinkedBytecode`/`VmInstance` execution, and `&str` support).
+- Migrated Unity binding manifests, Roslyn local manifests, and `RilsScriptImporter` from `.rilhm`
+  to `.rilshm` (cleaning up legacy `.rilhm` files during regeneration/synchronization), enabled
+  incremental compilation caching under `.rils/cache`, and routed `eprint!`/`eprintln!` to
+  `Debug.LogError`.
+- Updated the `rils_for_unity` package library (`Runtime/Rils/`) for Rils `0.5.0` explicit module
+  trees (`src` config, `src/lib.rils`, `prelude.rils` re-export, and `rils_for_unity::` external
+  dependency paths).
 - Generated Unity roots now receive an automatic local `.gitignore` for their binding subdirectory;
   generated sources, asmdefs, and Unity metadata no longer need to participate in version control.
 - Updated the bundled native compiler so standard macros such as `assert!`, `print!`, and

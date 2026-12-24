@@ -25,7 +25,7 @@ namespace Rils.Unity.Editor
                 RilsHostFunctionDescriptor[] functions = assembly
                     .Select(member => FunctionDescriptor(member, scan.Types))
                     .ToArray();
-                output[SafeFileName(assembly.Key) + ".rilhm"] =
+                output[SafeFileName(assembly.Key) + ".rilshm"] =
                     RilsHostManifestBuilder.Build(types, functions);
             }
             return output;

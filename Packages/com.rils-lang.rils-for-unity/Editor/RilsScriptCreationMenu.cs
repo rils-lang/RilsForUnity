@@ -118,6 +118,7 @@ namespace Rils.Unity.Editor
             {
                 case "let":
                 case "mut":
+                case "move":
                 case "fn":
                 case "macro":
                 case "if":

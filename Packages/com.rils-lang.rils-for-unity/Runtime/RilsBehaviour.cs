@@ -39,6 +39,7 @@ namespace Rils.Unity
                 _handles = handles;
                 _output = new RilsUnityOutput(this);
                 _runtime.SetOutputHandler(_output.Write);
+                _runtime.SetErrorOutputHandler(_output.WriteError);
                 _runtime.SetHostValueFormatter((logicalType, value, spec) =>
                     UnityGeneratedBindingRegistry.TryFormat(logicalType, value, spec, handles));
                 _runtime.AllowStandardLibrary();

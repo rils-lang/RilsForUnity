@@ -71,11 +71,14 @@ namespace Rils.Unity.Editor
             IReadOnlyDictionary<string, byte[]> manifests = UnityBindingManifestEmitter.Emit(scan);
             IReadOnlyDictionary<string, string> sources = UnityBindingCSharpEmitter.Emit(scan);
             var differences = new List<string>();
-            SynchronizeBinary(unityManifestRoot, manifests, ".rilhm", check, differences);
+            SynchronizeBinary(unityManifestRoot, manifests, ".rilshm", check, differences);
+            RemoveLegacyManifestExtension(unityManifestRoot, ".rilhm", check, differences);
             SynchronizeGeneratedOutputGitIgnore(csharpRoot, check, differences);
             SynchronizeText(csharpRoot, sources, check, differences);
             RemoveLegacyAssemblyManifest(
                 Path.Combine(manifestRoot, "UnityEngine_CoreModule.rilhm"), check, differences);
+            RemoveLegacyAssemblyManifest(
+                Path.Combine(manifestRoot, "UnityEngine_CoreModule.rilshm"), check, differences);
             RemoveLegacyManifestDirectory(
                 Path.Combine(manifestRoot, "unity-engine"), check, differences);
 
@@ -236,6 +239,20 @@ namespace Rils.Unity.Editor
             if (!File.Exists(path)) return;
             differences.Add(RelativeProjectPath(path));
             if (!check) File.Delete(path);
+        }
+
+        private static void RemoveLegacyManifestExtension(
+            string root,
+            string extension,
+            bool check,
+            List<string> differences)
+        {
+            if (!Directory.Exists(root)) return;
+            foreach (string path in Directory.EnumerateFiles(root, "*" + extension, SearchOption.TopDirectoryOnly))
+            {
+                differences.Add(RelativeProjectPath(path));
+                if (!check) File.Delete(path);
+            }
         }
 
         private static void RemoveLegacyManifestDirectory(

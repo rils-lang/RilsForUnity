@@ -97,7 +97,7 @@ namespace Rils.Unity.Editor
             {
                 // Keep readable assembly identity while preventing sanitized file-name collisions.
                 string suffix = Rils.CSharp.RilsHostStableId.FromCanonicalName(snapshot.Id).ToString("x16");
-                string path = Path.Combine(root, SafeFileName(snapshot.Id) + "_" + suffix + ".rilhm");
+                string path = Path.Combine(root, SafeFileName(snapshot.Id) + "_" + suffix + ".rilshm");
                 expected.Add(Path.GetFullPath(path));
                 if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(snapshot.Bytes)) continue;
                 Directory.CreateDirectory(root);
@@ -109,9 +109,14 @@ namespace Rils.Unity.Editor
             }
 
             if (!Directory.Exists(root)) return changed;
-            foreach (string path in Directory.GetFiles(root, "*.rilhm", SearchOption.TopDirectoryOnly))
+            foreach (string path in Directory.GetFiles(root, "*.rilshm", SearchOption.TopDirectoryOnly))
             {
                 if (expected.Contains(Path.GetFullPath(path))) continue;
+                File.Delete(path);
+                changed = true;
+            }
+            foreach (string path in Directory.GetFiles(root, "*.rilhm", SearchOption.TopDirectoryOnly))
+            {
                 File.Delete(path);
                 changed = true;
             }

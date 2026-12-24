@@ -91,8 +91,8 @@ namespace RilsForUnity.Tests
             Assert.That(scan.Members.Count(member =>
                 member.Report.rilsMember == "unity_engine::Vector3::new"), Is.EqualTo(2));
 
-            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilhm"];
-            Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILHOST\0"));
+            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+            Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILSHM\0\0"));
             Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(5));
             var sources = UnityBindingCSharpEmitter.Emit(scan);
             string catalog = sources["RilsGeneratedBindingCatalog.g.cs"];
@@ -126,7 +126,7 @@ namespace RilsForUnity.Tests
             {
                 foreach (string manifestPath in Directory.GetFiles(
                              manifestRoot,
-                             "*.rilhm",
+                             "*.rilshm",
                              SearchOption.AllDirectories))
                 {
                     runtime.RegisterHostManifest(File.ReadAllBytes(manifestPath));

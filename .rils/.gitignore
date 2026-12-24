@@ -1,2 +1,4 @@
-# Host manifests are generated from registered C# bindings.
+# Local RilsForUnity generated state (host manifests, incremental compile cache, diagnostic reports).
+/cache/
+/generated/
 /manifest/

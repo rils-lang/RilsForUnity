@@ -1,6 +1,10 @@
 [project]
 name = "rils_for_unity_validation"
-script_paths = ["Assets/RilsTests"]
+src = ["Assets/RilsTests"]
+
+[dependencies.rils_for_unity]
+path = "Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
+prelude = true
 
 [unity.bindings]
 assemblies = ["UnityEngine.CoreModule"]

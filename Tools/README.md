@@ -49,7 +49,9 @@ missing or stale. Local `bin/` and `obj/` directories remain ignored.
 
 - Implement reusable behavior in Python; keep `.bat` files as thin user-facing wrappers.
 - Store machine-specific settings and other local state under `Tools/.local/`. This directory is
-  ignored by Git.
+  ignored by Git. Locally built preview toolchain executables (`rils.exe`, `rils-analyzer.exe`)
+  and packaged VS Code extensions (`*.vsix`) can also be staged under `Tools/.local/rils-bin/`
+  without overwriting a globally installed `rils` toolchain.
 - Do not commit `__pycache__`, `.rils` output, locally selected Unity paths, or generated C# handlers
   under `Assets/RilsGenerated`. Verify local binding output with `bindings --check`.
 - Document each new tool here, including its purpose, invocation, prerequisites, and any generated

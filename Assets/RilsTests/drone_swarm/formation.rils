@@ -1,0 +1,116 @@
+use unity_engine::Vector3;
+
+const PI: f32 = 3.14159265f32;
+const TAU: f32 = 6.2831853f32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormationMode {
+    Orbit,
+    Helix,
+    FigureEight,
+    PulseGrid,
+}
+
+impl Default for FormationMode {
+    fn default() -> Self {
+        FormationMode::Orbit
+    }
+}
+
+impl FormationMode {
+    pub fn label(&self) -> &str {
+        match self {
+            FormationMode::Orbit => "Orbit",
+            FormationMode::Helix => "Helix",
+            FormationMode::FigureEight => "FigureEight",
+            FormationMode::PulseGrid => "PulseGrid",
+        }
+    }
+
+    pub fn duration_seconds(&self) -> f32 {
+        match self {
+            FormationMode::Orbit | FormationMode::FigureEight => 6.0f32,
+            FormationMode::Helix => 7.0f32,
+            FormationMode::PulseGrid => 5.0f32,
+        }
+    }
+
+    pub fn next(&self) -> FormationMode {
+        match self {
+            FormationMode::Orbit => FormationMode::Helix,
+            FormationMode::Helix => FormationMode::FigureEight,
+            FormationMode::FigureEight => FormationMode::PulseGrid,
+            FormationMode::PulseGrid => FormationMode::Orbit,
+        }
+    }
+
+    pub fn parse(name: &str) -> Result<FormationMode, &str> {
+        match name {
+            "orbit" | "Orbit" => Ok(FormationMode::Orbit),
+            "helix" | "Helix" => Ok(FormationMode::Helix),
+            "figure_eight" | "FigureEight" => Ok(FormationMode::FigureEight),
+            "pulse_grid" | "PulseGrid" => Ok(FormationMode::PulseGrid),
+            _ => Err("unknown formation mode"),
+        }
+    }
+
+    /// Computes the desired 3D local target for drone `slot` out of `total` at `elapsed` seconds.
+    pub fn sample_target(&self, slot: usize, total: usize, elapsed: f32) -> Vector3 {
+        let count = if total == 0 { 1.0f32 } else { total.to_f32() };
+        let fraction = slot.to_f32() / count;
+        let phase = fraction * TAU;
+
+        match self {
+            FormationMode::Orbit => {
+                let angle = phase + elapsed * 1.15f32;
+                let radius = 3.2f32 + 0.45f32 * swarm::math::sin(elapsed * 2.0f32 + phase);
+                let height = 1.6f32 + 0.65f32 * swarm::math::sin(elapsed * 1.7f32 + phase * 2.0f32);
+                Vector3::new(
+                    swarm::math::cos(angle) * radius,
+                    height,
+                    swarm::math::sin(angle) * radius,
+                )
+            }
+            FormationMode::Helix => {
+                let strand = if slot % 2 == 0 { 0.0f32 } else { PI };
+                let tier = (slot / 2).to_f32();
+                let angle = elapsed * 1.5f32 + strand + tier * 0.7f32;
+                let radius = 2.4f32;
+                let y_wave = swarm::math::ping_pong(elapsed * 0.8f32 + tier * 0.6f32, 3.2f32);
+                Vector3::new(
+                    swarm::math::cos(angle) * radius,
+                    0.8f32 + y_wave,
+                    swarm::math::sin(angle) * radius,
+                )
+            }
+            FormationMode::FigureEight => {
+                let t = elapsed * 0.95f32 + phase;
+                let x = swarm::math::sin(t) * 4.2f32;
+                let z = swarm::math::sin(t * 2.0f32) * 2.1f32;
+                let y = 1.8f32 + 0.8f32 * swarm::math::cos(t * 1.5f32);
+                Vector3::new(x, y, z)
+            }
+            FormationMode::PulseGrid => {
+                let col = (slot % 4).to_f32() - 1.5f32;
+                let row = (slot / 4).to_f32() - 0.5f32;
+                let pulse = swarm::math::smoothstep(
+                    0.0f32,
+                    1.0f32,
+                    swarm::math::ping_pong(elapsed * 0.9f32 + fraction, 1.0f32),
+                );
+                let spacing = 1.5f32 + pulse * 0.8f32;
+                let altitude = 1.4f32 + pulse * 1.4f32;
+                Vector3::new(col * spacing, altitude, row * spacing * 1.4f32)
+            }
+        }
+    }
+}
+
+pub fn parse_formation_sequence(names: &[&str]) -> Result<Vec<FormationMode>, &str> {
+    let mut modes: Vec<FormationMode> = Vec::new();
+    for name in names.iter() {
+        let mode = FormationMode::parse(*name)?;
+        modes.push(mode);
+    }
+    Ok(modes)
+}

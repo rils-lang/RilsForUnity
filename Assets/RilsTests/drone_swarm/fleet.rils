@@ -1,0 +1,260 @@
+use std::collections::HashMap;
+use unity_engine::{GameObject, Object, PrimitiveType, Quaternion, Transform, Vector3};
+
+fn clamp_f32(value: f32, min_value: f32, max_value: f32) -> f32 {
+    if value < min_value {
+        min_value
+    } else if value > max_value {
+        max_value
+    } else {
+        value
+    }
+}
+
+fn sub_vec3(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x() - b.x(), a.y() - b.y(), a.z() - b.z())
+}
+
+fn scale_vec3(v: Vector3, factor: f32) -> Vector3 {
+    Vector3::new(v.x() * factor, v.y() * factor, v.z() * factor)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroneRole {
+    Scout,
+    Striker,
+    Guardian,
+}
+
+impl DroneRole {
+    pub fn from_index(index: usize) -> DroneRole {
+        match index % 3 {
+            0 => DroneRole::Scout,
+            1 => DroneRole::Striker,
+            _ => DroneRole::Guardian,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            DroneRole::Scout => "Scout",
+            DroneRole::Striker => "Striker",
+            DroneRole::Guardian => "Guardian",
+        }
+    }
+
+    pub fn primitive(&self) -> PrimitiveType {
+        match self {
+            DroneRole::Scout => PrimitiveType::Capsule,
+            DroneRole::Striker => PrimitiveType::Cube,
+            DroneRole::Guardian => PrimitiveType::Cylinder,
+        }
+    }
+
+    pub fn base_speed(&self) -> f32 {
+        match self {
+            DroneRole::Scout => 7.5f32,
+            DroneRole::Striker => 6.0f32,
+            DroneRole::Guardian => 4.8f32,
+        }
+    }
+
+    pub fn base_scale(&self) -> Vector3 {
+        match self {
+            DroneRole::Scout => Vector3::new(0.32f32, 0.32f32, 0.52f32),
+            DroneRole::Striker => Vector3::new(0.42f32, 0.28f32, 0.56f32),
+            DroneRole::Guardian => Vector3::new(0.46f32, 0.38f32, 0.46f32),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DroneState {
+    Deploying { progress: f32 },
+    Cruising,
+    Boosting { remaining: f32 },
+}
+
+pub struct Drone {
+    pub id: u32,
+    pub role: DroneRole,
+    pub state: DroneState,
+    pub handle: GameObject,
+    pub position: Vector3,
+    pub velocity: Vector3,
+    pub distance_traveled: f32,
+    pub last_speed: f32,
+}
+
+impl Drone {
+    pub fn spawn(index: usize, parent: Transform) -> Drone {
+        let id = u32::try_from(index).unwrap_or(0) + 1;
+        let role = DroneRole::from_index(index);
+        let mut go = GameObject::create_primitive(role.primitive());
+        go.set_name(format!("RilsDrone_{}_{}", id, role.label()));
+
+        let mut tf = go.transform();
+        tf.set_parent(parent, false);
+        let spawn_pos = Vector3::new(0.0f32, 0.25f32, 0.0f32);
+        tf.set_local_position(spawn_pos);
+        tf.set_local_scale(scale_vec3(role.base_scale(), 0.15f32));
+
+        Drone {
+            id,
+            role,
+            state: DroneState::Deploying { progress: 0.0f32 },
+            handle: go,
+            position: spawn_pos,
+            velocity: Vector3::zero(),
+            distance_traveled: 0.0f32,
+            last_speed: 0.0f32,
+        }
+    }
+
+    pub fn trigger_boost(&mut self, duration: f32) {
+        match self.state {
+            DroneState::Deploying { .. } => {}
+            DroneState::Cruising | DroneState::Boosting { .. } => {
+                self.state = DroneState::Boosting { remaining: duration };
+            }
+        }
+    }
+
+    pub fn step(&mut self, target: Vector3, dt: f32, elapsed: f32) {
+        let safe_dt = clamp_f32(dt, 0.0001f32, 0.1f32);
+
+        let (speed_multiplier, scale_multiplier) = match self.state {
+            DroneState::Deploying { progress } => {
+                let next_progress = clamp_f32(progress + safe_dt * 1.1f32, 0.0f32, 1.0f32);
+                if next_progress >= 1.0f32 {
+                    self.state = DroneState::Cruising;
+                } else {
+                    self.state = DroneState::Deploying { progress: next_progress };
+                }
+                let eased = swarm::math::smoothstep(0.15f32, 1.0f32, next_progress);
+                (0.75f32 + eased * 0.5f32, eased)
+            }
+            DroneState::Boosting { remaining } if remaining > safe_dt => {
+                self.state = DroneState::Boosting {
+                    remaining: remaining - safe_dt,
+                };
+                (1.65f32, 1.18f32)
+            }
+            DroneState::Boosting { .. } => {
+                self.state = DroneState::Cruising;
+                (1.0f32, 1.0f32)
+            }
+            DroneState::Cruising => {
+                let pulse = 1.0f32 + 0.08f32 * swarm::math::sin(elapsed * 4.0f32 + self.id.to_f32());
+                (1.0f32, pulse)
+            }
+        };
+
+        let max_step = self.role.base_speed() * speed_multiplier * safe_dt;
+        let next_pos = Vector3::move_towards(self.position, target, max_step);
+        let delta = sub_vec3(next_pos, self.position);
+        let step_dist = delta.magnitude();
+
+        self.velocity = scale_vec3(delta, 1.0f32 / safe_dt);
+        self.last_speed = step_dist / safe_dt;
+        self.distance_traveled = self.distance_traveled + step_dist;
+        self.position = next_pos;
+
+        let mut tf = self.handle.transform();
+        tf.set_local_position(self.position);
+        tf.set_local_scale(scale_vec3(self.role.base_scale(), scale_multiplier));
+
+        if step_dist > 0.001f32 {
+            let look = Quaternion::look_rotation(delta, Vector3::up());
+            let current_rot = tf.local_rotation();
+            let smooth_rot = Quaternion::slerp(current_rot, look, clamp_f32(safe_dt * 8.0f32, 0.0f32, 1.0f32));
+            tf.set_local_rotation(smooth_rot);
+        }
+    }
+
+    pub fn destroy_object(&self) {
+        Object::destroy(self.handle);
+    }
+}
+
+#[derive(Default)]
+pub struct FleetTelemetry {
+    pub total_frames: u64,
+    pub mode_switches: u32,
+    pub mode_visits: HashMap<string, u32>,
+    pub speed_samples: Vec<f32>,
+}
+
+impl FleetTelemetry {
+    pub fn record_mode_label(&mut self, key: &str) {
+        let next_count = match self.mode_visits.get(key) {
+            Some(count) => *count + 1,
+            None => 1,
+        };
+        self.mode_visits.insert(key.to_string(), next_count);
+    }
+
+    pub fn record_frame(&mut self, avg_speed: f32) {
+        self.total_frames = self.total_frames + 1;
+        if self.speed_samples.len() >= 120 {
+            self.speed_samples.remove(0);
+        }
+        self.speed_samples.push(avg_speed);
+    }
+
+    pub fn rolling_average_speed(&self) -> f32 {
+        if self.speed_samples.is_empty() {
+            return 0.0f32;
+        }
+        let sum: f32 = self.speed_samples.iter().copied().sum();
+        sum / self.speed_samples.len().to_f32()
+    }
+}
+
+pub fn summarize_fleet(drones: &[Drone]) -> (f32, f32, usize) {
+    if drones.is_empty() {
+        return (0.0f32, 0.0f32, 0);
+    }
+    let avg_speed = drones
+        .iter()
+        .map(|drone| drone.last_speed)
+        .fold(0.0f32, |acc, s| acc + s)
+        / drones.len().to_f32();
+
+    let max_altitude = drones
+        .iter()
+        .map(|drone| drone.position.y())
+        .fold(0.0f32, |acc, y| if y > acc { y } else { acc });
+
+    let active_boosters = drones
+        .iter()
+        .filter(|drone| matches!(drone.state, DroneState::Boosting { .. }))
+        .count();
+
+    (avg_speed, max_altitude, active_boosters)
+}
+
+pub fn closest_pair_distance(drones: &[Drone]) -> Option<(u32, u32, f32)> {
+    let count = drones.len();
+    if count < 2 {
+        return None;
+    }
+    let mut best: Option<(u32, u32, f32)> = None;
+    let mut i: usize = 0;
+    while i < count {
+        let mut j = i + 1;
+        while j < count {
+            let d = Vector3::distance(drones[i].position, drones[j].position);
+            let is_closer = match best {
+                Some((_, _, prev)) => d < prev,
+                None => true,
+            };
+            if is_closer {
+                best = Some((drones[i].id, drones[j].id, d));
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    best
+}

@@ -1,5 +1,5 @@
 use unity_engine::*;
-use crate::rils_for_unity::behaviour::RilsBehaviour;
+use rils_for_unity::behaviour::RilsBehaviour;
 
 fn preserve_flags<T: BitFlags>(value: T) -> T {
     value
@@ -11,7 +11,7 @@ pub struct LifecycleBehaviour {
 }
 
 impl RilsBehaviour for LifecycleBehaviour {
-    fn awake(&mut self, go: GameObject) {
+    fn awake(&mut self, mut go: GameObject) {
         go.active_self();
         let mut transform = go.transform();
 

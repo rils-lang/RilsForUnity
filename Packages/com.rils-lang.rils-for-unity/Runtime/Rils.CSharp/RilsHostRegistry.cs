@@ -166,6 +166,19 @@ namespace Rils.CSharp
             }
         }
 
+        public void DenyCapability(string capability)
+        {
+            EnsureOpen();
+            if (capability == null) throw new ArgumentNullException(nameof(capability));
+            byte[] bytes = Encoding.UTF8.GetBytes(capability);
+            fixed (byte* pointer = bytes)
+            {
+                NativeInterop.Check(NativeMethods.RuntimeDenyCapability(
+                    _runtime.Handle,
+                    NativeInterop.Slice(pointer, bytes.Length)));
+            }
+        }
+
         public void Freeze()
         {
             EnsureOpen();

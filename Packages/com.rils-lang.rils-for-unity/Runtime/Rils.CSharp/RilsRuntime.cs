@@ -113,6 +113,8 @@ namespace Rils.CSharp
         private readonly List<RilsModule> _modules = new List<RilsModule>();
         private NativeOutputCallback? _nativeOutputCallback;
         private Action<string, bool>? _outputHandler;
+        private NativeOutputCallback? _nativeErrorOutputCallback;
+        private Action<string, bool>? _errorOutputHandler;
         private NativeHostValueFormatCallback? _nativeHostValueFormatter;
         private Func<string, RilsValue, RilsHostFormatSpec, string?>? _hostValueFormatter;
         private ulong _handle;
@@ -160,6 +162,32 @@ namespace Rils.CSharp
             {
                 System.Diagnostics.Debug.WriteLine(
                     $"Rils output handler threw an exception: {exception}");
+            }
+        }
+
+        /// Routes formatted stderr output (`eprint!`/`eprintln!`) to a managed callback.
+        /// Pass null to restore standard error.
+        public void SetErrorOutputHandler(Action<string, bool>? handler)
+        {
+            EnsureUsable();
+            _errorOutputHandler = handler;
+            _nativeErrorOutputCallback = handler == null ? null : DispatchErrorOutput;
+            NativeInterop.Check(NativeMethods.RuntimeSetErrorOutputCallback(
+                _handle,
+                _nativeErrorOutputCallback,
+                IntPtr.Zero));
+        }
+
+        private void DispatchErrorOutput(IntPtr userData, NativeSlice text, uint newline)
+        {
+            try
+            {
+                _errorOutputHandler?.Invoke(NativeInterop.ReadUtf8(text), newline != 0);
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"Rils error output handler threw an exception: {exception}");
             }
         }
 
@@ -287,6 +315,19 @@ namespace Rils.CSharp
             }
         }
 
+        public unsafe void DenyCapability(string capability)
+        {
+            if (capability == null) throw new ArgumentNullException(nameof(capability));
+            EnsureUsable();
+            byte[] bytes = Encoding.UTF8.GetBytes(capability);
+            fixed (byte* pointer = bytes)
+            {
+                NativeInterop.Check(NativeMethods.RuntimeDenyCapability(
+                    _handle,
+                    NativeInterop.Slice(pointer, bytes.Length)));
+            }
+        }
+
         /// Enables every host-backed capability provided by the Rils standard library.
         public void AllowStandardLibrary()
         {
@@ -328,6 +369,33 @@ namespace Rils.CSharp
                 NativeInterop.Check(NativeMethods.ModuleCompileFile(
                     _handle,
                     NativeInterop.Slice(pathPointer, pathBytes.Length),
+                    out ulong module));
+                var result = new RilsModule(this, module);
+                _modules.Add(result);
+                return result;
+            }
+        }
+
+        /// Incrementally compiles a Rils source file or `rils.toml` project. Pass null or empty
+        /// `cacheDir` to reuse only the runtime's in-memory incremental session; pass a directory
+        /// path to persist Tier-1 disk cache artifacts across runtimes.
+        public unsafe RilsModule CompileFileCached(string path, string? cacheDir = null)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            EnsureUsable();
+
+            string fullPath = Path.GetFullPath(path);
+            byte[] pathBytes = Encoding.UTF8.GetBytes(fullPath);
+            byte[] cacheBytes = string.IsNullOrEmpty(cacheDir)
+                ? Array.Empty<byte>()
+                : Encoding.UTF8.GetBytes(Path.GetFullPath(cacheDir));
+            fixed (byte* pathPointer = pathBytes)
+            fixed (byte* cachePointer = cacheBytes)
+            {
+                NativeInterop.Check(NativeMethods.ModuleCompileFileCached(
+                    _handle,
+                    NativeInterop.Slice(pathPointer, pathBytes.Length),
+                    NativeInterop.Slice(cachePointer, cacheBytes.Length),
                     out ulong module));
                 var result = new RilsModule(this, module);
                 _modules.Add(result);
@@ -386,6 +454,8 @@ namespace Rils.CSharp
             _handle = 0;
             _nativeOutputCallback = null;
             _outputHandler = null;
+            _nativeErrorOutputCallback = null;
+            _errorOutputHandler = null;
             _nativeHostValueFormatter = null;
             _hostValueFormatter = null;
         }
@@ -402,6 +472,13 @@ namespace Rils.CSharp
             {
                 throw new ObjectDisposedException(nameof(RilsRuntime));
             }
+        }
+
+        internal RilsModule RegisterModule(ulong handle)
+        {
+            var module = new RilsModule(this, handle);
+            _modules.Add(module);
+            return module;
         }
 
         internal void Unregister(RilsModule module) => _modules.Remove(module);
@@ -442,6 +519,66 @@ namespace Rils.CSharp
         {
             EnsureUsable();
             NativeInterop.Check(NativeMethods.ModuleValidateHost(_runtime.Handle, _handle));
+        }
+
+        /// Tree-shakes unreachable items from this module and returns a newly verified module.
+        public unsafe RilsModule Prune(
+            RilsPruneMode mode = RilsPruneMode.Library,
+            IReadOnlyList<string>? keepExports = null,
+            IReadOnlyList<string>? keepTraits = null)
+        {
+            EnsureUsable();
+            int exportCount = keepExports?.Count ?? 0;
+            int traitCount = keepTraits?.Count ?? 0;
+            var exportSlices = new NativeSlice[exportCount];
+            var traitSlices = new NativeSlice[traitCount];
+            var pins = new List<GCHandle>(exportCount + traitCount);
+            try
+            {
+                for (int index = 0; index < exportCount; index++)
+                {
+                    string name = keepExports![index]
+                        ?? throw new ArgumentException("Keep export names cannot contain null.", nameof(keepExports));
+                    byte[] bytes = Encoding.UTF8.GetBytes(name);
+                    var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                    pins.Add(pin);
+                    exportSlices[index] = NativeInterop.Slice(
+                        bytes.Length == 0 ? null : (byte*)pin.AddrOfPinnedObject(),
+                        bytes.Length);
+                }
+                for (int index = 0; index < traitCount; index++)
+                {
+                    string name = keepTraits![index]
+                        ?? throw new ArgumentException("Keep trait names cannot contain null.", nameof(keepTraits));
+                    byte[] bytes = Encoding.UTF8.GetBytes(name);
+                    var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                    pins.Add(pin);
+                    traitSlices[index] = NativeInterop.Slice(
+                        bytes.Length == 0 ? null : (byte*)pin.AddrOfPinnedObject(),
+                        bytes.Length);
+                }
+                fixed (NativeSlice* exportPointer = exportSlices)
+                fixed (NativeSlice* traitPointer = traitSlices)
+                {
+                    NativeInterop.Check(NativeMethods.ModulePrune(
+                        _runtime.Handle,
+                        _handle,
+                        (uint)mode,
+                        exportCount == 0 ? null : exportPointer,
+                        new UIntPtr(checked((uint)exportCount)),
+                        traitCount == 0 ? null : traitPointer,
+                        new UIntPtr(checked((uint)traitCount)),
+                        out ulong pruned));
+                    return _runtime.RegisterModule(pruned);
+                }
+            }
+            finally
+            {
+                for (int index = 0; index < pins.Count; index++)
+                {
+                    if (pins[index].IsAllocated) pins[index].Free();
+                }
+            }
         }
 
         public unsafe IReadOnlyList<string> GetTraitImplementations(
@@ -548,6 +685,54 @@ namespace Rils.CSharp
             fixed (byte* pathPointer = pathBytes)
             {
                 NativeInterop.Check(NativeMethods.ModuleWriteBytecodeFile(
+                    _runtime.Handle,
+                    _handle,
+                    NativeInterop.Slice(pathPointer, pathBytes.Length)));
+            }
+        }
+
+        /// Serializes this module as stripped `.rilsbc`, omitting internal diagnostic symbols and spans.
+        public unsafe byte[] GetStrippedBytecode()
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.ModuleStrippedBytecodeSize(
+                _runtime.Handle,
+                _handle,
+                out UIntPtr nativeSize));
+            ulong size = nativeSize.ToUInt64();
+            if (size > int.MaxValue)
+            {
+                throw new InvalidOperationException("Serialized Rils bytecode exceeds the managed array limit.");
+            }
+
+            byte[] bytecode = new byte[checked((int)size)];
+            fixed (byte* bytecodePointer = bytecode)
+            {
+                NativeInterop.Check(NativeMethods.ModuleWriteStrippedBytecode(
+                    _runtime.Handle,
+                    _handle,
+                    bytecodePointer,
+                    new UIntPtr(checked((uint)bytecode.Length)),
+                    out UIntPtr nativeWritten));
+                if (nativeWritten.ToUInt64() != size)
+                {
+                    throw new InvalidOperationException("Native Rils bytecode size changed while serializing.");
+                }
+            }
+            return bytecode;
+        }
+
+        /// Serializes this module to a stripped `.rilsbc` file.
+        public unsafe void WriteStrippedBytecodeFile(string path)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            EnsureUsable();
+
+            string fullPath = Path.GetFullPath(path);
+            byte[] pathBytes = Encoding.UTF8.GetBytes(fullPath);
+            fixed (byte* pathPointer = pathBytes)
+            {
+                NativeInterop.Check(NativeMethods.ModuleWriteStrippedBytecodeFile(
                     _runtime.Handle,
                     _handle,
                     NativeInterop.Slice(pathPointer, pathBytes.Length)));

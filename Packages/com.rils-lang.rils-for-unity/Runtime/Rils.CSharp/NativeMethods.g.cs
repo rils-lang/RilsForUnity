@@ -40,6 +40,7 @@ public enum RilsValueTag : uint
     HostHandle = 17,
     InlineValue = 18,
     String = 19,
+    StrRef = 20,
 }
 
 public enum RilsHostTypeKind : uint
@@ -53,6 +54,12 @@ public enum RilsFormatKind : uint
 {
     Display = 0,
     Debug = 1,
+}
+
+public enum RilsPruneMode : uint
+{
+    Library = 0,
+    Executable = 1,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -218,11 +225,17 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_output_callback")]
     internal static extern int RuntimeSetOutputCallback(ulong @runtime, NativeOutputCallback? @callback, IntPtr @user_data);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_error_output_callback")]
+    internal static extern int RuntimeSetErrorOutputCallback(ulong @runtime, NativeOutputCallback? @callback, IntPtr @user_data);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_host_value_formatter")]
     internal static extern int RuntimeSetHostValueFormatter(ulong @runtime, NativeHostValueFormatCallback? @callback, IntPtr @user_data);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_allow_capability")]
     internal static extern int RuntimeAllowCapability(ulong @runtime, NativeSlice @capability);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_deny_capability")]
+    internal static extern int RuntimeDenyCapability(ulong @runtime, NativeSlice @capability);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_allow_standard_library")]
     internal static extern int RuntimeAllowStandardLibrary(ulong @runtime);
@@ -236,6 +249,9 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_compile_file")]
     internal static extern int ModuleCompileFile(ulong @runtime, NativeSlice @path, out ulong @out_module);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_compile_file_cached")]
+    internal static extern int ModuleCompileFileCached(ulong @runtime, NativeSlice @path, NativeSlice @cache_dir, out ulong @out_module);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_load_bytecode")]
     internal static extern int ModuleLoadBytecode(ulong @runtime, NativeSlice @bytecode, out ulong @out_module);
 
@@ -244,6 +260,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_validate_host")]
     internal static extern int ModuleValidateHost(ulong @runtime, ulong @module);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_prune")]
+    internal static extern int ModulePrune(ulong @runtime, ulong @module, uint @mode, NativeSlice* @keep_exports, UIntPtr @keep_export_count, NativeSlice* @keep_traits, UIntPtr @keep_trait_count, out ulong @out_module);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_trait_implementation_count")]
     internal static extern int ModuleTraitImplementationCount(ulong @runtime, ulong @module, NativeSlice @trait_name, NativeSlice @source_name, out UIntPtr @out_count);
@@ -262,6 +281,15 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_bytecode_file")]
     internal static extern int ModuleWriteBytecodeFile(ulong @runtime, ulong @module, NativeSlice @path);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_stripped_bytecode_size")]
+    internal static extern int ModuleStrippedBytecodeSize(ulong @runtime, ulong @module, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_stripped_bytecode")]
+    internal static extern int ModuleWriteStrippedBytecode(ulong @runtime, ulong @module, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_stripped_bytecode_file")]
+    internal static extern int ModuleWriteStrippedBytecodeFile(ulong @runtime, ulong @module, NativeSlice @path);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_destroy")]
     internal static extern int ModuleDestroy(ulong @runtime, ulong @module);

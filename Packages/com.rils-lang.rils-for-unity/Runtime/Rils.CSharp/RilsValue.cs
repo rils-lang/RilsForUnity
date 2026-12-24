@@ -295,6 +295,11 @@ namespace Rils.CSharp
             0,
             0,
             value ?? throw new ArgumentNullException(nameof(value)));
+        public static RilsValue FromStrRef(string value) => new RilsValue(
+            RilsValueTag.StrRef,
+            0,
+            0,
+            value ?? throw new ArgumentNullException(nameof(value)));
         public static RilsValue From(RilsObjectHandle value) => new RilsValue(
             RilsValueTag.HostHandle,
             unchecked((ulong)value.ObjectId),
@@ -319,6 +324,7 @@ namespace Rils.CSharp
         public double AsF64() { Require(RilsValueTag.F64); return BitConverter.Int64BitsToDouble(unchecked((long)_low)); }
         public RilsChar AsChar() { Require(RilsValueTag.Char); return new RilsChar(checked((uint)_low)); }
         public string AsString() { Require(RilsValueTag.String); return _string!; }
+        public string AsStrRef() { Require(RilsValueTag.StrRef); return _string!; }
         public RilsObjectHandle AsHostHandle(ulong sessionId)
         {
             Require(RilsValueTag.HostHandle);
@@ -332,12 +338,15 @@ namespace Rils.CSharp
             return new RilsInlineValue(_low, _high);
         }
 
-        internal NativeValue ToNative() => Tag == RilsValueTag.String
+        internal NativeValue ToNative() => Tag == RilsValueTag.String || Tag == RilsValueTag.StrRef
             ? new NativeValue { Tag = Tag, Low = NativeInterop.CreateString(_string!), High = 0 }
             : new NativeValue { Tag = Tag, Low = _low, High = _high };
-        internal static RilsValue FromNative(NativeValue value) => value.Tag == RilsValueTag.String
-            ? From(NativeInterop.TakeString(value.Low))
-            : new RilsValue(value.Tag, value.Low, value.High);
+        internal static RilsValue FromNative(NativeValue value) => value.Tag switch
+        {
+            RilsValueTag.String => From(NativeInterop.TakeString(value.Low)),
+            RilsValueTag.StrRef => FromStrRef(NativeInterop.TakeString(value.Low)),
+            _ => new RilsValue(value.Tag, value.Low, value.High),
+        };
 
         private void Require(RilsValueTag expected)
         {

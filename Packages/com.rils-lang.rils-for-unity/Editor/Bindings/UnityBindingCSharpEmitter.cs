@@ -140,7 +140,7 @@ namespace Rils.Unity.Editor
             source.AppendLine("        {");
             foreach (UnityBindingMember member in members)
             {
-                source.AppendLine("            registry.Register(new RilsHostFunction(");
+                source.AppendLine("            registry.Register(RilsHostFunction.FromSpan(");
                 source.Append("                ").Append(DescriptorExpression(member, types)).AppendLine(",");
                 source.AppendLine("                arguments =>");
                 source.AppendLine("                {");

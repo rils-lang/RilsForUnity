@@ -315,6 +315,12 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_trait")]
     internal static extern int ScriptValueCallTrait(ulong @runtime, ulong @instance, ulong @value, NativeSlice @trait_name, NativeSlice @method_name, NativeValue* @arguments, NativeHostParameter* @argument_types, UIntPtr @argument_count, out NativeValue @out_value);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_trait_method_resolve")]
+    internal static extern int TraitMethodResolve(ulong @runtime, ulong @instance, NativeSlice @target, NativeSlice @trait_name, NativeSlice @method_name, NativeHostParameter* @argument_types, UIntPtr @argument_count, out ulong @out_method);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_method")]
+    internal static extern int ScriptValueCallMethod(ulong @runtime, ulong @instance, ulong @value, ulong @method, NativeValue* @arguments, UIntPtr @argument_count, out NativeValue @out_value);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_string_create")]
     internal static extern int StringCreate(NativeSlice @utf8, out ulong @out_string);
 

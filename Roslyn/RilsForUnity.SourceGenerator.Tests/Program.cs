@@ -241,9 +241,11 @@ namespace Rils.CSharp
             System.Collections.Generic.IReadOnlyList<RilsHostTypeDescriptor> types,
             System.Collections.Generic.IReadOnlyList<RilsHostFunctionDescriptor> functions) => new byte[0];
     }
+    public delegate RilsValue RilsSpanHostHandler(System.ReadOnlySpan<RilsValue> arguments);
     public sealed class RilsHostFunction
     {
         public RilsHostFunction(RilsHostFunctionDescriptor descriptor, System.Func<RilsValue[], RilsValue> handler) { }
+        public static RilsHostFunction FromSpan(RilsHostFunctionDescriptor descriptor, RilsSpanHostHandler handler) => new RilsHostFunction(descriptor, _ => default);
     }
     public sealed class RilsHostRegistry
     {

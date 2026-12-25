@@ -18,9 +18,43 @@ namespace Rils.Unity
     /// `RilsProjectAsset` or standalone `RilsScriptAsset`.
     public sealed class RilsUnityRuntime : IDisposable
     {
+        /// Pre-resolved O(1) trait method handles for one `RilsBehaviour` type inside a `LoadedProgram`.
+        internal sealed class BehaviourMethodTable
+        {
+            internal readonly RilsTraitMethodHandle Awake;
+            internal readonly RilsTraitMethodHandle Start;
+            internal readonly RilsTraitMethodHandle Update;
+            internal readonly RilsTraitMethodHandle OnDestroy;
+
+            internal BehaviourMethodTable(
+                RilsTraitMethodHandle awake,
+                RilsTraitMethodHandle start,
+                RilsTraitMethodHandle update,
+                RilsTraitMethodHandle onDestroy)
+            {
+                Awake = awake;
+                Start = start;
+                Update = update;
+                OnDestroy = onDestroy;
+            }
+        }
+
         internal sealed class LoadedProgram : IDisposable
         {
+            private static readonly RilsHostParameter[] SingleGameObjectArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+            };
+
+            private static readonly RilsHostParameter[] UpdateArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.F32),
+            };
+
             private readonly Queue<Action> _deferred = new Queue<Action>();
+            private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
+                new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
             private int _activeCallDepth;
             private bool _disposed;
 
@@ -33,6 +67,107 @@ namespace Rils.Unity
             internal RilsModule Module { get; }
             internal RilsInstance Instance { get; }
             internal bool IsBusy => _activeCallDepth > 0;
+
+            /// Resolves and caches O(1) `RilsBehaviour` trait handles once per entry type in this crate.
+            internal BehaviourMethodTable GetOrResolveBehaviourMethods(string entryId)
+            {
+                if (_behaviourMethods.TryGetValue(entryId, out BehaviourMethodTable? cached))
+                {
+                    return cached;
+                }
+                var table = new BehaviourMethodTable(
+                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "awake", SingleGameObjectArgs),
+                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "start", SingleGameObjectArgs),
+                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "update", UpdateArgs),
+                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "on_destroy", SingleGameObjectArgs));
+                _behaviourMethods[entryId] = table;
+                return table;
+            }
+
+            /// Zero-GC fast path for 1-argument `RilsBehaviour` lifecycle hooks (`awake`/`start`/`on_destroy`).
+            internal void InvokeMethod1(
+                RilsUnityOutput output,
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle method,
+                RilsValue arg0,
+                string methodName)
+            {
+                if (_disposed) return;
+                if (_activeCallDepth > 0)
+                {
+                    _deferred.Enqueue(() =>
+                    {
+                        if (!behaviour.IsReleased)
+                        {
+                            InvokeMethod1(output, behaviour, state, method, arg0, methodName);
+                        }
+                    });
+                    return;
+                }
+
+                _activeCallDepth++;
+                try
+                {
+                    using (output.PushContext(behaviour))
+                    {
+                        state.CallMethod(method, arg0);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    behaviour.ReportLifecycleError(methodName, exception);
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                }
+
+                DrainDeferred();
+            }
+
+            /// Zero-GC fast path for 2-argument `RilsBehaviour` lifecycle hooks (`update(host, dt)`).
+            internal void InvokeMethod2(
+                RilsUnityOutput output,
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle method,
+                RilsValue arg0,
+                RilsValue arg1,
+                string methodName)
+            {
+                if (_disposed) return;
+                if (_activeCallDepth > 0)
+                {
+                    _deferred.Enqueue(() =>
+                    {
+                        if (!behaviour.IsReleased)
+                        {
+                            InvokeMethod2(output, behaviour, state, method, arg0, arg1, methodName);
+                        }
+                    });
+                    return;
+                }
+
+                _activeCallDepth++;
+                try
+                {
+                    using (output.PushContext(behaviour))
+                    {
+                        state.CallMethod(method, arg0, arg1);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    behaviour.ReportLifecycleError(methodName, exception);
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                }
+
+                DrainDeferred();
+            }
 
             internal void ExecuteOrDefer(
                 RilsUnityOutput output,
@@ -65,6 +200,11 @@ namespace Rils.Unity
                     _activeCallDepth--;
                 }
 
+                DrainDeferred();
+            }
+
+            private void DrainDeferred()
+            {
                 if (_activeCallDepth == 0 && !_disposed)
                 {
                     while (_deferred.Count > 0 && !_disposed)
@@ -80,6 +220,7 @@ namespace Rils.Unity
                 if (_disposed) return;
                 _disposed = true;
                 _deferred.Clear();
+                _behaviourMethods.Clear();
                 Instance.Dispose();
                 Module.Dispose();
             }

@@ -102,7 +102,7 @@ namespace RilsForUnity.SourceGenerator
                     """
                 : $"return global::Rils.CSharp.RilsValue.From({invocation});";
             return $$"""
-                registry.Register(new global::Rils.CSharp.RilsHostFunction(Descriptors[{{bindingIndex}}], arguments =>
+                registry.Register(global::Rils.CSharp.RilsHostFunction.FromSpan(Descriptors[{{bindingIndex}}], arguments =>
                 {
                     if (arguments.Length != {{binding.ParameterTypes.Length}})
                         throw new global::System.ArgumentException("Rils generated handler received an unexpected argument count.");

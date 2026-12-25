@@ -806,6 +806,72 @@ namespace Rils.CSharp
             }
         }
 
+        /// Resolves a trait method and its argument transport metadata once into a lightweight
+        /// O(1) numeric handle for zero-GC repeated invocation via `RilsScriptValue.CallMethod`.
+        public unsafe RilsTraitMethodHandle ResolveTraitMethod(
+            string targetType,
+            string traitName,
+            string methodName,
+            params RilsHostParameter[] argumentTypes)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            if (traitName == null) throw new ArgumentNullException(nameof(traitName));
+            if (methodName == null) throw new ArgumentNullException(nameof(methodName));
+            if (argumentTypes == null) throw new ArgumentNullException(nameof(argumentTypes));
+            EnsureUsable();
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            byte[] traitBytes = Encoding.UTF8.GetBytes(traitName);
+            byte[] methodBytes = Encoding.UTF8.GetBytes(methodName);
+            var nativeTypes = new NativeHostParameter[argumentTypes.Length];
+            var logicalTypes = new byte[argumentTypes.Length][];
+            var pins = new GCHandle[argumentTypes.Length];
+            for (int index = 0; index < argumentTypes.Length; index++)
+            {
+                string? logicalType = argumentTypes[index].LogicalTypeName;
+                logicalTypes[index] = logicalType == null
+                    ? Array.Empty<byte>()
+                    : Encoding.UTF8.GetBytes(logicalType);
+                byte* logicalPointer = null;
+                if (logicalTypes[index].Length != 0)
+                {
+                    pins[index] = GCHandle.Alloc(logicalTypes[index], GCHandleType.Pinned);
+                    logicalPointer = (byte*)pins[index].AddrOfPinnedObject();
+                }
+                nativeTypes[index] = new NativeHostParameter
+                {
+                    LogicalType = NativeInterop.Slice(logicalPointer, logicalTypes[index].Length),
+                    TransportTag = argumentTypes[index].Tag,
+                };
+            }
+            try
+            {
+                fixed (byte* targetPointer = targetBytes)
+                fixed (byte* traitPointer = traitBytes)
+                fixed (byte* methodPointer = methodBytes)
+                fixed (NativeHostParameter* typePointer = nativeTypes)
+                {
+                    NativeInterop.Check(NativeMethods.TraitMethodResolve(
+                        _module.Runtime.Handle,
+                        _handle,
+                        NativeInterop.Slice(targetPointer, targetBytes.Length),
+                        NativeInterop.Slice(traitPointer, traitBytes.Length),
+                        NativeInterop.Slice(methodPointer, methodBytes.Length),
+                        typePointer,
+                        new UIntPtr(checked((uint)nativeTypes.Length)),
+                        out ulong methodHandle));
+                    return new RilsTraitMethodHandle(this, methodHandle);
+                }
+            }
+            finally
+            {
+                for (int index = 0; index < pins.Length; index++)
+                {
+                    if (pins[index].IsAllocated) pins[index].Free();
+                }
+            }
+        }
+
         public unsafe RilsValue Call(string functionName, params RilsValue[] arguments)
         {
             if (functionName == null) throw new ArgumentNullException(nameof(functionName));
@@ -878,6 +944,25 @@ namespace Rils.CSharp
         internal void Unregister(RilsScriptValue value) => _scriptValues.Remove(value);
     }
 
+    /// Pre-resolved O(1) numeric handle to a trait method on a specific `RilsInstance`.
+    public readonly struct RilsTraitMethodHandle
+    {
+        private readonly RilsInstance? _instance;
+        private readonly ulong _handle;
+
+        internal RilsTraitMethodHandle(RilsInstance instance, ulong handle)
+        {
+            _instance = instance;
+            _handle = handle;
+        }
+
+        public bool IsValid => _handle != 0 && _instance != null && !_instance.IsDisposed;
+
+        internal RilsInstance? Instance => _instance;
+
+        internal ulong Handle => _handle;
+    }
+
     public sealed class RilsScriptValue : IDisposable
     {
         private readonly RilsInstance _instance;
@@ -890,6 +975,87 @@ namespace Rils.CSharp
         }
 
         public bool IsDisposed => _handle == 0;
+
+        /// Zero-GC invocation of a pre-resolved trait method with 0 arguments.
+        public unsafe RilsValue CallMethod(RilsTraitMethodHandle method)
+        {
+            EnsureUsableForMethod(method);
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                null,
+                UIntPtr.Zero,
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved trait method with 1 argument (stack-allocated).
+        public unsafe RilsValue CallMethod(RilsTraitMethodHandle method, RilsValue arg0)
+        {
+            EnsureUsableForMethod(method);
+            NativeValue nativeArg0 = arg0.ToNative();
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                &nativeArg0,
+                new UIntPtr(1),
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved trait method with 2 arguments (stack-allocated).
+        public unsafe RilsValue CallMethod(RilsTraitMethodHandle method, RilsValue arg0, RilsValue arg1)
+        {
+            EnsureUsableForMethod(method);
+            NativeValue* nativeArgs = stackalloc NativeValue[2];
+            nativeArgs[0] = arg0.ToNative();
+            nativeArgs[1] = arg1.ToNative();
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                nativeArgs,
+                new UIntPtr(2),
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved trait method with an arbitrary stack span of arguments.
+        public unsafe RilsValue CallMethod(RilsTraitMethodHandle method, ReadOnlySpan<RilsValue> arguments)
+        {
+            EnsureUsableForMethod(method);
+            int count = arguments.Length;
+            NativeValue* nativeArgs = stackalloc NativeValue[count == 0 ? 1 : count];
+            for (int index = 0; index < count; index++)
+            {
+                nativeArgs[index] = arguments[index].ToNative();
+            }
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                count == 0 ? null : nativeArgs,
+                new UIntPtr(checked((uint)count)),
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        private void EnsureUsableForMethod(RilsTraitMethodHandle method)
+        {
+            EnsureUsable();
+            if (method.Handle == 0 || !ReferenceEquals(method.Instance, _instance))
+            {
+                throw new ArgumentException(
+                    "Trait method handle is invalid or belongs to a different RilsInstance.",
+                    nameof(method));
+            }
+        }
 
         public unsafe RilsValue CallTrait(
             string traitName,

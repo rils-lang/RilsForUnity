@@ -6,17 +6,37 @@ using System.Text;
 
 namespace Rils.CSharp
 {
+    /// Zero-GC host function handler receiving stack-allocated arguments via `ReadOnlySpan<RilsValue>`.
+    public delegate RilsValue RilsSpanHostHandler(ReadOnlySpan<RilsValue> arguments);
+
     /// Describes one scalar host function exposed to Rils.
     public sealed class RilsHostFunction
     {
+        private readonly RilsValueTag[] _parameterTags;
+
         public RilsHostFunction(
             RilsHostFunctionDescriptor descriptor,
             Func<RilsValue[], RilsValue> handler)
         {
             Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
-            ParameterTags = CreateTags(descriptor.Parameters);
+            _parameterTags = CreateTags(descriptor.Parameters);
         }
+
+        private RilsHostFunction(
+            RilsHostFunctionDescriptor descriptor,
+            RilsSpanHostHandler spanHandler)
+        {
+            Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
+            SpanHandler = spanHandler ?? throw new ArgumentNullException(nameof(spanHandler));
+            _parameterTags = CreateTags(descriptor.Parameters);
+        }
+
+        /// Creates a zero-GC host function whose arguments are passed on the stack as `ReadOnlySpan<RilsValue>`.
+        public static RilsHostFunction FromSpan(
+            RilsHostFunctionDescriptor descriptor,
+            RilsSpanHostHandler handler) =>
+            new RilsHostFunction(descriptor, handler);
 
         public RilsHostFunction(
             ulong functionId,
@@ -35,7 +55,7 @@ namespace Rils.CSharp
                 capability,
                 new RilsHostParameter(returnTag),
                 parameters);
-            ParameterTags = parameterTags;
+            _parameterTags = CreateTags(Descriptor.Parameters);
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
@@ -58,7 +78,7 @@ namespace Rils.CSharp
                 parameters,
                 threadPolicy,
                 receiver);
-            ParameterTags = CreateTags(Descriptor.Parameters);
+            _parameterTags = CreateTags(Descriptor.Parameters);
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
@@ -67,12 +87,14 @@ namespace Rils.CSharp
         public string Name => Descriptor.Name;
         public string Capability => Descriptor.Capability;
         public RilsValueTag ReturnTag => Descriptor.ReturnParameter.Tag;
-        public IReadOnlyList<RilsValueTag> ParameterTags { get; }
+        public IReadOnlyList<RilsValueTag> ParameterTags => _parameterTags;
+        internal RilsValueTag[] ParameterTagsArray => _parameterTags;
         public IReadOnlyList<RilsHostParameter> Parameters => Descriptor.Parameters;
         public RilsHostTransferMode ReturnTransferMode => Descriptor.ReturnParameter.TransferMode;
         public RilsHostThreadPolicy ThreadPolicy => Descriptor.ThreadPolicy;
         public RilsHostReceiver Receiver => Descriptor.Receiver;
-        internal Func<RilsValue[], RilsValue> Handler { get; }
+        internal Func<RilsValue[], RilsValue>? Handler { get; }
+        internal RilsSpanHostHandler? SpanHandler { get; }
 
         private static RilsHostParameter[] CreateParameters(IReadOnlyList<RilsValueTag> tags)
         {
@@ -84,7 +106,7 @@ namespace Rils.CSharp
             return parameters;
         }
 
-        private static IReadOnlyList<RilsValueTag> CreateTags(IReadOnlyList<RilsHostParameter> parameters)
+        private static RilsValueTag[] CreateTags(IReadOnlyList<RilsHostParameter> parameters)
         {
             var tags = new RilsValueTag[parameters.Count];
             for (int index = 0; index < tags.Length; index++) tags[index] = parameters[index].Tag;
@@ -101,6 +123,8 @@ namespace Rils.CSharp
         private readonly RilsRuntime _runtime;
         private readonly Dictionary<ulong, RilsHostFunction> _functions =
             new Dictionary<ulong, RilsHostFunction>();
+        // Reusable non-reentrant main-thread argument buffer for zero-GC `FromSpan` host dispatch.
+        private readonly RilsValue[] _dispatchBuffer = new RilsValue[16];
         private readonly GCHandle _selfHandle;
         private bool _frozen;
         private bool _disposed;
@@ -248,25 +272,62 @@ namespace Rils.CSharp
                 if (outError != null) *outError = default;
                 return (int)RilsStatus.ExecutionError;
             }
+            RilsValueTag[] parameterTags = function.ParameterTagsArray;
             ulong count = argumentCount.ToUInt64();
-            if (count > int.MaxValue || count != (ulong)function.ParameterTags.Count)
+            if (count > int.MaxValue || count != (ulong)parameterTags.Length)
             {
                 return (int)RilsStatus.InvalidArgument;
             }
 
-            var values = new RilsValue[(int)count];
-            for (int index = 0; index < values.Length; index++)
-            {
-                if (arguments[index].Tag != function.ParameterTags[index])
-                {
-                    return (int)RilsStatus.InvalidArgument;
-                }
-                values[index] = RilsValue.FromNative(arguments[index]);
-            }
-
+            int argCount = (int)count;
             try
             {
-                RilsValue result = function.Handler(values);
+                RilsValue result;
+                if (function.SpanHandler != null)
+                {
+                    RilsValue[] buffer = argCount <= _dispatchBuffer.Length
+                        ? _dispatchBuffer
+                        : new RilsValue[argCount];
+                    bool clearStrings = false;
+                    for (int index = 0; index < argCount; index++)
+                    {
+                        RilsValueTag tag = arguments[index].Tag;
+                        if (tag != parameterTags[index])
+                        {
+                            return (int)RilsStatus.InvalidArgument;
+                        }
+                        if (tag == RilsValueTag.String || tag == RilsValueTag.StrRef)
+                        {
+                            clearStrings = true;
+                        }
+                        buffer[index] = RilsValue.FromNative(arguments[index]);
+                    }
+                    try
+                    {
+                        result = function.SpanHandler(new ReadOnlySpan<RilsValue>(buffer, 0, argCount));
+                    }
+                    finally
+                    {
+                        if (clearStrings && ReferenceEquals(buffer, _dispatchBuffer))
+                        {
+                            Array.Clear(buffer, 0, argCount);
+                        }
+                    }
+                }
+                else
+                {
+                    var values = argCount == 0 ? Array.Empty<RilsValue>() : new RilsValue[argCount];
+                    for (int index = 0; index < argCount; index++)
+                    {
+                        if (arguments[index].Tag != parameterTags[index])
+                        {
+                            return (int)RilsStatus.InvalidArgument;
+                        }
+                        values[index] = RilsValue.FromNative(arguments[index]);
+                    }
+                    result = function.Handler!(values);
+                }
+
                 if (result.Tag != function.ReturnTag)
                 {
                     return (int)RilsStatus.InvalidArgument;

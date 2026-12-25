@@ -62,6 +62,76 @@ public enum RilsPruneMode : uint
     Executable = 1,
 }
 
+public enum RilsHostIntrinsic : uint
+{
+    None = 0,
+    InlineGetF32_0 = 1,
+    InlineGetF32_1 = 2,
+    InlineGetF32_2 = 3,
+    InlineGetF32_3 = 4,
+    InlineNewF32x2 = 10,
+    InlineNewF32x3 = 11,
+    InlineNewF32x4 = 12,
+    InlineNewF32x2InF32x3 = 13,
+    InlineNewF32x3WithW1 = 14,
+    Vec3Dot = 20,
+    Vec3Cross = 21,
+    Vec3SqrMagnitude = 22,
+    Vec3Magnitude = 23,
+    Vec3Distance = 24,
+    Vec3Normalized = 25,
+    Vec3Lerp = 26,
+    Vec3LerpUnclamped = 27,
+    Vec3Min = 28,
+    Vec3Max = 29,
+    Vec3Scale = 30,
+    Vec3ConstZero = 31,
+    Vec3ConstOne = 32,
+    Vec3ConstUp = 33,
+    Vec3ConstDown = 34,
+    Vec3ConstLeft = 35,
+    Vec3ConstRight = 36,
+    Vec3ConstForward = 37,
+    Vec3ConstBack = 38,
+    F32Sin = 40,
+    F32Cos = 41,
+    F32Tan = 42,
+    F32Asin = 43,
+    F32Acos = 44,
+    F32Atan = 45,
+    F32Atan2 = 46,
+    F32Sqrt = 47,
+    F32Abs = 48,
+    F32Min = 49,
+    F32Max = 50,
+    F32Clamp = 51,
+    F32Clamp01 = 52,
+    F32Lerp = 53,
+    F32LerpUnclamped = 54,
+    F32Floor = 55,
+    F32Ceil = 56,
+    F32Round = 57,
+    F32Pow = 58,
+    F32Exp = 59,
+    F32Ln = 60,
+    F32Sign = 61,
+    F32Repeat = 62,
+    F32PingPong = 63,
+    Vec2Dot = 70,
+    Vec2SqrMagnitude = 71,
+    Vec2Magnitude = 72,
+    Vec2Distance = 73,
+    Vec2Normalized = 74,
+    Vec2Lerp = 75,
+    Vec2LerpUnclamped = 76,
+    Vec2ConstZero = 77,
+    Vec2ConstOne = 78,
+    Vec2ConstUp = 79,
+    Vec2ConstDown = 80,
+    Vec2ConstLeft = 81,
+    Vec2ConstRight = 82,
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeSlice
 {
@@ -320,6 +390,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_method")]
     internal static extern int ScriptValueCallMethod(ulong @runtime, ulong @instance, ulong @value, ulong @method, NativeValue* @arguments, UIntPtr @argument_count, out NativeValue @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_bind_host_intrinsic")]
+    internal static extern int RuntimeBindHostIntrinsic(ulong @runtime, ulong @function_id, uint @intrinsic_id);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_string_create")]
     internal static extern int StringCreate(NativeSlice @utf8, out ulong @out_string);

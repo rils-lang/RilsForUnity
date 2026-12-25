@@ -296,6 +296,7 @@ namespace Rils.Unity
                     "No generated Unity binding catalog is installed. " +
                     "Run 'Rils/Generate Unity Bindings' before entering Play Mode or building the Player.");
             }
+            UnityNativeIntrinsicBinder.BindAll(_hosts);
             _hosts.Freeze();
         }
 

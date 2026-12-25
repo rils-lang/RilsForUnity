@@ -203,6 +203,31 @@ namespace Rils.CSharp
             }
         }
 
+        public IReadOnlyCollection<RilsHostFunction> RegisteredFunctions => _functions.Values;
+
+        /// Binds an already-registered host function to a zero-FFI native intrinsic.
+        public void BindIntrinsic(ulong functionId, RilsHostIntrinsic intrinsic)
+        {
+            EnsureOpen();
+            if (_frozen) throw new InvalidOperationException("The Rils host registry is already frozen.");
+            NativeInterop.Check(NativeMethods.RuntimeBindHostIntrinsic(
+                _runtime.Handle,
+                functionId,
+                (uint)intrinsic));
+        }
+
+        /// Attempts to bind an already-registered host function to a zero-FFI native intrinsic,
+        /// returning false if the signature or inline value layout does not match.
+        public bool TryBindIntrinsic(ulong functionId, RilsHostIntrinsic intrinsic)
+        {
+            EnsureOpen();
+            if (_frozen) return false;
+            return NativeMethods.RuntimeBindHostIntrinsic(
+                _runtime.Handle,
+                functionId,
+                (uint)intrinsic) == (int)RilsStatus.Ok;
+        }
+
         public void Freeze()
         {
             EnsureOpen();

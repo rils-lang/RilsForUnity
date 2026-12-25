@@ -43,11 +43,10 @@ namespace Rils.Unity.Editor
                 IReadOnlyList<UnityGeneratedBindingRegistry.ManifestSnapshot> snapshots =
                     UnityGeneratedBindingRegistry.GetManifestSnapshots();
                 bool changed = Synchronize(snapshots);
-                // A persisted fragment may be imported during startup before generated providers
-                // install their capabilities. Reimport once after every relevant assembly reload;
-                // unchanged manifest bytes are still left untouched on disk.
-                if (snapshots.Count == 0 && !changed) return;
-                ReimportRilsAssets();
+                if (changed)
+                {
+                    RilsEditorCompilerSession.Reset();
+                }
             }
             catch (Exception exception)
             {
@@ -121,19 +120,6 @@ namespace Rils.Unity.Editor
                 changed = true;
             }
             return changed;
-        }
-
-        private static void ReimportRilsAssets()
-        {
-            foreach (string sourcePath in Directory.GetFiles(
-                         Application.dataPath,
-                         "*.rils",
-                         SearchOption.AllDirectories))
-            {
-                string assetPath = "Assets" + sourcePath.Substring(Application.dataPath.Length)
-                    .Replace(Path.DirectorySeparatorChar, '/');
-                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-            }
         }
 
         private static string SafeFileName(string value)

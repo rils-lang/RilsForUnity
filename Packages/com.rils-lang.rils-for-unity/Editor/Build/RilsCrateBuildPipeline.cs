@@ -1,0 +1,582 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace Rils.Unity.Editor
+{
+    internal readonly struct RilsCrateBuildRecord
+    {
+        internal readonly string ArtifactKey;
+        internal readonly bool Succeeded;
+        internal readonly int BytecodeLength;
+        internal readonly long ElapsedMilliseconds;
+        internal readonly bool CacheHit;
+        internal readonly bool DiskWritten;
+        internal readonly string ErrorMessage;
+
+        internal RilsCrateBuildRecord(
+            string artifactKey,
+            bool succeeded,
+            int bytecodeLength,
+            long elapsedMilliseconds,
+            bool cacheHit,
+            bool diskWritten,
+            string errorMessage)
+        {
+            ArtifactKey = artifactKey;
+            Succeeded = succeeded;
+            BytecodeLength = bytecodeLength;
+            ElapsedMilliseconds = elapsedMilliseconds;
+            CacheHit = cacheHit;
+            DiskWritten = diskWritten;
+            ErrorMessage = errorMessage;
+        }
+    }
+
+    internal readonly struct RilsBuildAllSummary
+    {
+        internal readonly int EntryCrateCount;
+        internal readonly int CacheHitCount;
+        internal readonly int PureLibraryCrateCount;
+        internal readonly int StandaloneScriptCount;
+        internal readonly int FailedCount;
+        internal readonly long TotalBytecodeBytes;
+        internal readonly long ElapsedMilliseconds;
+
+        internal RilsBuildAllSummary(
+            int entryCrateCount,
+            int cacheHitCount,
+            int pureLibraryCrateCount,
+            int standaloneScriptCount,
+            int failedCount,
+            long totalBytecodeBytes,
+            long elapsedMilliseconds)
+        {
+            EntryCrateCount = entryCrateCount;
+            CacheHitCount = cacheHitCount;
+            PureLibraryCrateCount = pureLibraryCrateCount;
+            StandaloneScriptCount = standaloneScriptCount;
+            FailedCount = failedCount;
+            TotalBytecodeBytes = totalBytecodeBytes;
+            ElapsedMilliseconds = elapsedMilliseconds;
+        }
+    }
+
+    /// Incremental per-crate build pipeline for RilsForUnity.
+    /// Short-circuits unchanged crates in ~1 ms via an input-file + manifest fingerprint
+    /// (zero native compiler / prune / disk write work on warm hits) and compiles only
+    /// dirty entry crates into `Library/RilsBuild/` (Editor) or `StreamingAssets/RilsBuild/` (Player).
+    [InitializeOnLoad]
+    internal static class RilsCrateBuildPipeline
+    {
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        private static readonly Dictionary<string, RilsCrateBuildRecord> BuildRecords =
+            new Dictionary<string, RilsCrateBuildRecord>(StringComparer.OrdinalIgnoreCase);
+
+        static RilsCrateBuildPipeline()
+        {
+            RilsUnityRuntime.ResolveEditorBytecode = ResolveEditorBytecode;
+            RilsUnityRuntime.ResolveEditorHostManifest = ResolveEditorHostManifest;
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        internal static string EditorBuildOutputRoot
+        {
+            get
+            {
+                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                return Path.Combine(projectRoot, "Library", StreamingAssetsRilsArtifactProvider.BuildFolderName);
+            }
+        }
+
+        internal static bool TryGetBuildRecord(string artifactKey, out RilsCrateBuildRecord record) =>
+            BuildRecords.TryGetValue(artifactKey, out record);
+
+        internal static string GetEditorArtifactFullPath(string artifactKey) =>
+            Path.Combine(EditorBuildOutputRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
+
+        internal static RilsCrateBuildRecord BuildProjectCrate(
+            RilsProjectAsset project,
+            RilsBytecodePruneSetting pruneMode,
+            string? outputRoot = null)
+        {
+            if (project == null) throw new ArgumentNullException(nameof(project));
+            if (!project.HasEntries || string.IsNullOrWhiteSpace(project.EntrySourcePath))
+            {
+                return new RilsCrateBuildRecord(
+                    project.ArtifactKey,
+                    succeeded: true,
+                    bytecodeLength: 0,
+                    elapsedMilliseconds: 0,
+                    cacheHit: true,
+                    diskWritten: false,
+                    errorMessage: string.Empty);
+            }
+
+            return BuildSourceArtifact(
+                project.EntrySourcePath,
+                project.ManifestAssetPath,
+                project.ArtifactKey,
+                pruneMode,
+                outputRoot ?? EditorBuildOutputRoot,
+                useFingerprintCache: outputRoot == null);
+        }
+
+        internal static RilsCrateBuildRecord BuildStandaloneScript(
+            RilsScriptAsset script,
+            RilsBytecodePruneSetting pruneMode,
+            string? outputRoot = null)
+        {
+            if (script == null) throw new ArgumentNullException(nameof(script));
+            if (script.IsCrateOwned || !script.HasEntries || string.IsNullOrWhiteSpace(script.SourceName))
+            {
+                return new RilsCrateBuildRecord(
+                    script.ArtifactKey,
+                    succeeded: true,
+                    bytecodeLength: 0,
+                    elapsedMilliseconds: 0,
+                    cacheHit: true,
+                    diskWritten: false,
+                    errorMessage: string.Empty);
+            }
+
+            return BuildSourceArtifact(
+                script.SourceName,
+                manifestAssetPath: null,
+                script.ArtifactKey,
+                pruneMode,
+                outputRoot ?? EditorBuildOutputRoot,
+                useFingerprintCache: outputRoot == null);
+        }
+
+        internal static RilsBuildAllSummary BuildAllEntryArtifacts(
+            RilsBytecodePruneSetting pruneMode,
+            bool logSummary,
+            string? outputRoot = null)
+        {
+            string targetRoot = outputRoot ?? EditorBuildOutputRoot;
+            var stopwatch = Stopwatch.StartNew();
+
+            int entryCrates = 0;
+            int cacheHits = 0;
+            int pureLibraries = 0;
+            int standaloneScripts = 0;
+            int failed = 0;
+            long totalBytes = 0;
+
+            var artifactOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (RilsProjectAsset project in RilsProjectAssetDrawer.FindAllCrateAssets())
+            {
+                if (!project.HasEntries)
+                {
+                    pureLibraries++;
+                    continue;
+                }
+
+                if (artifactOwners.TryGetValue(project.ArtifactKey, out string? existingOwner))
+                {
+                    Debug.LogError(
+                        $"[RilsBuild] Duplicate entry crate artifact key '{project.ArtifactKey}' between " +
+                        $"'{existingOwner}' and '{project.ManifestAssetPath}'. Rename one crate in its rils.toml.");
+                    failed++;
+                    continue;
+                }
+                artifactOwners[project.ArtifactKey] = project.ManifestAssetPath;
+
+                entryCrates++;
+                RilsCrateBuildRecord record = BuildProjectCrate(project, pruneMode, targetRoot);
+                if (!record.Succeeded)
+                {
+                    failed++;
+                }
+                else
+                {
+                    if (record.CacheHit) cacheHits++;
+                    totalBytes += record.BytecodeLength;
+                }
+            }
+
+            foreach (RilsScriptAsset script in FindStandaloneEntryScripts())
+            {
+                standaloneScripts++;
+                RilsCrateBuildRecord record = BuildStandaloneScript(script, pruneMode, targetRoot);
+                if (!record.Succeeded)
+                {
+                    failed++;
+                }
+                else
+                {
+                    if (record.CacheHit) cacheHits++;
+                    totalBytes += record.BytecodeLength;
+                }
+            }
+
+            SyncSharedHostManifest(targetRoot);
+
+            stopwatch.Stop();
+            var summary = new RilsBuildAllSummary(
+                entryCrates,
+                cacheHits,
+                pureLibraries,
+                standaloneScripts,
+                failed,
+                totalBytes,
+                stopwatch.ElapsedMilliseconds);
+
+            if (logSummary)
+            {
+                Debug.Log(
+                    $"[RilsBuild] Built {entryCrates} entry crate(s) + {standaloneScripts} standalone script(s) " +
+                    $"({cacheHits} cache hit(s), skipped {pureLibraries} pure library crate(s)) in {summary.ElapsedMilliseconds} ms | " +
+                    $"Total={totalBytes:N0} B (prune={pruneMode}) | Failed={failed}");
+            }
+
+            return summary;
+        }
+
+        internal static void ClearBuildCache()
+        {
+            RilsEditorCompilerSession.Reset();
+            BuildRecords.Clear();
+
+            string editorBuildRoot = EditorBuildOutputRoot;
+            if (Directory.Exists(editorBuildRoot))
+            {
+                Directory.Delete(editorBuildRoot, recursive: true);
+            }
+
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string diskCacheDir = Path.Combine(projectRoot, ".rils", "cache");
+            if (Directory.Exists(diskCacheDir))
+            {
+                Directory.Delete(diskCacheDir, recursive: true);
+            }
+            Debug.Log("[RilsBuild] Cleared Library/RilsBuild/, .rils/cache/, and in-memory incremental compiler session.");
+        }
+
+        private static RilsCrateBuildRecord BuildSourceArtifact(
+            string entryAssetPath,
+            string? manifestAssetPath,
+            string artifactKey,
+            RilsBytecodePruneSetting pruneMode,
+            string targetRoot,
+            bool useFingerprintCache)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            try
+            {
+                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                string entryFullPath = Path.GetFullPath(Path.Combine(projectRoot, entryAssetPath));
+                string outputPath = Path.Combine(targetRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
+                string fingerprintPath = outputPath + ".fp";
+                string? fingerprint = null;
+
+                if (useFingerprintCache)
+                {
+                    fingerprint = ComputeInputFingerprint(
+                        projectRoot,
+                        entryFullPath,
+                        manifestAssetPath,
+                        pruneMode);
+
+                    // Fast short-circuit: when all transitive crate inputs + host manifests + prune mode
+                    // match the last build and the output `.rilsbc` exists on disk, skip native compilation
+                    // and pruning completely (~1 ms).
+                    if (File.Exists(outputPath)
+                        && File.Exists(fingerprintPath)
+                        && string.Equals(File.ReadAllText(fingerprintPath, Utf8), fingerprint, StringComparison.Ordinal))
+                    {
+                        int existingLength = (int)new FileInfo(outputPath).Length;
+                        stopwatch.Stop();
+                        var hitRecord = new RilsCrateBuildRecord(
+                            artifactKey,
+                            succeeded: true,
+                            bytecodeLength: existingLength,
+                            elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
+                            cacheHit: true,
+                            diskWritten: false,
+                            errorMessage: string.Empty);
+                        BuildRecords[artifactKey] = hitRecord;
+                        return hitRecord;
+                    }
+                }
+
+                RilsEditorCompilerSession.CompileEntry(
+                    entryFullPath,
+                    pruneMode,
+                    out byte[] bytecode,
+                    out _);
+
+                bool written = WriteIfChanged(outputPath, bytecode);
+                if (useFingerprintCache && fingerprint != null)
+                {
+                    WriteTextIfChanged(fingerprintPath, fingerprint);
+                }
+                stopwatch.Stop();
+
+                var record = new RilsCrateBuildRecord(
+                    artifactKey,
+                    succeeded: true,
+                    bytecodeLength: bytecode.Length,
+                    elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
+                    cacheHit: false,
+                    diskWritten: written,
+                    errorMessage: string.Empty);
+                BuildRecords[artifactKey] = record;
+                return record;
+            }
+            catch (Exception exception)
+            {
+                stopwatch.Stop();
+                Debug.LogError($"[RilsBuild] Failed to compile '{entryAssetPath}': {exception}");
+                var failedRecord = new RilsCrateBuildRecord(
+                    artifactKey,
+                    succeeded: false,
+                    bytecodeLength: 0,
+                    elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
+                    cacheHit: false,
+                    diskWritten: false,
+                    errorMessage: exception.Message);
+                BuildRecords[artifactKey] = failedRecord;
+                return failedRecord;
+            }
+        }
+
+        private static string ComputeInputFingerprint(
+            string projectRoot,
+            string entryFullPath,
+            string? manifestAssetPath,
+            RilsBytecodePruneSetting pruneMode)
+        {
+            var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(manifestAssetPath))
+            {
+                string manifestFullPath = Path.GetFullPath(Path.Combine(projectRoot, manifestAssetPath!));
+                var visitedCrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectCrateInputFiles(manifestFullPath, visitedCrates, files);
+            }
+            else
+            {
+                if (File.Exists(entryFullPath)) files.Add(entryFullPath);
+                string? dir = Path.GetDirectoryName(entryFullPath);
+                while (!string.IsNullOrEmpty(dir))
+                {
+                    string candidate = Path.Combine(dir, RilsProjectManifest.FileName);
+                    if (File.Exists(candidate))
+                    {
+                        var visitedCrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        CollectCrateInputFiles(candidate, visitedCrates, files);
+                        break;
+                    }
+                    if (string.Equals(Path.GetFullPath(dir), projectRoot, StringComparison.OrdinalIgnoreCase)) break;
+                    dir = Path.GetDirectoryName(dir);
+                }
+            }
+
+            var sb = new StringBuilder(files.Count * 64 + 128);
+            sb.Append("v1|prune=").Append((int)pruneMode).Append('|');
+            sb.Append(RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
+            foreach (string file in files)
+            {
+                var info = new FileInfo(file);
+                sb.Append(file)
+                    .Append('|')
+                    .Append(info.Length)
+                    .Append('|')
+                    .Append(info.LastWriteTimeUtc.Ticks)
+                    .Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        private static void CollectCrateInputFiles(
+            string manifestFullPath,
+            HashSet<string> visitedCrates,
+            SortedSet<string> files)
+        {
+            manifestFullPath = Path.GetFullPath(manifestFullPath);
+            if (!visitedCrates.Add(manifestFullPath) || !File.Exists(manifestFullPath))
+            {
+                return;
+            }
+            files.Add(manifestFullPath);
+
+            string crateDir = Path.GetDirectoryName(manifestFullPath) ?? string.Empty;
+            string folderName = Path.GetFileName(crateDir);
+            RilsProjectManifest manifest = RilsProjectManifest.Parse(File.ReadAllText(manifestFullPath), folderName);
+
+            foreach (string relativeSourceDir in manifest.SourceDirectories)
+            {
+                string sourceRoot = Path.GetFullPath(Path.Combine(crateDir, relativeSourceDir));
+                if (!Directory.Exists(sourceRoot)) continue;
+                CollectRilsFilesUnder(sourceRoot, crateDir, files);
+            }
+
+            foreach (RilsDependencySpec dep in manifest.Dependencies)
+            {
+                if (string.IsNullOrWhiteSpace(dep.Path)) continue;
+                string depManifest = Path.GetFullPath(
+                    Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
+                CollectCrateInputFiles(depManifest, visitedCrates, files);
+            }
+        }
+
+        private static void CollectRilsFilesUnder(
+            string directory,
+            string owningCrateDir,
+            SortedSet<string> files)
+        {
+            foreach (string file in Directory.GetFiles(directory, "*.rils", SearchOption.TopDirectoryOnly))
+            {
+                files.Add(Path.GetFullPath(file));
+            }
+            foreach (string subDir in Directory.GetDirectories(directory))
+            {
+                string name = Path.GetFileName(subDir);
+                if (name is ".git" or ".rils" or "target" or "node_modules" or "dist" or "Library")
+                {
+                    continue;
+                }
+                if (!string.Equals(Path.GetFullPath(subDir), Path.GetFullPath(owningCrateDir), StringComparison.OrdinalIgnoreCase)
+                    && File.Exists(Path.Combine(subDir, RilsProjectManifest.FileName)))
+                {
+                    continue;
+                }
+                CollectRilsFilesUnder(subDir, owningCrateDir, files);
+            }
+        }
+
+        private static byte[]? ResolveEditorBytecode(RilsEntryAsset entry)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.ArtifactKey))
+            {
+                return null;
+            }
+
+            string artifactPath = GetEditorArtifactFullPath(entry.ArtifactKey);
+            if (EditorApplication.isPlayingOrWillChangePlaymode
+                && RilsProjectSettings.instance.BuildOnPlayMode
+                && File.Exists(artifactPath))
+            {
+                return File.ReadAllBytes(artifactPath);
+            }
+
+            RilsBytecodePruneSetting pruneMode = RilsProjectSettings.instance.EditorPruneMode;
+            RilsCrateBuildRecord record = entry.IsProjectBacked
+                ? BuildProjectCrate(entry.Project!, pruneMode)
+                : BuildStandaloneScript(entry.Script, pruneMode);
+            if (!record.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    $"Failed to compile Rils artifact '{entry.ArtifactKey}' ({entry.SourceName}): {record.ErrorMessage}");
+            }
+
+            return File.Exists(artifactPath) ? File.ReadAllBytes(artifactPath) : null;
+        }
+
+        private static byte[]? ResolveEditorHostManifest()
+        {
+            byte[] bytes = RilsEditorCompilerSession.GetMergedHostManifestBytes();
+            if (bytes.Length != 0)
+            {
+                SyncSharedHostManifest(EditorBuildOutputRoot, bytes);
+            }
+            return bytes;
+        }
+
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if (state != PlayModeStateChange.ExitingEditMode) return;
+            if (!RilsProjectSettings.instance.BuildOnPlayMode) return;
+
+            RilsBuildAllSummary summary = BuildAllEntryArtifacts(
+                RilsProjectSettings.instance.EditorPruneMode,
+                logSummary: false);
+            if (summary.FailedCount > 0)
+            {
+                Debug.LogError(
+                    $"[RilsBuild] Cancelled Play Mode because {summary.FailedCount} Rils crate(s) failed to compile.");
+                EditorApplication.isPlaying = false;
+            }
+        }
+
+        private static List<RilsScriptAsset> FindStandaloneEntryScripts()
+        {
+            var results = new List<RilsScriptAsset>();
+            foreach (string guid in AssetDatabase.FindAssets("t:RilsScriptAsset"))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(path)) continue;
+                var script = AssetDatabase.LoadAssetAtPath<RilsScriptAsset>(path);
+                if (script != null && !script.IsCrateOwned && script.HasEntries)
+                {
+                    results.Add(script);
+                }
+            }
+            return results
+                .OrderBy(script => script.SourceName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static void SyncSharedHostManifest(string targetRoot, byte[]? precomputed = null)
+        {
+            byte[] manifestBytes = precomputed ?? RilsEditorCompilerSession.GetMergedHostManifestBytes();
+            if (manifestBytes.Length == 0) return;
+            string hostPath = Path.Combine(targetRoot, StreamingAssetsRilsArtifactProvider.HostManifestFileName);
+            WriteIfChanged(hostPath, manifestBytes);
+        }
+
+        private static bool WriteIfChanged(string fullPath, byte[] bytes)
+        {
+            if (File.Exists(fullPath))
+            {
+                byte[] existing = File.ReadAllBytes(fullPath);
+                if (BytesEqual(existing, bytes))
+                {
+                    return false;
+                }
+            }
+
+            string? directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+            File.WriteAllBytes(fullPath, bytes);
+            return true;
+        }
+
+        private static void WriteTextIfChanged(string fullPath, string text)
+        {
+            if (File.Exists(fullPath) && string.Equals(File.ReadAllText(fullPath, Utf8), text, StringComparison.Ordinal))
+            {
+                return;
+            }
+            string? directory = Path.GetDirectoryName(fullPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+            File.WriteAllText(fullPath, text, Utf8);
+        }
+
+        private static bool BytesEqual(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
+    }
+}

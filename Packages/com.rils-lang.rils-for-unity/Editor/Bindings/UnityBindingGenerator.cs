@@ -27,8 +27,8 @@ namespace Rils.Unity.Editor
             {
                 UnityBindingGenerationResult result = Generate(check: false);
                 WriteStatus(success: true, "generated");
+                RilsEditorCompilerSession.Reset();
                 AssetDatabase.Refresh();
-                ReimportRilsAssets();
                 Debug.Log(Summary(result));
             }
             catch (Exception exception)
@@ -60,6 +60,13 @@ namespace Rils.Unity.Editor
         {
             UnityBindingConfiguration configuration =
                 UnityBindingConfiguration.LoadProjectConfiguration();
+            if (!check && !RilsProjectSettings.ExistsOnDisk())
+            {
+                RilsProjectSettings.instance.SetBindingConfiguration(
+                    configuration.Assemblies,
+                    configuration.ManifestDirectory,
+                    configuration.CSharpOutputDirectory);
+            }
             UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             string manifestRoot = ResolveOutputDirectory(
@@ -263,19 +270,6 @@ namespace Rils.Unity.Editor
             if (!Directory.Exists(path)) return;
             differences.Add(RelativeProjectPath(path));
             if (!check) Directory.Delete(path, recursive: true);
-        }
-
-        private static void ReimportRilsAssets()
-        {
-            foreach (string sourcePath in Directory.GetFiles(
-                         Application.dataPath,
-                         "*.rils",
-                         SearchOption.AllDirectories))
-            {
-                string assetPath = "Assets" + sourcePath.Substring(Application.dataPath.Length)
-                    .Replace(Path.DirectorySeparatorChar, '/');
-                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-            }
         }
 
         private static string RelativeProjectPath(string path)

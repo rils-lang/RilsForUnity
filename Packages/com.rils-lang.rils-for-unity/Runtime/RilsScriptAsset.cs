@@ -4,38 +4,43 @@ using UnityEngine;
 
 namespace Rils.Unity
 {
-    /// The imported representation of one .rils source file.
-    [PreferBinarySerialization]
+    /// Lightweight imported representation of one `.rils` source file.
+    /// Source files owned by a `rils.toml` crate reference their owning manifest and emit no
+    /// standalone artifact; standalone scripts build incrementally to `Library/RilsBuild/`.
     public sealed class RilsScriptAsset : ScriptableObject
     {
         [SerializeField]
         private string _sourceName = string.Empty;
 
-        [SerializeField, HideInInspector]
-        private byte[] _bytecode = Array.Empty<byte>();
+        [SerializeField]
+        private string _artifactKey = string.Empty;
 
-        [SerializeField, HideInInspector]
-        private byte[] _hostManifest = Array.Empty<byte>();
+        [SerializeField]
+        private string _owningCrateManifestPath = string.Empty;
+
+        [SerializeField]
+        private bool _hasEntries;
 
         public string SourceName => _sourceName;
 
-        public int BytecodeLength => _bytecode.Length;
+        public string ArtifactKey => _artifactKey;
 
-        public bool HasHostManifest => _hostManifest.Length != 0;
+        public string OwningCrateManifestPath => _owningCrateManifestPath;
 
-        internal byte[] GetBytecode() => (byte[])_bytecode.Clone();
+        public bool IsCrateOwned => !string.IsNullOrEmpty(_owningCrateManifestPath);
 
-        internal byte[] GetHostManifest() => (byte[])_hostManifest.Clone();
+        public bool HasEntries => _hasEntries;
 
-        internal void Initialize(string sourceName, byte[] bytecode, byte[]? hostManifest)
+        internal void Initialize(
+            string sourceName,
+            string artifactKey,
+            string owningCrateManifestPath,
+            bool hasEntries)
         {
             _sourceName = sourceName ?? throw new ArgumentNullException(nameof(sourceName));
-            _bytecode = bytecode != null
-                ? (byte[])bytecode.Clone()
-                : throw new ArgumentNullException(nameof(bytecode));
-            _hostManifest = hostManifest != null
-                ? (byte[])hostManifest.Clone()
-                : Array.Empty<byte>();
+            _artifactKey = artifactKey ?? string.Empty;
+            _owningCrateManifestPath = owningCrateManifestPath ?? string.Empty;
+            _hasEntries = hasEntries;
         }
     }
 }

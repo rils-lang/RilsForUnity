@@ -1,4 +1,6 @@
 #nullable enable
+using System;
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 
@@ -6,13 +8,22 @@ namespace Rils.Unity
 {
     internal sealed class RilsUnityOutput
     {
-        private readonly Object _context;
+        private readonly Stack<UnityEngine.Object?> _contexts = new Stack<UnityEngine.Object?>();
         private readonly StringBuilder _pending = new StringBuilder();
         private readonly StringBuilder _pendingError = new StringBuilder();
 
-        internal RilsUnityOutput(Object context)
+        internal RilsUnityOutput(UnityEngine.Object? defaultContext = null)
         {
-            _context = context;
+            if (defaultContext != null)
+            {
+                _contexts.Push(defaultContext);
+            }
+        }
+
+        internal ContextScope PushContext(UnityEngine.Object? context)
+        {
+            _contexts.Push(context);
+            return new ContextScope(this);
         }
 
         internal void Write(string text, bool newline) =>
@@ -25,6 +36,15 @@ namespace Rils.Unity
         {
             if (_pending.Length > 0) EmitLine(_pending, isError: false);
             if (_pendingError.Length > 0) EmitLine(_pendingError, isError: true);
+        }
+
+        private void PopContext()
+        {
+            Flush();
+            if (_contexts.Count > 0)
+            {
+                _contexts.Pop();
+            }
         }
 
         private void WriteTo(StringBuilder buffer, bool isError, string text, bool newline)
@@ -45,14 +65,27 @@ namespace Rils.Unity
         {
             string line = buffer.ToString();
             buffer.Clear();
-            if (isError) Debug.LogError(line, _context);
-            else Debug.Log(line, _context);
+            UnityEngine.Object? context = _contexts.Count > 0 ? _contexts.Peek() : null;
+            if (isError) Debug.LogError(line, context);
+            else Debug.Log(line, context);
         }
 
         private static void Append(StringBuilder buffer, string text, int start, int length)
         {
             if (length > 0 && text[start + length - 1] == '\r') length--;
             if (length > 0) buffer.Append(text, start, length);
+        }
+
+        internal readonly struct ContextScope : IDisposable
+        {
+            private readonly RilsUnityOutput _owner;
+
+            internal ContextScope(RilsUnityOutput owner)
+            {
+                _owner = owner;
+            }
+
+            public void Dispose() => _owner.PopContext();
         }
     }
 }

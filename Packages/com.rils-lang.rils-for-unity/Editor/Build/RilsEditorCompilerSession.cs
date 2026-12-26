@@ -432,6 +432,7 @@ namespace Rils.Unity.Editor
 
         private static HostSessionSnapshot EnsureSnapshotReadyLocked()
         {
+            RoslynBindingManifestSynchronizer.EnsureSynchronized();
             UnityBindingConfiguration configuration = UnityBindingConfiguration.LoadProjectConfiguration();
             List<string> manifestFiles = FindHostManifestFiles(configuration.ManifestDirectory);
             string signature = ComputeManifestSignature(configuration.Assemblies, manifestFiles);

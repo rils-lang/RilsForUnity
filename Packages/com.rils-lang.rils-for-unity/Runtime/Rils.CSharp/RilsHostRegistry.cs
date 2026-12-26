@@ -152,6 +152,9 @@ namespace Rils.CSharp
         }
 
         private static readonly NativeHostDispatcher Dispatcher = Dispatch;
+        private static readonly NativeHostSlotDispatcher SlotDispatcher = DispatchSlot;
+        private static readonly object s_registryLock = new object();
+        private static RilsHostRegistry?[] s_registries = new RilsHostRegistry?[16];
 
         private readonly RilsRuntime _runtime;
         private readonly Dictionary<ulong, RilsHostFunction> _functions =
@@ -160,9 +163,11 @@ namespace Rils.CSharp
         private readonly HashSet<string>? _predeclaredTypeNames;
         private FastDispatchSlot[]? _fastTable;
         private ulong _fastMask;
+        private FastDispatchSlot[]? _denseSlots;
         // Reusable non-reentrant main-thread argument buffer for zero-GC `FromSpan` host dispatch.
         private readonly RilsValue[] _dispatchBuffer = new RilsValue[16];
         private readonly GCHandle _selfHandle;
+        private readonly int _registryIndex;
         private bool _frozen;
         private bool _disposed;
         private readonly int _ownerThreadId;
@@ -172,11 +177,51 @@ namespace Rils.CSharp
             _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
             _ownerThreadId = Environment.CurrentManagedThreadId;
             _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+            _registryIndex = RegisterActiveRegistry(this);
             NativeInterop.Check(NativeMethods.RuntimeSetHostDispatcher(
                 _runtime.Handle,
                 Dispatcher,
                 GCHandle.ToIntPtr(_selfHandle)));
+            NativeInterop.Check(NativeMethods.RuntimeSetHostSlotDispatcher(
+                _runtime.Handle,
+                SlotDispatcher,
+                (IntPtr)_registryIndex));
             (_predeclaredFunctionIds, _predeclaredTypeNames) = ReadPredeclaredManifest(_runtime);
+        }
+
+        private static int RegisterActiveRegistry(RilsHostRegistry registry)
+        {
+            lock (s_registryLock)
+            {
+                RilsHostRegistry?[] table = s_registries;
+                for (int i = 1; i < table.Length; i++)
+                {
+                    if (table[i] == null)
+                    {
+                        table[i] = registry;
+                        return i;
+                    }
+                }
+                int oldLen = table.Length;
+                var grown = new RilsHostRegistry?[oldLen * 2];
+                Array.Copy(table, grown, oldLen);
+                grown[oldLen] = registry;
+                s_registries = grown;
+                return oldLen;
+            }
+        }
+
+        private static void UnregisterActiveRegistry(int index, RilsHostRegistry registry)
+        {
+            if (index <= 0) return;
+            lock (s_registryLock)
+            {
+                RilsHostRegistry?[] table = s_registries;
+                if ((uint)index < (uint)table.Length && ReferenceEquals(table[index], registry))
+                {
+                    table[index] = null;
+                }
+            }
         }
 
         private static (HashSet<ulong>?, HashSet<string>?) ReadPredeclaredManifest(RilsRuntime runtime)
@@ -327,8 +372,8 @@ namespace Rils.CSharp
         public void Freeze()
         {
             EnsureOpen();
-            NativeInterop.Check(NativeMethods.RuntimeFreezeHostRegistry(_runtime.Handle));
             BuildFastDispatchTable();
+            NativeInterop.Check(NativeMethods.RuntimeFreezeHostRegistry(_runtime.Handle));
             _frozen = true;
         }
 
@@ -339,13 +384,18 @@ namespace Rils.CSharp
             {
                 _fastTable = null;
                 _fastMask = 0;
+                _denseSlots = null;
                 return;
             }
             int capacity = 16;
             int minCapacity = count * 2;
             while (capacity < minCapacity) capacity <<= 1;
             var table = new FastDispatchSlot[capacity];
+            var dense = new FastDispatchSlot[count];
+            var functionIds = new ulong[count];
+            var slotIndices = new uint[count];
             ulong mask = (ulong)(capacity - 1);
+            int denseIdx = 0;
             foreach (KeyValuePair<ulong, RilsHostFunction> pair in _functions)
             {
                 ulong id = pair.Key;
@@ -356,7 +406,7 @@ namespace Rils.CSharp
                     idx = (idx + 1) & mask;
                 }
                 RilsValueTag[] tags = fn.ParameterTagsArray;
-                table[idx] = new FastDispatchSlot
+                var slot = new FastDispatchSlot
                 {
                     FunctionId = id,
                     RawHandler = fn.RawHandler,
@@ -367,9 +417,24 @@ namespace Rils.CSharp
                     ReturnTag = fn.ReturnTag,
                     ThreadPolicy = fn.ThreadPolicy,
                 };
+                table[idx] = slot;
+                dense[denseIdx] = slot;
+                functionIds[denseIdx] = id;
+                slotIndices[denseIdx] = (uint)denseIdx;
+                denseIdx++;
             }
             _fastTable = table;
             _fastMask = mask;
+            _denseSlots = dense;
+            fixed (ulong* idsPtr = functionIds)
+            fixed (uint* slotsPtr = slotIndices)
+            {
+                NativeInterop.Check(NativeMethods.RuntimeBindHostDispatchSlots(
+                    _runtime.Handle,
+                    idsPtr,
+                    slotsPtr,
+                    new UIntPtr(checked((uint)count))));
+            }
         }
 
         public void Dispose()
@@ -386,7 +451,12 @@ namespace Rils.CSharp
                     _runtime.Handle,
                     null!,
                     IntPtr.Zero));
+                NativeInterop.Check(NativeMethods.RuntimeSetHostSlotDispatcher(
+                    _runtime.Handle,
+                    null!,
+                    IntPtr.Zero));
             }
+            UnregisterActiveRegistry(_registryIndex, this);
             _selfHandle.Free();
             _disposed = true;
         }
@@ -395,6 +465,56 @@ namespace Rils.CSharp
         {
             _runtime.EnsureUsable();
             if (_disposed) throw new ObjectDisposedException(nameof(RilsHostRegistry));
+        }
+
+        private static int DispatchSlot(
+            IntPtr userData,
+            uint slotIndex,
+            NativeValue* arguments,
+            UIntPtr argumentCount,
+            NativeValue* outValue,
+            NativeSlice* outError)
+        {
+            int registryIndex = (int)userData;
+            RilsHostRegistry?[] registries = s_registries;
+            if ((uint)registryIndex >= (uint)registries.Length)
+            {
+                return (int)RilsStatus.InvalidHandle;
+            }
+            RilsHostRegistry? registry = registries[registryIndex];
+            if (registry == null)
+            {
+                return (int)RilsStatus.InvalidHandle;
+            }
+            FastDispatchSlot[]? denseSlots = registry._denseSlots;
+            if (denseSlots == null || slotIndex >= (uint)denseSlots.Length)
+            {
+                return (int)RilsStatus.InvalidArgument;
+            }
+            ref FastDispatchSlot slot = ref denseSlots[slotIndex];
+            RilsRawHostHandler? rawHandler = slot.RawHandler;
+            if (rawHandler != null)
+            {
+                try
+                {
+                    // `RilsRuntime` and native `STATE` are strictly pinned to `_ownerThreadId`,
+                    // so synchronous callbacks from Rust are guaranteed to run on `_ownerThreadId`.
+                    RilsRawValue rawResult = rawHandler(
+                        new ReadOnlySpan<RilsRawValue>(arguments, slot.ParameterCount));
+                    if (rawResult.Tag != slot.ReturnTag)
+                    {
+                        return (int)RilsStatus.InvalidArgument;
+                    }
+                    *outValue = rawResult.ToNative();
+                    return (int)RilsStatus.Ok;
+                }
+                catch
+                {
+                    if (outError != null) *outError = default;
+                    return (int)RilsStatus.ExecutionError;
+                }
+            }
+            return registry.DispatchFast(ref slot, arguments, argumentCount, outValue, outError);
         }
 
         private static int Dispatch(

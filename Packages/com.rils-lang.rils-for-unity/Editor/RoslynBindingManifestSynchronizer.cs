@@ -15,6 +15,7 @@ namespace Rils.Unity.Editor
     {
         private const string RelativeManifestDirectory = ".rils/manifest/local";
         private static bool _scheduled;
+        private static bool _synchronized;
 
         static RoslynBindingManifestSynchronizer()
         {
@@ -35,10 +36,21 @@ namespace Rils.Unity.Editor
             };
         }
 
+        internal static void EnsureSynchronized()
+        {
+            if (_synchronized) return;
+            _synchronized = true;
+            InstallDiscoveredProviders();
+            IReadOnlyList<UnityGeneratedBindingRegistry.ManifestSnapshot> snapshots =
+                UnityGeneratedBindingRegistry.GetManifestSnapshots();
+            Synchronize(snapshots);
+        }
+
         private static void SynchronizeAfterReload()
         {
             try
             {
+                _synchronized = true;
                 InstallDiscoveredProviders();
                 IReadOnlyList<UnityGeneratedBindingRegistry.ManifestSnapshot> snapshots =
                     UnityGeneratedBindingRegistry.GetManifestSnapshots();

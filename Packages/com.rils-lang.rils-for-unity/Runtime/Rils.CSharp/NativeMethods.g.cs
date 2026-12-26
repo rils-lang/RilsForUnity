@@ -241,6 +241,15 @@ internal unsafe delegate int NativeHostDispatcher(
     NativeSlice* outError);
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal unsafe delegate int NativeHostSlotDispatcher(
+    IntPtr userData,
+    uint slotIndex,
+    NativeValue* arguments,
+    UIntPtr argumentCount,
+    NativeValue* outValue,
+    NativeSlice* outError);
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 internal delegate void NativeOutputCallback(
     IntPtr userData,
     NativeSlice text,
@@ -299,6 +308,12 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_host_dispatcher")]
     internal static extern int RuntimeSetHostDispatcher(ulong @runtime, NativeHostDispatcher @dispatcher, IntPtr @user_data);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_host_slot_dispatcher")]
+    internal static extern int RuntimeSetHostSlotDispatcher(ulong @runtime, NativeHostSlotDispatcher @dispatcher, IntPtr @user_data);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_bind_host_dispatch_slots")]
+    internal static extern int RuntimeBindHostDispatchSlots(ulong @runtime, ulong* @function_ids, uint* @slot_indices, UIntPtr @count);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_output_callback")]
     internal static extern int RuntimeSetOutputCallback(ulong @runtime, NativeOutputCallback? @callback, IntPtr @user_data);

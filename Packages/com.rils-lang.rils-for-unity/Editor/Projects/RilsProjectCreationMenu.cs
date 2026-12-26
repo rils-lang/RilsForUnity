@@ -26,6 +26,12 @@ namespace Rils.Unity.Editor
             RilsCrateBuildPipeline.ClearBuildCache();
         }
 
+        [MenuItem("Rils/Sync Crate Dependency Paths", priority = 12)]
+        private static void SyncCrateDependencyPathsMenu()
+        {
+            RilsProjectDependencySync.SyncAllCrates(logSummary: true);
+        }
+
         [MenuItem("Assets/Create/Rils/Rils Crate (rils.toml + lib.rils)", priority = 80, secondaryPriority = 0)]
         private static void CreateCrateInSelectedFolder()
         {
@@ -59,12 +65,7 @@ namespace Rils.Unity.Editor
                 var manifest = new RilsProjectManifest { Name = RilsProjectManifest.SanitizeIdentifier(crateName) };
                 manifest.SourceDirectories.Add("src");
 
-                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                string builtInManifest = Path.Combine(
-                    projectRoot,
-                    RilsProjectManifest.BuiltInRilsForUnityRelativePackagePath,
-                    RilsProjectManifest.FileName);
-                if (File.Exists(builtInManifest))
+                if (RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(out _, out string builtInManifest))
                 {
                     string rel = RilsProjectManifest.ComputeRelativeDirectoryPath(manifestFullPath, builtInManifest);
                     manifest.Dependencies.Add(new RilsDependencySpec("rils_for_unity", rel, prelude: true));
@@ -98,6 +99,7 @@ namespace Rils.Unity.Editor
 
             AssetDatabase.Refresh();
             string manifestAssetPath = RilsProjectManifest.ToProjectRelativeAssetPath(manifestFullPath);
+            RilsProjectDependencySync.SyncCrateAtPath(manifestAssetPath);
             RilsProjectAsset? asset = AssetDatabase.LoadAssetAtPath<RilsProjectAsset>(manifestAssetPath);
             if (asset != null)
             {

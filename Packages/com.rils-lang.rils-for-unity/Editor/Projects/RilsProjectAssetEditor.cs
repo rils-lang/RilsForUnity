@@ -38,14 +38,17 @@ namespace Rils.Unity.Editor
 
         protected override void Apply()
         {
-            base.Apply();
             if (_isRilsManifest && _manifest != null && !string.IsNullOrEmpty(_fullPath))
             {
+                WriteDependencyLinksToSerializedImporter();
                 File.WriteAllText(_fullPath, _manifest.Serialize(), new UTF8Encoding(false));
                 _dirty = false;
+                base.Apply();
                 AssetDatabase.ImportAsset(_assetPath, ImportAssetOptions.ForceUpdate);
                 ReloadManifest();
+                return;
             }
+            base.Apply();
         }
 
         public override void DiscardChanges()
@@ -104,35 +107,17 @@ namespace Rils.Unity.Editor
 
         private void DrawSourceDirectories()
         {
-            EditorGUILayout.LabelField("Source Directories ([project].src)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(
+                new GUIContent(
+                    "Source Directories ([project].src)",
+                    "Read-only in Inspector. Edit rils.toml directly to modify source directories."),
+                EditorStyles.boldLabel);
             using (new EditorGUI.IndentLevelScope())
+            using (new EditorGUI.DisabledScope(true))
             {
                 for (int index = 0; index < _manifest!.SourceDirectories.Count; index++)
                 {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        EditorGUI.BeginChangeCheck();
-                        string updated = EditorGUILayout.TextField(_manifest.SourceDirectories[index]);
-                        if (EditorGUI.EndChangeCheck())
-                        {
-                            _manifest.SourceDirectories[index] = updated;
-                            _dirty = true;
-                        }
-                        GUI.enabled = _manifest.SourceDirectories.Count > 1;
-                        if (GUILayout.Button("-", GUILayout.Width(26)))
-                        {
-                            _manifest.SourceDirectories.RemoveAt(index);
-                            _dirty = true;
-                            GUI.enabled = true;
-                            break;
-                        }
-                        GUI.enabled = true;
-                    }
-                }
-                if (GUILayout.Button("+ Add Source Directory", GUILayout.Width(170)))
-                {
-                    _manifest.SourceDirectories.Add("src");
-                    _dirty = true;
+                    EditorGUILayout.TextField(_manifest.SourceDirectories[index]);
                 }
             }
         }
@@ -142,19 +127,19 @@ namespace Rils.Unity.Editor
             EditorGUILayout.LabelField("Crate Dependencies ([dependencies])", EditorStyles.boldLabel);
             using (new EditorGUI.IndentLevelScope())
             {
-                string crateDir = Path.GetDirectoryName(_fullPath) ?? string.Empty;
                 for (int index = 0; index < _manifest!.Dependencies.Count; index++)
                 {
                     RilsDependencySpec dep = _manifest.Dependencies[index];
-                    string resolvedManifestPath = string.IsNullOrWhiteSpace(dep.Path)
-                        ? string.Empty
-                        : Path.GetFullPath(Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
-                    string depAssetPath = File.Exists(resolvedManifestPath)
-                        ? RilsProjectManifest.ToProjectRelativeAssetPath(resolvedManifestPath)
-                        : string.Empty;
-                    RilsProjectAsset? depAsset = !string.IsNullOrEmpty(depAssetPath)
-                        ? AssetDatabase.LoadAssetAtPath<RilsProjectAsset>(depAssetPath)
-                        : null;
+                    RilsProjectDependencySync.TryResolveDependencyAsset(
+                        _fullPath,
+                        dep,
+                        out RilsProjectAsset? depAsset,
+                        out string depAssetPath,
+                        out string resolvedGuid);
+                    if (string.IsNullOrEmpty(dep.Guid) && !string.IsNullOrEmpty(resolvedGuid))
+                    {
+                        dep.Guid = resolvedGuid;
+                    }
 
                     using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                     {
@@ -182,9 +167,54 @@ namespace Rils.Unity.Editor
                             }
                         }
 
+                        if (depAsset == null)
+                        {
+                            EditorGUILayout.HelpBox(
+                                $"Could not resolve crate asset at '{dep.Path}'. Re-select a Crate Asset or remove this dependency.",
+                                MessageType.Warning);
+                        }
+                        else
+                        {
+                            string expectedRel = !string.IsNullOrEmpty(depAssetPath)
+                                ? RilsProjectManifest.ComputeRelativeDirectoryPath(
+                                    _fullPath,
+                                    RilsProjectManifest.ResolveAssetFullPath(depAssetPath))
+                                : dep.Path;
+                            if (!string.IsNullOrEmpty(expectedRel)
+                                && !RilsProjectManifest.AreRelativePathsEqual(dep.Path, expectedRel))
+                            {
+                                EditorGUILayout.HelpBox(
+                                    $"Crate moved to '{expectedRel}'. Click Sync Relative Path or Apply to update rils.toml.",
+                                    MessageType.Info);
+                                if (GUILayout.Button("Sync Relative Path", GUILayout.Width(150)))
+                                {
+                                    dep.Path = expectedRel;
+                                    _dirty = true;
+                                }
+                            }
+
+                            if (!string.IsNullOrWhiteSpace(depAsset.ProjectName)
+                                && !string.Equals(dep.Name, depAsset.ProjectName, StringComparison.Ordinal))
+                            {
+                                EditorGUILayout.HelpBox(
+                                    $"Target crate was renamed to '{depAsset.ProjectName}' (currently imported as '{dep.Name}'). " +
+                                    $"Syncing may require updating 'use {dep.Name}::...' imports in your .rils files.",
+                                    MessageType.Warning);
+                                if (GUILayout.Button($"Sync Package Name to '{depAsset.ProjectName}'"))
+                                {
+                                    dep.Name = depAsset.ProjectName;
+                                    _dirty = true;
+                                }
+                            }
+                        }
+
+                        using (new EditorGUI.DisabledScope(true))
+                        {
+                            EditorGUILayout.LabelField("Package Name", dep.Name);
+                            EditorGUILayout.LabelField("Relative Path", dep.Path);
+                        }
+
                         EditorGUI.BeginChangeCheck();
-                        dep.Name = EditorGUILayout.TextField("Package Name", dep.Name);
-                        dep.Path = EditorGUILayout.TextField("Relative Path", dep.Path);
                         dep.Prelude = EditorGUILayout.Toggle("Import Prelude", dep.Prelude);
                         if (EditorGUI.EndChangeCheck())
                         {
@@ -211,20 +241,16 @@ namespace Rils.Unity.Editor
                 }
 
                 bool hasRilsForUnity = _manifest.Dependencies.Any(d => d.Name == "rils_for_unity");
-                if (!hasRilsForUnity)
+                if (!hasRilsForUnity
+                    && RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(
+                        out string builtInAssetPath,
+                        out string builtInFullPath)
+                    && GUILayout.Button("+ Add Built-in 'rils_for_unity' Dependency (prelude = true)"))
                 {
-                    string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                    string builtInManifest = Path.Combine(
-                        projectRoot,
-                        RilsProjectManifest.BuiltInRilsForUnityRelativePackagePath,
-                        RilsProjectManifest.FileName);
-                    if (File.Exists(builtInManifest)
-                        && GUILayout.Button("+ Add Built-in 'rils_for_unity' Dependency (prelude = true)"))
-                    {
-                        string rel = RilsProjectManifest.ComputeRelativeDirectoryPath(_fullPath, builtInManifest);
-                        _manifest.Dependencies.Add(new RilsDependencySpec("rils_for_unity", rel, prelude: true));
-                        _dirty = true;
-                    }
+                    string rel = RilsProjectManifest.ComputeRelativeDirectoryPath(_fullPath, builtInFullPath);
+                    string builtInGuid = AssetDatabase.AssetPathToGUID(builtInAssetPath);
+                    _manifest.Dependencies.Add(new RilsDependencySpec("rils_for_unity", rel, prelude: true, guid: builtInGuid));
+                    _dirty = true;
                 }
             }
         }
@@ -244,6 +270,11 @@ namespace Rils.Unity.Editor
 
                 if (_manifest.PermissionMode != RilsPermissionMode.All)
                 {
+                    string hint = _manifest.PermissionMode == RilsPermissionMode.Whitelist
+                        ? "Only checked capabilities are allowed ([permissions].allow)."
+                        : "Checked capabilities are blocked ([permissions].deny).";
+                    EditorGUILayout.LabelField(hint, EditorStyles.miniLabel);
+
                     foreach (string cap in KnownStdCapabilities)
                     {
                         bool present = _manifest.Permissions.Contains(cap);
@@ -342,10 +373,10 @@ namespace Rils.Unity.Editor
             {
                 return;
             }
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string targetFull = Path.GetFullPath(Path.Combine(projectRoot, targetAssetPath));
+            string targetFull = RilsProjectManifest.ResolveAssetFullPath(targetAssetPath);
             dep.Name = string.IsNullOrWhiteSpace(targetAsset.ProjectName) ? dep.Name : targetAsset.ProjectName;
             dep.Path = RilsProjectManifest.ComputeRelativeDirectoryPath(_fullPath, targetFull);
+            dep.Guid = AssetDatabase.AssetPathToGUID(targetAssetPath);
             _dirty = true;
         }
 
@@ -356,22 +387,68 @@ namespace Rils.Unity.Editor
             {
                 return;
             }
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string targetFull = Path.GetFullPath(Path.Combine(projectRoot, targetAssetPath));
+            string targetFull = RilsProjectManifest.ResolveAssetFullPath(targetAssetPath);
+            string targetGuid = AssetDatabase.AssetPathToGUID(targetAssetPath);
             string name = string.IsNullOrWhiteSpace(targetAsset.ProjectName)
                 ? RilsProjectManifest.SanitizeIdentifier(Path.GetFileName(Path.GetDirectoryName(targetFull) ?? "dep"))
                 : targetAsset.ProjectName;
             string rel = RilsProjectManifest.ComputeRelativeDirectoryPath(_fullPath, targetFull);
-            RilsDependencySpec? existing = _manifest!.Dependencies.FirstOrDefault(d => d.Name == name);
+            RilsDependencySpec? existing = _manifest!.Dependencies.FirstOrDefault(
+                d => (!string.IsNullOrEmpty(targetGuid) && string.Equals(d.Guid, targetGuid, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(d.Name, name, StringComparison.Ordinal)
+                    || RilsProjectManifest.AreRelativePathsEqual(d.Path, rel));
             if (existing != null)
             {
+                existing.Name = name;
                 existing.Path = rel;
+                existing.Guid = targetGuid;
             }
             else
             {
-                _manifest.Dependencies.Add(new RilsDependencySpec(name, rel, prelude: name == "rils_for_unity"));
+                _manifest.Dependencies.Add(
+                    new RilsDependencySpec(name, rel, prelude: name == "rils_for_unity", guid: targetGuid));
             }
             _dirty = true;
+        }
+
+        private void WriteDependencyLinksToSerializedImporter()
+        {
+            if (_manifest == null)
+            {
+                return;
+            }
+
+            serializedObject.Update();
+            SerializedProperty? linksProp = serializedObject.FindProperty("_dependencyLinks");
+            if (linksProp == null || !linksProp.isArray)
+            {
+                return;
+            }
+
+            var links = new List<RilsDependencyGuidLink>(_manifest.Dependencies.Count);
+            foreach (RilsDependencySpec dep in _manifest.Dependencies)
+            {
+                if (string.IsNullOrWhiteSpace(dep.Name)) continue;
+                string guid = dep.Guid;
+                if (string.IsNullOrEmpty(guid))
+                {
+                    RilsProjectDependencySync.TryResolveDependencyAsset(_fullPath, dep, out _, out _, out guid);
+                    dep.Guid = guid;
+                }
+                if (!string.IsNullOrEmpty(guid))
+                {
+                    links.Add(new RilsDependencyGuidLink(dep.Name.Trim(), guid));
+                }
+            }
+
+            linksProp.arraySize = links.Count;
+            for (int index = 0; index < links.Count; index++)
+            {
+                SerializedProperty element = linksProp.GetArrayElementAtIndex(index);
+                element.FindPropertyRelative("packageName").stringValue = links[index].packageName;
+                element.FindPropertyRelative("guid").stringValue = links[index].guid;
+            }
+            serializedObject.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private void ReloadManifest()
@@ -379,7 +456,7 @@ namespace Rils.Unity.Editor
             _dirty = false;
             var importer = target as RilsProjectImporter;
             _assetPath = importer != null ? importer.assetPath : string.Empty;
-            _fullPath = string.IsNullOrEmpty(_assetPath) ? string.Empty : Path.GetFullPath(_assetPath);
+            _fullPath = string.IsNullOrEmpty(_assetPath) ? string.Empty : RilsProjectManifest.ResolveAssetFullPath(_assetPath);
             _isRilsManifest = !string.IsNullOrEmpty(_fullPath)
                 && File.Exists(_fullPath)
                 && string.Equals(Path.GetFileName(_fullPath), RilsProjectManifest.FileName, StringComparison.OrdinalIgnoreCase);
@@ -387,6 +464,13 @@ namespace Rils.Unity.Editor
             {
                 string folderName = Path.GetFileName(Path.GetDirectoryName(_fullPath) ?? "rils_crate");
                 _manifest = RilsProjectManifest.Parse(File.ReadAllText(_fullPath), folderName);
+                if (importer != null)
+                {
+                    foreach (RilsDependencySpec dep in _manifest.Dependencies)
+                    {
+                        dep.Guid = importer.FindDependencyGuid(dep.Name);
+                    }
+                }
             }
             else
             {

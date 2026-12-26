@@ -12,22 +12,25 @@ namespace Rils.Unity.Editor
     internal enum RilsPermissionMode
     {
         All = 0,
-        Allow = 1,
-        Deny = 2,
+        Whitelist = 1,
+        Blacklist = 2,
     }
 
     internal sealed class RilsDependencySpec
     {
-        internal RilsDependencySpec(string name, string path, bool prelude)
+        internal RilsDependencySpec(string name, string path, bool prelude, string guid = "")
         {
             Name = name;
             Path = path;
             Prelude = prelude;
+            Guid = guid ?? string.Empty;
         }
 
         internal string Name { get; set; }
         internal string Path { get; set; }
         internal bool Prelude { get; set; }
+        /// Stable Unity AssetDatabase GUID for the referenced `rils.toml` (stored in `.meta`, never written to `rils.toml`).
+        internal string Guid { get; set; }
     }
 
     /// Lightweight parser, serializer, and ownership helper for Unity-managed `rils.toml` crates.
@@ -180,8 +183,8 @@ namespace Rils.Unity.Editor
                     if (key == "allow" || key == "deny")
                     {
                         manifest.PermissionMode = key == "allow"
-                            ? RilsPermissionMode.Allow
-                            : RilsPermissionMode.Deny;
+                            ? RilsPermissionMode.Whitelist
+                            : RilsPermissionMode.Blacklist;
                         manifest.Permissions.Clear();
                         foreach (Match item in QuotedString.Matches(value))
                         {
@@ -238,7 +241,7 @@ namespace Rils.Unity.Editor
             {
                 sb.AppendLine();
                 sb.AppendLine("[permissions]");
-                string key = PermissionMode == RilsPermissionMode.Allow ? "allow" : "deny";
+                string key = PermissionMode == RilsPermissionMode.Whitelist ? "allow" : "deny";
                 sb.Append(key).Append(" = [");
                 for (int index = 0; index < Permissions.Count; index++)
                 {
@@ -357,6 +360,55 @@ namespace Rils.Unity.Editor
             return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 ? normalized.Substring(prefix.Length)
                 : string.Empty;
+        }
+
+        internal static string ResolveAssetFullPath(string assetPath)
+        {
+            if (string.IsNullOrWhiteSpace(assetPath))
+            {
+                return string.Empty;
+            }
+            string normalized = assetPath.Replace('\\', '/').Trim();
+            if (normalized.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase))
+            {
+                var packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(normalized);
+                if (packageInfo != null && !string.IsNullOrEmpty(packageInfo.resolvedPath))
+                {
+                    string assetPrefix = packageInfo.assetPath.Replace('\\', '/').TrimEnd('/');
+                    if (normalized.StartsWith(assetPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string relativeInsidePkg = normalized.Substring(assetPrefix.Length + 1);
+                        return Path.GetFullPath(Path.Combine(packageInfo.resolvedPath, relativeInsidePkg));
+                    }
+                    if (string.Equals(normalized, assetPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Path.GetFullPath(packageInfo.resolvedPath);
+                    }
+                }
+            }
+
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            return Path.GetFullPath(Path.Combine(projectRoot, normalized));
+        }
+
+        internal static bool TryFindBuiltInRilsForUnityManifest(out string assetPath, out string fullPath)
+        {
+            assetPath = $"{BuiltInRilsForUnityRelativePackagePath}/{FileName}";
+            fullPath = ResolveAssetFullPath(assetPath);
+            if (!string.IsNullOrEmpty(fullPath) && File.Exists(fullPath))
+            {
+                return true;
+            }
+            assetPath = string.Empty;
+            fullPath = string.Empty;
+            return false;
+        }
+
+        internal static bool AreRelativePathsEqual(string? left, string? right)
+        {
+            string normLeft = (left ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
+            string normRight = (right ?? string.Empty).Trim().Replace('\\', '/').TrimEnd('/');
+            return string.Equals(normLeft, normRight, StringComparison.Ordinal);
         }
 
         internal static string SanitizeIdentifier(string raw)

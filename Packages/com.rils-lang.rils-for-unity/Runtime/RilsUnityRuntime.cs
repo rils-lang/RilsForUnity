@@ -19,28 +19,128 @@ namespace Rils.Unity
     public sealed class RilsUnityRuntime : IDisposable
     {
         /// Pre-resolved O(1) trait method handles for one `RilsBehaviour` type inside a `LoadedProgram`.
+        /// Un-overridden empty default methods are stored as invalid (`default`) so they incur zero runtime cost.
         internal sealed class BehaviourMethodTable
         {
             internal readonly RilsTraitMethodHandle Awake;
+            internal readonly RilsTraitMethodHandle OnEnable;
             internal readonly RilsTraitMethodHandle Start;
             internal readonly RilsTraitMethodHandle Update;
+            internal readonly RilsTraitMethodHandle FixedUpdate;
+            internal readonly RilsTraitMethodHandle LateUpdate;
+            internal readonly RilsTraitMethodHandle OnDisable;
             internal readonly RilsTraitMethodHandle OnDestroy;
+
+            internal readonly RilsTraitMethodHandle OnTriggerEnter;
+            internal readonly RilsTraitMethodHandle OnTriggerExit;
+            internal readonly RilsTraitMethodHandle OnCollisionEnter;
+            internal readonly RilsTraitMethodHandle OnCollisionExit;
+
+            internal bool HasAnyPhysicsHook =>
+                OnTriggerEnter.IsValid
+                || OnTriggerExit.IsValid
+                || OnCollisionEnter.IsValid
+                || OnCollisionExit.IsValid;
 
             internal BehaviourMethodTable(
                 RilsTraitMethodHandle awake,
+                RilsTraitMethodHandle onEnable,
                 RilsTraitMethodHandle start,
                 RilsTraitMethodHandle update,
-                RilsTraitMethodHandle onDestroy)
+                RilsTraitMethodHandle fixedUpdate,
+                RilsTraitMethodHandle lateUpdate,
+                RilsTraitMethodHandle onDisable,
+                RilsTraitMethodHandle onDestroy,
+                RilsTraitMethodHandle onTriggerEnter,
+                RilsTraitMethodHandle onTriggerExit,
+                RilsTraitMethodHandle onCollisionEnter,
+                RilsTraitMethodHandle onCollisionExit)
             {
                 Awake = awake;
+                OnEnable = onEnable;
                 Start = start;
                 Update = update;
+                FixedUpdate = fixedUpdate;
+                LateUpdate = lateUpdate;
+                OnDisable = onDisable;
                 OnDestroy = onDestroy;
+                OnTriggerEnter = onTriggerEnter;
+                OnTriggerExit = onTriggerExit;
+                OnCollisionEnter = onCollisionEnter;
+                OnCollisionExit = onCollisionExit;
             }
+        }
+
+        internal enum TickPhase
+        {
+            Update = 0,
+            FixedUpdate = 1,
+            LateUpdate = 2,
         }
 
         internal sealed class LoadedProgram : IDisposable
         {
+            private sealed class TickBatchQueue
+            {
+                internal RilsBehaviour[] Behaviours = Array.Empty<RilsBehaviour>();
+                internal RilsBatchCallItem2[] Items = Array.Empty<RilsBatchCallItem2>();
+                internal int Count;
+
+                internal void Add(
+                    RilsBehaviour behaviour,
+                    int phaseIndex,
+                    RilsScriptValue state,
+                    RilsTraitMethodHandle method,
+                    RilsValue selfValue)
+                {
+                    if (Count == Behaviours.Length)
+                    {
+                        int nextCapacity = Behaviours.Length == 0 ? 16 : Behaviours.Length * 2;
+                        Array.Resize(ref Behaviours, nextCapacity);
+                        Array.Resize(ref Items, nextCapacity);
+                    }
+                    int index = Count++;
+                    Behaviours[index] = behaviour;
+                    Items[index] = new RilsBatchCallItem2(state, method, selfValue);
+                    behaviour.SetTickSlot(phaseIndex, index);
+                }
+
+                internal void Remove(RilsBehaviour behaviour, int phaseIndex)
+                {
+                    int index = behaviour.GetTickSlot(phaseIndex);
+                    if (index < 0 || index >= Count || !ReferenceEquals(Behaviours[index], behaviour))
+                    {
+                        behaviour.SetTickSlot(phaseIndex, -1);
+                        return;
+                    }
+                    int last = --Count;
+                    if (index != last)
+                    {
+                        RilsBehaviour moved = Behaviours[last];
+                        Behaviours[index] = moved;
+                        Items[index] = Items[last];
+                        moved.SetTickSlot(phaseIndex, index);
+                    }
+                    Behaviours[last] = null!;
+                    Items[last] = default;
+                    behaviour.SetTickSlot(phaseIndex, -1);
+                }
+
+                internal void Clear(int phaseIndex)
+                {
+                    for (int i = 0; i < Count; i++)
+                    {
+                        if (Behaviours[i] != null)
+                        {
+                            Behaviours[i].SetTickSlot(phaseIndex, -1);
+                        }
+                    }
+                    Array.Clear(Behaviours, 0, Count);
+                    Array.Clear(Items, 0, Count);
+                    Count = 0;
+                }
+            }
+
             private static readonly RilsHostParameter[] SingleGameObjectArgs =
             {
                 RilsHostParameter.NamedHandle("unity_engine::GameObject"),
@@ -52,12 +152,21 @@ namespace Rils.Unity
                 new RilsHostParameter(RilsValueTag.F32),
             };
 
+            private static readonly RilsHostParameter[] TwoGameObjectArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+            };
+
             private readonly Queue<Action> _deferred = new Queue<Action>();
             private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
                 new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
-            private RilsBehaviour[] _updateBehaviours = Array.Empty<RilsBehaviour>();
-            private RilsBatchCallItem2[] _updateBatchItems = Array.Empty<RilsBatchCallItem2>();
-            private int _updateCount;
+            private readonly TickBatchQueue[] _queues =
+            {
+                new TickBatchQueue(),
+                new TickBatchQueue(),
+                new TickBatchQueue(),
+            };
             private int _activeCallDepth;
             private bool _disposed;
 
@@ -70,95 +179,90 @@ namespace Rils.Unity
             internal RilsModule Module { get; }
             internal RilsInstance Instance { get; }
             internal bool IsBusy => _activeCallDepth > 0;
-            internal int ActiveUpdateCount => _updateCount;
+            internal int ActiveUpdateCount => _queues[(int)TickPhase.Update].Count;
+            internal int ActiveFixedUpdateCount => _queues[(int)TickPhase.FixedUpdate].Count;
+            internal int ActiveLateUpdateCount => _queues[(int)TickPhase.LateUpdate].Count;
 
-            /// Registers an active `RilsBehaviour` for zero-GC batched `update(host, dt)` ticks.
-            internal void RegisterUpdatable(
+            internal void RegisterTickPhase(
+                TickPhase phase,
                 RilsBehaviour behaviour,
                 RilsScriptValue state,
-                RilsTraitMethodHandle updateMethod,
+                RilsTraitMethodHandle method,
                 RilsValue selfValue)
             {
-                if (_disposed || behaviour.UpdateSlotIndex >= 0 || behaviour.PendingUpdateAdd) return;
+                int idx = (int)phase;
+                if (_disposed || !method.IsValid || behaviour.GetTickSlot(idx) >= 0 || behaviour.IsPendingTickAdd(idx))
+                {
+                    return;
+                }
                 if (_activeCallDepth > 0)
                 {
-                    behaviour.PendingUpdateAdd = true;
+                    behaviour.SetPendingTickAdd(idx, true);
                     _deferred.Enqueue(() =>
                     {
-                        behaviour.PendingUpdateAdd = false;
+                        behaviour.SetPendingTickAdd(idx, false);
                         if (!behaviour.IsReleased && behaviour.isActiveAndEnabled)
                         {
-                            RegisterUpdatable(behaviour, state, updateMethod, selfValue);
+                            RegisterTickPhase(phase, behaviour, state, method, selfValue);
                         }
                     });
                     return;
                 }
 
-                if (_updateCount == _updateBehaviours.Length)
-                {
-                    int nextCapacity = _updateBehaviours.Length == 0 ? 16 : _updateBehaviours.Length * 2;
-                    Array.Resize(ref _updateBehaviours, nextCapacity);
-                    Array.Resize(ref _updateBatchItems, nextCapacity);
-                }
-
-                int index = _updateCount++;
-                _updateBehaviours[index] = behaviour;
-                _updateBatchItems[index] = new RilsBatchCallItem2(state, updateMethod, selfValue);
-                behaviour.UpdateSlotIndex = index;
+                _queues[idx].Add(behaviour, idx, state, method, selfValue);
             }
 
-            /// Unregisters a `RilsBehaviour` in O(1) via swap-remove.
-            internal void UnregisterUpdatable(RilsBehaviour behaviour)
+            internal void UnregisterTickPhase(TickPhase phase, RilsBehaviour behaviour)
             {
-                behaviour.PendingUpdateAdd = false;
+                int idx = (int)phase;
+                behaviour.SetPendingTickAdd(idx, false);
                 if (_disposed)
                 {
-                    behaviour.UpdateSlotIndex = -1;
+                    behaviour.SetTickSlot(idx, -1);
                     return;
                 }
                 if (_activeCallDepth > 0)
                 {
-                    if (behaviour.UpdateSlotIndex >= 0)
+                    if (behaviour.GetTickSlot(idx) >= 0)
                     {
-                        _deferred.Enqueue(() => UnregisterUpdatable(behaviour));
+                        _deferred.Enqueue(() => UnregisterTickPhase(phase, behaviour));
                     }
                     return;
                 }
 
-                int index = behaviour.UpdateSlotIndex;
-                if (index < 0 || index >= _updateCount || !ReferenceEquals(_updateBehaviours[index], behaviour))
-                {
-                    behaviour.UpdateSlotIndex = -1;
-                    return;
-                }
-
-                int last = --_updateCount;
-                if (index != last)
-                {
-                    RilsBehaviour moved = _updateBehaviours[last];
-                    _updateBehaviours[index] = moved;
-                    _updateBatchItems[index] = _updateBatchItems[last];
-                    moved.UpdateSlotIndex = index;
-                }
-                _updateBehaviours[last] = null!;
-                _updateBatchItems[last] = default;
-                behaviour.UpdateSlotIndex = -1;
+                _queues[idx].Remove(behaviour, idx);
             }
 
-            /// Executes all active `update(host, dt)` behaviours in this crate in a single native batch call.
-            internal void TickUpdates(RilsUnityOutput output, RilsValue dtValue)
+            internal void UnregisterAllTickPhases(RilsBehaviour behaviour)
             {
-                if (_disposed || _updateCount == 0) return;
+                UnregisterTickPhase(TickPhase.Update, behaviour);
+                UnregisterTickPhase(TickPhase.FixedUpdate, behaviour);
+                UnregisterTickPhase(TickPhase.LateUpdate, behaviour);
+            }
+
+            internal void TickPhaseBatch(TickPhase phase, RilsUnityOutput output, RilsValue dtValue)
+            {
+                int idx = (int)phase;
+                TickBatchQueue queue = _queues[idx];
+                if (_disposed || queue.Count == 0) return;
+
+                string methodLabel = phase switch
+                {
+                    TickPhase.Update => "update",
+                    TickPhase.FixedUpdate => "fixed_update",
+                    TickPhase.LateUpdate => "late_update",
+                    _ => "update",
+                };
 
                 _activeCallDepth++;
                 try
                 {
                     int start = 0;
-                    int total = _updateCount;
+                    int total = queue.Count;
                     while (start < total && !_disposed)
                     {
                         bool ok = Instance.TryCallMethodBatch2(
-                            _updateBatchItems,
+                            queue.Items,
                             start,
                             total - start,
                             dtValue,
@@ -171,10 +275,10 @@ namespace Rils.Unity
                         int failedIndex = start + failedOffset;
                         if (failedIndex >= start && failedIndex < total)
                         {
-                            RilsBehaviour failing = _updateBehaviours[failedIndex];
+                            RilsBehaviour failing = queue.Behaviours[failedIndex];
                             if (failing != null && error != null)
                             {
-                                failing.ReportLifecycleError("update", error);
+                                failing.ReportLifecycleError(methodLabel, error);
                             }
                             start = failedIndex + 1;
                         }
@@ -193,7 +297,8 @@ namespace Rils.Unity
                 DrainDeferred();
             }
 
-            /// Resolves and caches O(1) `RilsBehaviour` trait handles once per entry type in this crate.
+            /// Resolves and caches O(1) `RilsBehaviour` & optional `RilsPhysicsBehaviour` trait handles
+            /// once per entry type in this crate, eliding empty default no-op methods.
             internal BehaviourMethodTable GetOrResolveBehaviourMethods(string entryId)
             {
                 if (_behaviourMethods.TryGetValue(entryId, out BehaviourMethodTable? cached))
@@ -201,12 +306,33 @@ namespace Rils.Unity
                     return cached;
                 }
                 var table = new BehaviourMethodTable(
-                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "awake", SingleGameObjectArgs),
-                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "start", SingleGameObjectArgs),
-                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "update", UpdateArgs),
-                    Instance.ResolveTraitMethod(entryId, "RilsBehaviour", "on_destroy", SingleGameObjectArgs));
+                    awake: ResolveActiveMethod(entryId, "RilsBehaviour", "awake", SingleGameObjectArgs),
+                    onEnable: ResolveActiveMethod(entryId, "RilsBehaviour", "on_enable", SingleGameObjectArgs),
+                    start: ResolveActiveMethod(entryId, "RilsBehaviour", "start", SingleGameObjectArgs),
+                    update: ResolveActiveMethod(entryId, "RilsBehaviour", "update", UpdateArgs),
+                    fixedUpdate: ResolveActiveMethod(entryId, "RilsBehaviour", "fixed_update", UpdateArgs),
+                    lateUpdate: ResolveActiveMethod(entryId, "RilsBehaviour", "late_update", UpdateArgs),
+                    onDisable: ResolveActiveMethod(entryId, "RilsBehaviour", "on_disable", SingleGameObjectArgs),
+                    onDestroy: ResolveActiveMethod(entryId, "RilsBehaviour", "on_destroy", SingleGameObjectArgs),
+                    onTriggerEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_enter", TwoGameObjectArgs),
+                    onTriggerExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_exit", TwoGameObjectArgs),
+                    onCollisionEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_enter", TwoGameObjectArgs),
+                    onCollisionExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_exit", TwoGameObjectArgs));
                 _behaviourMethods[entryId] = table;
                 return table;
+            }
+
+            private RilsTraitMethodHandle ResolveActiveMethod(
+                string entryId,
+                string traitName,
+                string methodName,
+                RilsHostParameter[] argTypes)
+            {
+                if (!Instance.TryResolveTraitMethod(entryId, traitName, methodName, argTypes, out RilsTraitMethodHandle handle))
+                {
+                    return default;
+                }
+                return Instance.IsTraitMethodNoop(handle) ? default : handle;
             }
 
             /// Zero-GC fast path for 1-argument `RilsBehaviour` lifecycle hooks (`awake`/`start`/`on_destroy`).
@@ -344,16 +470,10 @@ namespace Rils.Unity
             {
                 if (_disposed) return;
                 _disposed = true;
-                for (int i = 0; i < _updateCount; i++)
+                for (int phase = 0; phase < _queues.Length; phase++)
                 {
-                    if (_updateBehaviours[i] != null)
-                    {
-                        _updateBehaviours[i].UpdateSlotIndex = -1;
-                    }
+                    _queues[phase].Clear(phase);
                 }
-                Array.Clear(_updateBehaviours, 0, _updateCount);
-                Array.Clear(_updateBatchItems, 0, _updateCount);
-                _updateCount = 0;
                 _deferred.Clear();
                 _behaviourMethods.Clear();
                 Instance.Dispose();
@@ -449,6 +569,36 @@ namespace Rils.Unity
         public int LoadedProgramCount => _programs.Count;
 
         public int ActiveBehaviourCount => _behaviours.Count;
+
+        public int ActiveUpdateCount
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < _programList.Count; i++) total += _programList[i].ActiveUpdateCount;
+                return total;
+            }
+        }
+
+        public int ActiveFixedUpdateCount
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < _programList.Count; i++) total += _programList[i].ActiveFixedUpdateCount;
+                return total;
+            }
+        }
+
+        public int ActiveLateUpdateCount
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < _programList.Count; i++) total += _programList[i].ActiveLateUpdateCount;
+                return total;
+            }
+        }
 
         internal RilsUnityOutput Output => _output;
 
@@ -572,15 +722,27 @@ namespace Rils.Unity
         /// contiguous native batches (called once per frame by `RilsUpdateManager`).
         public void TickUpdates(float deltaTime)
         {
+            TickLifecyclePhase(TickPhase.Update, deltaTime);
+        }
+
+        public void TickFixedUpdates(float fixedDeltaTime)
+        {
+            TickLifecyclePhase(TickPhase.FixedUpdate, fixedDeltaTime);
+        }
+
+        public void TickLateUpdates(float deltaTime)
+        {
+            TickLifecyclePhase(TickPhase.LateUpdate, deltaTime);
+        }
+
+        private void TickLifecyclePhase(TickPhase phase, float deltaTime)
+        {
             if (_disposed || _programList.Count == 0) return;
             RilsValue dtValue = RilsValue.From(deltaTime);
             for (int i = 0; i < _programList.Count && !_disposed; i++)
             {
                 LoadedProgram program = _programList[i];
-                if (program.ActiveUpdateCount > 0)
-                {
-                    program.TickUpdates(_output, dtValue);
-                }
+                program.TickPhaseBatch(phase, _output, dtValue);
             }
         }
 

@@ -157,6 +157,14 @@ internal struct NativeBatchCallItem2
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct NativeFieldOverride
+{
+    internal uint FieldIndex;
+    internal uint IsOptionNone;
+    internal NativeValue Value;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeHostFunction
 {
     internal ulong FunctionId;
@@ -387,6 +395,12 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_destroy")]
     internal static extern int ModuleDestroy(ulong @runtime, ulong @module);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_type_fields_json_size")]
+    internal static extern int ModuleTypeFieldsJsonSize(ulong @runtime, ulong @module, NativeSlice @target, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_type_fields_json")]
+    internal static extern int ModuleWriteTypeFieldsJson(ulong @runtime, ulong @module, NativeSlice @target, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_create")]
     internal static extern int InstanceCreate(ulong @runtime, ulong @module, out ulong @out_instance);
 
@@ -401,6 +415,18 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_create_default")]
     internal static extern int ScriptValueCreateDefault(ulong @runtime, ulong @instance, NativeSlice @target, out ulong @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_create_with_fields")]
+    internal static extern int ScriptValueCreateWithFields(ulong @runtime, ulong @instance, NativeSlice @target, NativeFieldOverride* @overrides, UIntPtr @override_count, out ulong @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_get_field")]
+    internal static extern int ScriptValueGetField(ulong @runtime, ulong @instance, ulong @value, uint @field_index, out uint @out_is_none, out NativeValue @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_set_field")]
+    internal static extern int ScriptValueSetField(ulong @runtime, ulong @instance, ulong @value, uint @field_index, uint @is_option_none, NativeValue @field_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_trait_method_is_noop")]
+    internal static extern int TraitMethodIsNoop(ulong @runtime, ulong @instance, ulong @method, out uint @out_is_noop);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_destroy")]
     internal static extern int ScriptValueDestroy(ulong @runtime, ulong @value);

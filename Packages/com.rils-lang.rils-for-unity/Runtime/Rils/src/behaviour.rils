@@ -1,11 +1,26 @@
 /// Lifecycle contract supplied by RilsForUnity.
 ///
-/// A Unity Behaviour script implements this trait for its state type. The
-/// Unity adapter discovers the implementation and invokes only the methods
-/// that are part of the contract.
-pub trait RilsBehaviour: Default {
-    fn awake(&mut self, host: unity_engine::GameObject);
-    fn start(&mut self, host: unity_engine::GameObject);
-    fn update(&mut self, host: unity_engine::GameObject, delta_seconds: f32);
-    fn on_destroy(&mut self, host: unity_engine::GameObject);
+/// Every lifecycle hook provides an empty default body so scripts only need to
+/// implement the hooks they actually use. Un-overridden hooks are detected at
+/// link time and skipped with zero per-frame overhead.
+pub trait RilsBehaviour {
+    fn awake(&mut self, _host: unity_engine::GameObject) {}
+    fn on_enable(&mut self, _host: unity_engine::GameObject) {}
+    fn start(&mut self, _host: unity_engine::GameObject) {}
+    fn update(&mut self, _host: unity_engine::GameObject, _delta_seconds: f32) {}
+    fn fixed_update(&mut self, _host: unity_engine::GameObject, _fixed_delta_seconds: f32) {}
+    fn late_update(&mut self, _host: unity_engine::GameObject, _delta_seconds: f32) {}
+    fn on_disable(&mut self, _host: unity_engine::GameObject) {}
+    fn on_destroy(&mut self, _host: unity_engine::GameObject) {}
+}
+
+/// Optional Unity physics & trigger callback contract for `RilsBehaviour` types.
+///
+/// Only behaviours implementing at least one non-empty hook receive a hidden
+/// `RilsPhysicsRelay` on their `GameObject`, keeping non-physics scripts zero-overhead.
+pub trait RilsPhysicsBehaviour {
+    fn on_trigger_enter(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
+    fn on_trigger_exit(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
+    fn on_collision_enter(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
+    fn on_collision_exit(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
 }

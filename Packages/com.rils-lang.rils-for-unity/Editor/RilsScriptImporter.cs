@@ -11,7 +11,7 @@ namespace Rils.Unity.Editor
     /// - Files owned by an `Assets/**/rils.toml` crate are imported as metadata-only source assets.
     /// - Standalone `.rils` scripts discover `RilsBehaviour` entries via fast source scanning and
     ///   build incrementally into `Library/RilsBuild/` through `RilsCrateBuildPipeline`.
-    [ScriptedImporter(5, "rils")]
+    [ScriptedImporter(6, "rils")]
     internal sealed class RilsScriptImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)
@@ -34,8 +34,9 @@ namespace Rils.Unity.Editor
             try
             {
                 string fullPath = Path.GetFullPath(context.assetPath);
-                IReadOnlyList<string> entryIds = RilsBehaviourSourceScanner.DiscoverStandaloneScriptEntries(fullPath);
-                bool hasEntries = entryIds.Count > 0;
+                IReadOnlyList<RilsBehaviourScannedEntry> scannedEntries =
+                    RilsBehaviourSourceScanner.DiscoverStandaloneScriptMetadata(fullPath);
+                bool hasEntries = scannedEntries.Count > 0;
                 string artifactKey = hasEntries
                     ? RilsBehaviourSourceScanner.ComputeScriptArtifactKey(context.assetPath)
                     : string.Empty;
@@ -50,12 +51,16 @@ namespace Rils.Unity.Editor
                 context.AddObjectToAsset("script", script);
                 context.SetMainObject(script);
 
-                foreach (string entryId in entryIds)
+                foreach (RilsBehaviourScannedEntry scanned in scannedEntries)
                 {
                     var entry = ScriptableObject.CreateInstance<RilsEntryAsset>();
-                    entry.name = GetEntryDisplayName(entryId);
-                    entry.Initialize(script, entryId, RilsLifecycleFlags.All);
-                    context.AddObjectToAsset("entry:" + entryId, entry);
+                    entry.name = GetEntryDisplayName(scanned.EntryId);
+                    entry.Initialize(
+                        script,
+                        scanned.EntryId,
+                        scanned.LifecycleFlags,
+                        serializedFields: scanned.SerializedFields);
+                    context.AddObjectToAsset("entry:" + scanned.EntryId, entry);
                 }
             }
             catch (Exception exception)

@@ -14,7 +14,12 @@ namespace Rils.Unity
         Start = 1 << 1,
         Update = 1 << 2,
         OnDestroy = 1 << 3,
-        All = Awake | Start | Update | OnDestroy,
+        OnEnable = 1 << 4,
+        OnDisable = 1 << 5,
+        FixedUpdate = 1 << 6,
+        LateUpdate = 1 << 7,
+        PhysicsEvents = 1 << 8,
+        All = Awake | OnEnable | Start | Update | FixedUpdate | LateUpdate | OnDisable | OnDestroy,
     }
 
     /// A selectable `RilsBehaviour` implementation exposed as a sub-asset of either
@@ -35,6 +40,9 @@ namespace Rils.Unity
 
         [SerializeField, HideInInspector]
         private RilsLibraryAsset[] _libraries = Array.Empty<RilsLibraryAsset>();
+
+        [SerializeField, HideInInspector]
+        private RilsSerializedFieldSchema[] _serializedFields = Array.Empty<RilsSerializedFieldSchema>();
 
         public RilsProjectAsset? Project => _project;
 
@@ -68,6 +76,8 @@ namespace Rils.Unity
 
         public IReadOnlyList<RilsLibraryAsset> Libraries => _libraries;
 
+        public IReadOnlyList<RilsSerializedFieldSchema> SerializedFields => _serializedFields;
+
         public byte[] GetBytecode() => RilsUnityRuntime.LoadBytecode(this);
 
         public byte[] GetHostManifest() => RilsUnityRuntime.LoadSharedHostManifest();
@@ -76,7 +86,8 @@ namespace Rils.Unity
             RilsScriptAsset script,
             string entryId,
             RilsLifecycleFlags lifecycleFlags,
-            IReadOnlyList<RilsLibraryAsset>? libraries = null)
+            IReadOnlyList<RilsLibraryAsset>? libraries = null,
+            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null)
         {
             _project = null;
             _script = script != null ? script : throw new ArgumentNullException(nameof(script));
@@ -85,13 +96,17 @@ namespace Rils.Unity
                 : throw new ArgumentException("Entry ID cannot be empty.", nameof(entryId));
             _lifecycleFlags = lifecycleFlags;
             _libraries = libraries != null ? libraries.ToArray() : Array.Empty<RilsLibraryAsset>();
+            _serializedFields = serializedFields != null
+                ? serializedFields.ToArray()
+                : Array.Empty<RilsSerializedFieldSchema>();
         }
 
         internal void Initialize(
             RilsProjectAsset project,
             string entryId,
             RilsLifecycleFlags lifecycleFlags,
-            IReadOnlyList<RilsLibraryAsset>? libraries = null)
+            IReadOnlyList<RilsLibraryAsset>? libraries = null,
+            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null)
         {
             _project = project != null ? project : throw new ArgumentNullException(nameof(project));
             _script = null;
@@ -100,6 +115,9 @@ namespace Rils.Unity
                 : throw new ArgumentException("Entry ID cannot be empty.", nameof(entryId));
             _lifecycleFlags = lifecycleFlags;
             _libraries = libraries != null ? libraries.ToArray() : Array.Empty<RilsLibraryAsset>();
+            _serializedFields = serializedFields != null
+                ? serializedFields.ToArray()
+                : Array.Empty<RilsSerializedFieldSchema>();
         }
     }
 }

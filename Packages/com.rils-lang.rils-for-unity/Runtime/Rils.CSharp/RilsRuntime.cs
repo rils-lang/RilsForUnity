@@ -742,6 +742,49 @@ namespace Rils.CSharp
             }
         }
 
+        /// Queries the JSON struct field metadata document (visibility, types, attributes) for `targetType`.
+        public unsafe bool TryGetTypeFieldsJson(string targetType, out string json)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            EnsureUsable();
+            json = string.Empty;
+            if (targetType.Length == 0) return false;
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            fixed (byte* targetPtr = targetBytes)
+            {
+                NativeSlice targetSlice = NativeInterop.Slice(targetPtr, targetBytes.Length);
+                int sizeStatus = NativeMethods.ModuleTypeFieldsJsonSize(
+                    _runtime.Handle,
+                    _handle,
+                    targetSlice,
+                    out UIntPtr nativeSize);
+                if (sizeStatus != (int)RilsStatus.Ok)
+                {
+                    return false;
+                }
+                int byteLen = checked((int)nativeSize.ToUInt64());
+                if (byteLen == 0)
+                {
+                    json = string.Empty;
+                    return true;
+                }
+                var buffer = new byte[byteLen];
+                fixed (byte* bufferPtr = buffer)
+                {
+                    NativeInterop.Check(NativeMethods.ModuleWriteTypeFieldsJson(
+                        _runtime.Handle,
+                        _handle,
+                        targetSlice,
+                        bufferPtr,
+                        new UIntPtr(checked((uint)buffer.Length)),
+                        out UIntPtr written));
+                    json = Encoding.UTF8.GetString(buffer, 0, checked((int)written.ToUInt64()));
+                    return true;
+                }
+            }
+        }
+
         public void Dispose()
         {
             if (_handle == 0)
@@ -872,6 +915,132 @@ namespace Rils.CSharp
                 {
                     if (pins[index].IsAllocated) pins[index].Free();
                 }
+            }
+        }
+
+        /// Attempts to resolve a trait method without throwing if the target does not implement the trait or method.
+        public unsafe bool TryResolveTraitMethod(
+            string targetType,
+            string traitName,
+            string methodName,
+            RilsHostParameter[] argumentTypes,
+            out RilsTraitMethodHandle handle)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            if (traitName == null) throw new ArgumentNullException(nameof(traitName));
+            if (methodName == null) throw new ArgumentNullException(nameof(methodName));
+            if (argumentTypes == null) throw new ArgumentNullException(nameof(argumentTypes));
+            EnsureUsable();
+            handle = default;
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            byte[] traitBytes = Encoding.UTF8.GetBytes(traitName);
+            byte[] methodBytes = Encoding.UTF8.GetBytes(methodName);
+            var nativeTypes = new NativeHostParameter[argumentTypes.Length];
+            var logicalTypes = new byte[argumentTypes.Length][];
+            var pins = new GCHandle[argumentTypes.Length];
+            for (int index = 0; index < argumentTypes.Length; index++)
+            {
+                string? logicalType = argumentTypes[index].LogicalTypeName;
+                logicalTypes[index] = logicalType == null
+                    ? Array.Empty<byte>()
+                    : Encoding.UTF8.GetBytes(logicalType);
+                byte* logicalPointer = null;
+                if (logicalTypes[index].Length != 0)
+                {
+                    pins[index] = GCHandle.Alloc(logicalTypes[index], GCHandleType.Pinned);
+                    logicalPointer = (byte*)pins[index].AddrOfPinnedObject();
+                }
+                nativeTypes[index] = new NativeHostParameter
+                {
+                    LogicalType = NativeInterop.Slice(logicalPointer, logicalTypes[index].Length),
+                    TransportTag = argumentTypes[index].Tag,
+                };
+            }
+            try
+            {
+                fixed (byte* targetPointer = targetBytes)
+                fixed (byte* traitPointer = traitBytes)
+                fixed (byte* methodPointer = methodBytes)
+                fixed (NativeHostParameter* typePointer = nativeTypes)
+                {
+                    int status = NativeMethods.TraitMethodResolve(
+                        _module.Runtime.Handle,
+                        _handle,
+                        NativeInterop.Slice(targetPointer, targetBytes.Length),
+                        NativeInterop.Slice(traitPointer, traitBytes.Length),
+                        NativeInterop.Slice(methodPointer, methodBytes.Length),
+                        typePointer,
+                        new UIntPtr(checked((uint)nativeTypes.Length)),
+                        out ulong methodHandle);
+                    if (status != (int)RilsStatus.Ok)
+                    {
+                        return false;
+                    }
+                    handle = new RilsTraitMethodHandle(this, methodHandle);
+                    return true;
+                }
+            }
+            finally
+            {
+                for (int index = 0; index < pins.Length; index++)
+                {
+                    if (pins[index].IsAllocated) pins[index].Free();
+                }
+            }
+        }
+
+        /// Returns `true` when `method` compiles to a pure side-effect-free empty unit return.
+        public bool IsTraitMethodNoop(RilsTraitMethodHandle method)
+        {
+            EnsureUsable();
+            if (!method.IsValid || !ReferenceEquals(method.Instance, this))
+            {
+                return true;
+            }
+            NativeInterop.Check(NativeMethods.TraitMethodIsNoop(
+                _module.Runtime.Handle,
+                _handle,
+                method.Handle,
+                out uint isNoop));
+            return isNoop != 0;
+        }
+
+        /// Creates a persistent struct value for `targetType` with optional field overrides.
+        /// Works for both `Default` types and non-`Default` structs with required `HostHandle` fields.
+        public unsafe RilsScriptValue CreateValueWithFields(
+            string targetType,
+            ReadOnlySpan<RilsFieldOverride> overrides)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            EnsureUsable();
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            int count = overrides.Length;
+            NativeFieldOverride* nativeOverrides = stackalloc NativeFieldOverride[count == 0 ? 1 : count];
+            for (int i = 0; i < count; i++)
+            {
+                RilsFieldOverride ov = overrides[i];
+                nativeOverrides[i] = new NativeFieldOverride
+                {
+                    FieldIndex = ov.FieldIndex,
+                    IsOptionNone = ov.IsOptionNone ? 1U : 0U,
+                    Value = ov.IsOptionNone ? default : ov.Value.ToNative(),
+                };
+            }
+
+            fixed (byte* targetPointer = targetBytes)
+            {
+                NativeInterop.Check(NativeMethods.ScriptValueCreateWithFields(
+                    _module.Runtime.Handle,
+                    _handle,
+                    NativeInterop.Slice(targetPointer, targetBytes.Length),
+                    count == 0 ? null : nativeOverrides,
+                    new UIntPtr(checked((uint)count)),
+                    out ulong valueHandle));
+                var value = new RilsScriptValue(this, valueHandle);
+                _scriptValues.Add(value);
+                return value;
             }
         }
 
@@ -1035,6 +1204,34 @@ namespace Rils.CSharp
         }
     }
 
+    /// Field initialization entry passed to `RilsInstance.CreateValueWithFields`.
+    public readonly struct RilsFieldOverride
+    {
+        public uint FieldIndex { get; }
+        public bool IsOptionNone { get; }
+        public RilsValue Value { get; }
+
+        public RilsFieldOverride(uint fieldIndex, RilsValue value)
+        {
+            FieldIndex = fieldIndex;
+            IsOptionNone = false;
+            Value = value;
+        }
+
+        private RilsFieldOverride(uint fieldIndex, bool isOptionNone, RilsValue value)
+        {
+            FieldIndex = fieldIndex;
+            IsOptionNone = isOptionNone;
+            Value = value;
+        }
+
+        public static RilsFieldOverride OptionNone(uint fieldIndex) =>
+            new RilsFieldOverride(fieldIndex, true, RilsValue.Unit);
+
+        public static RilsFieldOverride OptionSome(uint fieldIndex, RilsValue value) =>
+            new RilsFieldOverride(fieldIndex, false, value);
+    }
+
     public sealed class RilsScriptValue : IDisposable
     {
         private readonly RilsInstance _instance;
@@ -1051,6 +1248,34 @@ namespace Rils.CSharp
         internal RilsInstance Instance => _instance;
 
         internal ulong Handle => _handle;
+
+        /// Reads field `fieldIndex` from this persistent struct value (`isOptionNone` is true for `Option::None`).
+        public RilsValue GetField(uint fieldIndex, out bool isOptionNone)
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.ScriptValueGetField(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                fieldIndex,
+                out uint isNone,
+                out NativeValue nativeVal));
+            isOptionNone = isNone != 0;
+            return isOptionNone ? RilsValue.Unit : RilsValue.FromNative(nativeVal);
+        }
+
+        /// Overwrites field `fieldIndex` on this persistent struct value.
+        public void SetField(uint fieldIndex, bool isOptionNone, RilsValue value)
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.ScriptValueSetField(
+                _instance.Module.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                fieldIndex,
+                isOptionNone ? 1U : 0U,
+                isOptionNone ? default : value.ToNative()));
+        }
 
         /// Zero-GC invocation of a pre-resolved trait method with 0 arguments.
         public unsafe RilsValue CallMethod(RilsTraitMethodHandle method)

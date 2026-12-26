@@ -1,2 +1,2 @@
 pub mod behaviour;
-pub use behaviour::RilsBehaviour;
+pub use behaviour::{RilsBehaviour, RilsPhysicsBehaviour};

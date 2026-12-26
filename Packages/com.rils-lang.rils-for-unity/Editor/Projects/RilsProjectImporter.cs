@@ -13,7 +13,7 @@ namespace Rils.Unity.Editor
     /// Actual incremental compilation runs in `RilsCrateBuildPipeline` into `Library/RilsBuild/`
     /// (Editor) and `StreamingAssets/RilsBuild/` (Player).
     /// Non-`rils.toml` `.toml` files are passed through as ordinary `TextAsset`s.
-    [ScriptedImporter(4, "toml")]
+    [ScriptedImporter(5, "toml")]
     internal sealed class RilsProjectImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)
@@ -48,11 +48,12 @@ namespace Rils.Unity.Editor
                     ? RilsProjectManifest.ToProjectRelativeAssetPath(entryFullPath)
                     : string.Empty;
 
-                IReadOnlyList<string> entryIds = entryFullPath != null && File.Exists(entryFullPath)
-                    ? RilsBehaviourSourceScanner.DiscoverCrateBehaviourEntries(entryFullPath)
-                    : Array.Empty<string>();
+                IReadOnlyList<RilsBehaviourScannedEntry> scannedEntries =
+                    entryFullPath != null && File.Exists(entryFullPath)
+                        ? RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(entryFullPath)
+                        : Array.Empty<RilsBehaviourScannedEntry>();
 
-                bool hasEntries = entryIds.Count > 0;
+                bool hasEntries = scannedEntries.Count > 0;
                 string artifactKey = hasEntries
                     ? RilsBehaviourSourceScanner.ComputeCrateArtifactKey(manifest.Name)
                     : string.Empty;
@@ -70,16 +71,20 @@ namespace Rils.Unity.Editor
                 context.AddObjectToAsset("project", projectAsset);
                 context.SetMainObject(projectAsset);
 
-                Dictionary<string, int> shortNameCounts = CountShortNames(entryIds);
-                foreach (string entryId in entryIds)
+                Dictionary<string, int> shortNameCounts = CountShortNames(scannedEntries);
+                foreach (RilsBehaviourScannedEntry scanned in scannedEntries)
                 {
                     var entry = ScriptableObject.CreateInstance<RilsEntryAsset>();
-                    string shortName = RilsScriptImporter.GetEntryDisplayName(entryId);
+                    string shortName = RilsScriptImporter.GetEntryDisplayName(scanned.EntryId);
                     entry.name = shortNameCounts.TryGetValue(shortName, out int count) && count > 1
-                        ? entryId
+                        ? scanned.EntryId
                         : shortName;
-                    entry.Initialize(projectAsset, entryId, RilsLifecycleFlags.All);
-                    context.AddObjectToAsset("entry:" + entryId, entry);
+                    entry.Initialize(
+                        projectAsset,
+                        scanned.EntryId,
+                        scanned.LifecycleFlags,
+                        serializedFields: scanned.SerializedFields);
+                    context.AddObjectToAsset("entry:" + scanned.EntryId, entry);
                 }
             }
             catch (Exception exception)
@@ -89,12 +94,12 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private static Dictionary<string, int> CountShortNames(IReadOnlyList<string> entryIds)
+        private static Dictionary<string, int> CountShortNames(IReadOnlyList<RilsBehaviourScannedEntry> entries)
         {
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (string entryId in entryIds)
+            foreach (RilsBehaviourScannedEntry scanned in entries)
             {
-                string shortName = RilsScriptImporter.GetEntryDisplayName(entryId);
+                string shortName = RilsScriptImporter.GetEntryDisplayName(scanned.EntryId);
                 counts[shortName] = counts.TryGetValue(shortName, out int current) ? current + 1 : 1;
             }
             return counts;

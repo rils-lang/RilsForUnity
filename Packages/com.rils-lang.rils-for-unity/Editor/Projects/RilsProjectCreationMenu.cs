@@ -26,7 +26,7 @@ namespace Rils.Unity.Editor
             RilsCrateBuildPipeline.ClearBuildCache();
         }
 
-        [MenuItem("Assets/Create/Rils/Rils Crate (rils.toml + src/lib.rils)", priority = 80)]
+        [MenuItem("Assets/Create/Rils/Rils Crate (rils.toml + lib.rils)", priority = 80, secondaryPriority = 0)]
         private static void CreateCrateInSelectedFolder()
         {
             string baseAssetDir = GetSelectedAssetDirectory();

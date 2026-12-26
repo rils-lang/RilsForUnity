@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Rils.Unity
 {
     /// Runs one imported `RilsBehaviour` entry on the shared `RilsUnityRuntime`
-    /// using pre-resolved O(1) trait method handles and zero-GC lifecycle dispatch.
+    /// using pre-resolved O(1) trait method handles and centralized batched frame updates.
     public sealed class RilsBehaviour : MonoBehaviour
     {
         [SerializeField] private RilsEntryAsset? _entry;
@@ -17,7 +17,11 @@ namespace Rils.Unity
         private RilsUnityRuntime.BehaviourMethodTable? _methods;
         private RilsScriptValue? _state;
         private RilsValue _selfValue;
+        private bool _started;
         private bool _destroyed;
+
+        internal int UpdateSlotIndex = -1;
+        internal bool PendingUpdateAdd;
 
         public RilsEntryAsset? Entry => _entry;
 
@@ -50,6 +54,10 @@ namespace Rils.Unity
                         {
                             _state.CallMethod(_methods.Awake, _selfValue);
                         }
+                        if (_started && Has(RilsLifecycleFlags.Update) && isActiveAndEnabled)
+                        {
+                            RegisterForUpdates();
+                        }
                     },
                     exception => ReportLifecycleError("awake", exception));
             }
@@ -61,27 +69,33 @@ namespace Rils.Unity
 
         private void Start()
         {
-            if (!Has(RilsLifecycleFlags.Start) || _state == null || _methods == null || _program == null || _runtime == null || _destroyed)
+            if (_destroyed) return;
+            _started = true;
+            if (_state == null || _methods == null || _program == null || _runtime == null)
             {
                 return;
             }
-            _program.InvokeMethod1(_runtime.Output, this, _state, _methods.Start, _selfValue, "start");
+            if (Has(RilsLifecycleFlags.Start))
+            {
+                _program.InvokeMethod1(_runtime.Output, this, _state, _methods.Start, _selfValue, "start");
+            }
+            if (Has(RilsLifecycleFlags.Update) && isActiveAndEnabled && !_destroyed)
+            {
+                RegisterForUpdates();
+            }
         }
 
-        private void Update()
+        private void OnEnable()
         {
-            if (!Has(RilsLifecycleFlags.Update) || _state == null || _methods == null || _program == null || _runtime == null || _destroyed)
+            if (_started && !_destroyed && Has(RilsLifecycleFlags.Update))
             {
-                return;
+                RegisterForUpdates();
             }
-            _program.InvokeMethod2(
-                _runtime.Output,
-                this,
-                _state,
-                _methods.Update,
-                _selfValue,
-                RilsValue.From(Time.deltaTime),
-                "update");
+        }
+
+        private void OnDisable()
+        {
+            _program?.UnregisterUpdatable(this);
         }
 
         private void OnDestroy()
@@ -105,7 +119,21 @@ namespace Rils.Unity
                 new InvalidOperationException(
                     $"Rils lifecycle function '{functionName}' failed for '{name}'.", exception),
                 this);
-            if (_disableOnError) enabled = false;
+            if (_disableOnError)
+            {
+                _program?.UnregisterUpdatable(this);
+                enabled = false;
+            }
+        }
+
+        private void RegisterForUpdates()
+        {
+            if (_state == null || _methods == null || _program == null || _runtime == null || _destroyed)
+            {
+                return;
+            }
+            _runtime.EnsureUpdateManager();
+            _program.RegisterUpdatable(this, _state, _methods.Update, _selfValue);
         }
 
         private void InvokeOnDestroy()
@@ -120,6 +148,7 @@ namespace Rils.Unity
         private void ReleaseState()
         {
             _destroyed = true;
+            _program?.UnregisterUpdatable(this);
             _state?.Dispose();
             _state = null;
             _runtime?.UnregisterBehaviour(this);

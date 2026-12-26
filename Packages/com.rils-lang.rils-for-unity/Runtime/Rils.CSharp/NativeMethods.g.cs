@@ -149,6 +149,14 @@ internal struct NativeValue
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct NativeBatchCallItem2
+{
+    internal ulong Value;
+    internal ulong Method;
+    internal NativeValue Arg0;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeHostFunction
 {
     internal ulong FunctionId;
@@ -390,6 +398,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_method")]
     internal static extern int ScriptValueCallMethod(ulong @runtime, ulong @instance, ulong @value, ulong @method, NativeValue* @arguments, UIntPtr @argument_count, out NativeValue @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_call_method_batch2")]
+    internal static extern int InstanceCallMethodBatch2(ulong @runtime, ulong @instance, NativeBatchCallItem2* @items, UIntPtr @count, NativeValue @shared_arg1, out UIntPtr @out_failed_index);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_bind_host_intrinsic")]
     internal static extern int RuntimeBindHostIntrinsic(ulong @runtime, ulong @function_id, uint @intrinsic_id);

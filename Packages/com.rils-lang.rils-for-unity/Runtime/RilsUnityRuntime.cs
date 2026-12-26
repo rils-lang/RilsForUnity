@@ -55,6 +55,9 @@ namespace Rils.Unity
             private readonly Queue<Action> _deferred = new Queue<Action>();
             private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
                 new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
+            private RilsBehaviour[] _updateBehaviours = Array.Empty<RilsBehaviour>();
+            private RilsBatchCallItem2[] _updateBatchItems = Array.Empty<RilsBatchCallItem2>();
+            private int _updateCount;
             private int _activeCallDepth;
             private bool _disposed;
 
@@ -67,6 +70,128 @@ namespace Rils.Unity
             internal RilsModule Module { get; }
             internal RilsInstance Instance { get; }
             internal bool IsBusy => _activeCallDepth > 0;
+            internal int ActiveUpdateCount => _updateCount;
+
+            /// Registers an active `RilsBehaviour` for zero-GC batched `update(host, dt)` ticks.
+            internal void RegisterUpdatable(
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle updateMethod,
+                RilsValue selfValue)
+            {
+                if (_disposed || behaviour.UpdateSlotIndex >= 0 || behaviour.PendingUpdateAdd) return;
+                if (_activeCallDepth > 0)
+                {
+                    behaviour.PendingUpdateAdd = true;
+                    _deferred.Enqueue(() =>
+                    {
+                        behaviour.PendingUpdateAdd = false;
+                        if (!behaviour.IsReleased && behaviour.isActiveAndEnabled)
+                        {
+                            RegisterUpdatable(behaviour, state, updateMethod, selfValue);
+                        }
+                    });
+                    return;
+                }
+
+                if (_updateCount == _updateBehaviours.Length)
+                {
+                    int nextCapacity = _updateBehaviours.Length == 0 ? 16 : _updateBehaviours.Length * 2;
+                    Array.Resize(ref _updateBehaviours, nextCapacity);
+                    Array.Resize(ref _updateBatchItems, nextCapacity);
+                }
+
+                int index = _updateCount++;
+                _updateBehaviours[index] = behaviour;
+                _updateBatchItems[index] = new RilsBatchCallItem2(state, updateMethod, selfValue);
+                behaviour.UpdateSlotIndex = index;
+            }
+
+            /// Unregisters a `RilsBehaviour` in O(1) via swap-remove.
+            internal void UnregisterUpdatable(RilsBehaviour behaviour)
+            {
+                behaviour.PendingUpdateAdd = false;
+                if (_disposed)
+                {
+                    behaviour.UpdateSlotIndex = -1;
+                    return;
+                }
+                if (_activeCallDepth > 0)
+                {
+                    if (behaviour.UpdateSlotIndex >= 0)
+                    {
+                        _deferred.Enqueue(() => UnregisterUpdatable(behaviour));
+                    }
+                    return;
+                }
+
+                int index = behaviour.UpdateSlotIndex;
+                if (index < 0 || index >= _updateCount || !ReferenceEquals(_updateBehaviours[index], behaviour))
+                {
+                    behaviour.UpdateSlotIndex = -1;
+                    return;
+                }
+
+                int last = --_updateCount;
+                if (index != last)
+                {
+                    RilsBehaviour moved = _updateBehaviours[last];
+                    _updateBehaviours[index] = moved;
+                    _updateBatchItems[index] = _updateBatchItems[last];
+                    moved.UpdateSlotIndex = index;
+                }
+                _updateBehaviours[last] = null!;
+                _updateBatchItems[last] = default;
+                behaviour.UpdateSlotIndex = -1;
+            }
+
+            /// Executes all active `update(host, dt)` behaviours in this crate in a single native batch call.
+            internal void TickUpdates(RilsUnityOutput output, RilsValue dtValue)
+            {
+                if (_disposed || _updateCount == 0) return;
+
+                _activeCallDepth++;
+                try
+                {
+                    int start = 0;
+                    int total = _updateCount;
+                    while (start < total && !_disposed)
+                    {
+                        bool ok = Instance.TryCallMethodBatch2(
+                            _updateBatchItems,
+                            start,
+                            total - start,
+                            dtValue,
+                            out int failedOffset,
+                            out Exception? error);
+                        if (ok)
+                        {
+                            break;
+                        }
+                        int failedIndex = start + failedOffset;
+                        if (failedIndex >= start && failedIndex < total)
+                        {
+                            RilsBehaviour failing = _updateBehaviours[failedIndex];
+                            if (failing != null && error != null)
+                            {
+                                failing.ReportLifecycleError("update", error);
+                            }
+                            start = failedIndex + 1;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+                    output.Flush();
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                }
+
+                DrainDeferred();
+            }
 
             /// Resolves and caches O(1) `RilsBehaviour` trait handles once per entry type in this crate.
             internal BehaviourMethodTable GetOrResolveBehaviourMethods(string entryId)
@@ -219,6 +344,16 @@ namespace Rils.Unity
             {
                 if (_disposed) return;
                 _disposed = true;
+                for (int i = 0; i < _updateCount; i++)
+                {
+                    if (_updateBehaviours[i] != null)
+                    {
+                        _updateBehaviours[i].UpdateSlotIndex = -1;
+                    }
+                }
+                Array.Clear(_updateBehaviours, 0, _updateCount);
+                Array.Clear(_updateBatchItems, 0, _updateCount);
+                _updateCount = 0;
                 _deferred.Clear();
                 _behaviourMethods.Clear();
                 Instance.Dispose();
@@ -249,7 +384,9 @@ namespace Rils.Unity
         private readonly UnityObjectHandleTable _handles;
         private readonly RilsUnityOutput _output;
         private readonly Dictionary<int, LoadedProgram> _programs = new Dictionary<int, LoadedProgram>();
+        private readonly List<LoadedProgram> _programList = new List<LoadedProgram>();
         private readonly HashSet<RilsBehaviour> _behaviours = new HashSet<RilsBehaviour>();
+        private RilsUpdateManager? _updateManager;
         private bool _disposed;
 
         private RilsUnityRuntime(byte[]? explicitHostManifest)
@@ -410,6 +547,7 @@ namespace Rils.Unity
                 RilsInstance instance = module.CreateInstance();
                 var loaded = new LoadedProgram(module, instance);
                 _programs[key] = loaded;
+                _programList.Add(loaded);
                 return loaded;
             }
             catch
@@ -423,6 +561,28 @@ namespace Rils.Unity
 
         internal void UnregisterBehaviour(RilsBehaviour behaviour) => _behaviours.Remove(behaviour);
 
+        internal void EnsureUpdateManager()
+        {
+            if (_disposed || _updateManager != null) return;
+            _updateManager = RilsUpdateManager.Create(this);
+        }
+
+        /// Ticks all active updatable `RilsBehaviour` instances across every loaded crate in
+        /// contiguous native batches (called once per frame by `RilsUpdateManager`).
+        public void TickUpdates(float deltaTime)
+        {
+            if (_disposed || _programList.Count == 0) return;
+            RilsValue dtValue = RilsValue.From(deltaTime);
+            for (int i = 0; i < _programList.Count && !_disposed; i++)
+            {
+                LoadedProgram program = _programList[i];
+                if (program.ActiveUpdateCount > 0)
+                {
+                    program.TickUpdates(_output, dtValue);
+                }
+            }
+        }
+
         public void PruneDestroyedHandles()
         {
             if (!_disposed)
@@ -435,6 +595,12 @@ namespace Rils.Unity
         {
             if (_disposed) return;
             _disposed = true;
+
+            if (_updateManager != null)
+            {
+                _updateManager.DestroyRunner();
+                _updateManager = null;
+            }
 
             // Release all live RilsScriptValues before disposing instances, modules, and runtime.
             if (_behaviours.Count > 0)
@@ -455,6 +621,7 @@ namespace Rils.Unity
                 program.Dispose();
             }
             _programs.Clear();
+            _programList.Clear();
 
             _output.Flush();
             _runtime.Dispose();

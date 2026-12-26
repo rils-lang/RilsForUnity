@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Rils.CSharp
 {
@@ -376,5 +378,192 @@ namespace Rils.CSharp
         public static implicit operator RilsValue(double value) => From(value);
         public static implicit operator RilsValue(char value) => From(value);
         public static implicit operator RilsValue(string value) => From(value);
+    }
+
+    /// Blittable 24-byte unmanaged view matching native `RilsValue` ABI layout (`NativeValue`).
+    /// Enables zero-copy, zero-GC-write-barrier `ReadOnlySpan<RilsRawValue>` host dispatch.
+    [StructLayout(LayoutKind.Sequential)]
+    public readonly struct RilsRawValue
+    {
+        public readonly RilsValueTag Tag;
+        private readonly uint _reserved;
+        public readonly ulong Low;
+        public readonly ulong High;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal RilsRawValue(RilsValueTag tag, ulong low, ulong high = 0)
+        {
+            Tag = tag;
+            _reserved = 0;
+            Low = low;
+            High = high;
+        }
+
+        public static RilsRawValue Unit
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new RilsRawValue(RilsValueTag.Unit, 0);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(bool value) => new RilsRawValue(RilsValueTag.Bool, value ? 1UL : 0UL);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(sbyte value) => new RilsRawValue(RilsValueTag.I8, unchecked((ulong)(long)value));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(short value) => new RilsRawValue(RilsValueTag.I16, unchecked((ulong)(long)value));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(int value) => new RilsRawValue(RilsValueTag.I32, unchecked((ulong)(long)value));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(long value) => new RilsRawValue(RilsValueTag.I64, unchecked((ulong)value));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(RilsInt128 value) => new RilsRawValue(RilsValueTag.I128, value.Low, unchecked((ulong)value.High));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue FromIsize(IntPtr value) => new RilsRawValue(RilsValueTag.Isize, unchecked((ulong)value.ToInt64()));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(byte value) => new RilsRawValue(RilsValueTag.U8, value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(ushort value) => new RilsRawValue(RilsValueTag.U16, value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(uint value) => new RilsRawValue(RilsValueTag.U32, value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(ulong value) => new RilsRawValue(RilsValueTag.U64, value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(RilsUInt128 value) => new RilsRawValue(RilsValueTag.U128, value.Low, value.High);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue FromUsize(UIntPtr value) => new RilsRawValue(RilsValueTag.Usize, value.ToUInt64());
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(float value) => new RilsRawValue(RilsValueTag.F32, unchecked((uint)BitConverter.SingleToInt32Bits(value)));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(double value) => new RilsRawValue(RilsValueTag.F64, unchecked((ulong)BitConverter.DoubleToInt64Bits(value)));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(char value) => new RilsRawValue(RilsValueTag.Char, new RilsChar(value).Value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(RilsChar value) => new RilsRawValue(RilsValueTag.Char, value.Value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(string value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            return new RilsRawValue(RilsValueTag.String, NativeInterop.CreateString(value), 0);
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(RilsObjectHandle value) => new RilsRawValue(
+            RilsValueTag.HostHandle,
+            unchecked((ulong)value.ObjectId),
+            (ulong)value.Generation << 32 | value.TypeId);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue From(RilsInlineValue value) =>
+            new RilsRawValue(RilsValueTag.InlineValue, value.Low, value.High);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue FromInlineF32(float x, float y)
+        {
+            uint xb = unchecked((uint)BitConverter.SingleToInt32Bits(x));
+            uint yb = unchecked((uint)BitConverter.SingleToInt32Bits(y));
+            return new RilsRawValue(RilsValueTag.InlineValue, xb | ((ulong)yb << 32), 0UL);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue FromInlineF32(float x, float y, float z)
+        {
+            uint xb = unchecked((uint)BitConverter.SingleToInt32Bits(x));
+            uint yb = unchecked((uint)BitConverter.SingleToInt32Bits(y));
+            uint zb = unchecked((uint)BitConverter.SingleToInt32Bits(z));
+            return new RilsRawValue(RilsValueTag.InlineValue, xb | ((ulong)yb << 32), zb);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static RilsRawValue FromInlineF32(float x, float y, float z, float w)
+        {
+            uint xb = unchecked((uint)BitConverter.SingleToInt32Bits(x));
+            uint yb = unchecked((uint)BitConverter.SingleToInt32Bits(y));
+            uint zb = unchecked((uint)BitConverter.SingleToInt32Bits(z));
+            uint wb = unchecked((uint)BitConverter.SingleToInt32Bits(w));
+            return new RilsRawValue(RilsValueTag.InlineValue, xb | ((ulong)yb << 32), zb | ((ulong)wb << 32));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool AsBool() { Require(RilsValueTag.Bool); return Low != 0; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public sbyte AsI8() { Require(RilsValueTag.I8); return unchecked((sbyte)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public short AsI16() { Require(RilsValueTag.I16); return unchecked((short)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int AsI32() { Require(RilsValueTag.I32); return unchecked((int)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public long AsI64() { Require(RilsValueTag.I64); return unchecked((long)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsInt128 AsI128() { Require(RilsValueTag.I128); return new RilsInt128(Low, unchecked((long)High)); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IntPtr AsIsize() { Require(RilsValueTag.Isize); return new IntPtr(unchecked((long)Low)); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public byte AsU8() { Require(RilsValueTag.U8); return unchecked((byte)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ushort AsU16() { Require(RilsValueTag.U16); return unchecked((ushort)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint AsU32() { Require(RilsValueTag.U32); return unchecked((uint)Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ulong AsU64() { Require(RilsValueTag.U64); return Low; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsUInt128 AsU128() { Require(RilsValueTag.U128); return new RilsUInt128(Low, High); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public UIntPtr AsUsize() { Require(RilsValueTag.Usize); return new UIntPtr(Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float AsF32() { Require(RilsValueTag.F32); return BitConverter.Int32BitsToSingle(unchecked((int)Low)); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public double AsF64() { Require(RilsValueTag.F64); return BitConverter.Int64BitsToDouble(unchecked((long)Low)); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsChar AsChar() { Require(RilsValueTag.Char); return new RilsChar(checked((uint)Low)); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public string AsString() { Require(RilsValueTag.String); return NativeInterop.TakeString(Low); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public string AsStrRef() { Require(RilsValueTag.StrRef); return NativeInterop.TakeString(Low); }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsObjectHandle AsHostHandle(ulong sessionId)
+        {
+            Require(RilsValueTag.HostHandle);
+            return new RilsObjectHandle(
+                sessionId,
+                unchecked((long)Low),
+                unchecked((uint)(High >> 32)),
+                unchecked((uint)High));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsInlineValue AsInlineValue()
+        {
+            Require(RilsValueTag.InlineValue);
+            return new RilsInlineValue(Low, High);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float GetInlineF32_0() => BitConverter.Int32BitsToSingle(unchecked((int)Low));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float GetInlineF32_1() => BitConverter.Int32BitsToSingle(unchecked((int)(Low >> 32)));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float GetInlineF32_2() => BitConverter.Int32BitsToSingle(unchecked((int)High));
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public float GetInlineF32_3() => BitConverter.Int32BitsToSingle(unchecked((int)(High >> 32)));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal NativeValue ToNative() => new NativeValue
+        {
+            Tag = Tag,
+            Reserved = _reserved,
+            Low = Low,
+            High = High,
+        };
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void Require(RilsValueTag expected)
+        {
+            if (Tag != expected)
+            {
+                ThrowTagMismatch(expected);
+            }
+        }
+
+        private void ThrowTagMismatch(RilsValueTag expected) =>
+            throw new InvalidOperationException($"Rils value is {Tag}, not {expected}.");
     }
 }

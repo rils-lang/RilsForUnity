@@ -9,6 +9,10 @@ namespace Rils.CSharp
     /// Zero-GC host function handler receiving stack-allocated arguments via `ReadOnlySpan<RilsValue>`.
     public delegate RilsValue RilsSpanHostHandler(ReadOnlySpan<RilsValue> arguments);
 
+    /// Zero-copy, zero-GC-write-barrier host function handler receiving a direct unmanaged view
+    /// over native ABI arguments (`NativeValue*` reinterpreted as `ReadOnlySpan<RilsRawValue>`).
+    public delegate RilsRawValue RilsRawHostHandler(ReadOnlySpan<RilsRawValue> arguments);
+
     /// Describes one scalar host function exposed to Rils.
     public sealed class RilsHostFunction
     {
@@ -32,10 +36,26 @@ namespace Rils.CSharp
             _parameterTags = CreateTags(descriptor.Parameters);
         }
 
+        private RilsHostFunction(
+            RilsHostFunctionDescriptor descriptor,
+            RilsRawHostHandler rawHandler)
+        {
+            Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
+            RawHandler = rawHandler ?? throw new ArgumentNullException(nameof(rawHandler));
+            _parameterTags = CreateTags(descriptor.Parameters);
+        }
+
         /// Creates a zero-GC host function whose arguments are passed on the stack as `ReadOnlySpan<RilsValue>`.
         public static RilsHostFunction FromSpan(
             RilsHostFunctionDescriptor descriptor,
             RilsSpanHostHandler handler) =>
+            new RilsHostFunction(descriptor, handler);
+
+        /// Creates a zero-copy host function receiving unmanaged `ReadOnlySpan<RilsRawValue>` directly
+        /// over the native ABI buffer with zero copying and zero managed GC write barriers.
+        public static RilsHostFunction FromRaw(
+            RilsHostFunctionDescriptor descriptor,
+            RilsRawHostHandler handler) =>
             new RilsHostFunction(descriptor, handler);
 
         public RilsHostFunction(
@@ -95,6 +115,7 @@ namespace Rils.CSharp
         public RilsHostReceiver Receiver => Descriptor.Receiver;
         internal Func<RilsValue[], RilsValue>? Handler { get; }
         internal RilsSpanHostHandler? SpanHandler { get; }
+        internal RilsRawHostHandler? RawHandler { get; }
 
         private static RilsHostParameter[] CreateParameters(IReadOnlyList<RilsValueTag> tags)
         {
@@ -118,11 +139,25 @@ namespace Rils.CSharp
     /// Registration must finish before the runtime is frozen or a module is created.
     public sealed unsafe class RilsHostRegistry : IDisposable
     {
+        private struct FastDispatchSlot
+        {
+            public ulong FunctionId;
+            public RilsRawHostHandler? RawHandler;
+            public RilsSpanHostHandler? SpanHandler;
+            public Func<RilsValue[], RilsValue>? LegacyHandler;
+            public RilsValueTag[]? ParameterTags;
+            public int ParameterCount;
+            public RilsValueTag ReturnTag;
+            public RilsHostThreadPolicy ThreadPolicy;
+        }
+
         private static readonly NativeHostDispatcher Dispatcher = Dispatch;
 
         private readonly RilsRuntime _runtime;
         private readonly Dictionary<ulong, RilsHostFunction> _functions =
             new Dictionary<ulong, RilsHostFunction>();
+        private FastDispatchSlot[]? _fastTable;
+        private ulong _fastMask;
         // Reusable non-reentrant main-thread argument buffer for zero-GC `FromSpan` host dispatch.
         private readonly RilsValue[] _dispatchBuffer = new RilsValue[16];
         private readonly GCHandle _selfHandle;
@@ -232,7 +267,48 @@ namespace Rils.CSharp
         {
             EnsureOpen();
             NativeInterop.Check(NativeMethods.RuntimeFreezeHostRegistry(_runtime.Handle));
+            BuildFastDispatchTable();
             _frozen = true;
+        }
+
+        private void BuildFastDispatchTable()
+        {
+            int count = _functions.Count;
+            if (count == 0)
+            {
+                _fastTable = null;
+                _fastMask = 0;
+                return;
+            }
+            int capacity = 16;
+            int minCapacity = count * 2;
+            while (capacity < minCapacity) capacity <<= 1;
+            var table = new FastDispatchSlot[capacity];
+            ulong mask = (ulong)(capacity - 1);
+            foreach (KeyValuePair<ulong, RilsHostFunction> pair in _functions)
+            {
+                ulong id = pair.Key;
+                RilsHostFunction fn = pair.Value;
+                ulong idx = id & mask;
+                while (table[idx].FunctionId != 0)
+                {
+                    idx = (idx + 1) & mask;
+                }
+                RilsValueTag[] tags = fn.ParameterTagsArray;
+                table[idx] = new FastDispatchSlot
+                {
+                    FunctionId = id,
+                    RawHandler = fn.RawHandler,
+                    SpanHandler = fn.SpanHandler,
+                    LegacyHandler = fn.Handler,
+                    ParameterTags = tags,
+                    ParameterCount = tags.Length,
+                    ReturnTag = fn.ReturnTag,
+                    ThreadPolicy = fn.ThreadPolicy,
+                };
+            }
+            _fastTable = table;
+            _fastMask = mask;
         }
 
         public void Dispose()
@@ -287,28 +363,87 @@ namespace Rils.CSharp
             NativeValue* outValue,
             NativeSlice* outError)
         {
+            FastDispatchSlot[]? fastTable = _fastTable;
+            if (fastTable != null)
+            {
+                ulong mask = _fastMask;
+                ulong idx = functionId & mask;
+                while (true)
+                {
+                    ulong slotId = fastTable[idx].FunctionId;
+                    if (slotId == functionId)
+                    {
+                        return DispatchFast(
+                            ref fastTable[idx],
+                            arguments,
+                            argumentCount,
+                            outValue,
+                            outError);
+                    }
+                    if (slotId == 0)
+                    {
+                        return (int)RilsStatus.InvalidArgument;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+            }
+
             if (!_functions.TryGetValue(functionId, out RilsHostFunction? function))
             {
                 return (int)RilsStatus.InvalidArgument;
             }
-            if (function.ThreadPolicy == RilsHostThreadPolicy.MainThreadOnly &&
+            var slot = new FastDispatchSlot
+            {
+                FunctionId = functionId,
+                RawHandler = function.RawHandler,
+                SpanHandler = function.SpanHandler,
+                LegacyHandler = function.Handler,
+                ParameterTags = function.ParameterTagsArray,
+                ParameterCount = function.ParameterTagsArray.Length,
+                ReturnTag = function.ReturnTag,
+                ThreadPolicy = function.ThreadPolicy,
+            };
+            return DispatchFast(ref slot, arguments, argumentCount, outValue, outError);
+        }
+
+        private int DispatchFast(
+            ref FastDispatchSlot slot,
+            NativeValue* arguments,
+            UIntPtr argumentCount,
+            NativeValue* outValue,
+            NativeSlice* outError)
+        {
+            if (slot.ThreadPolicy == RilsHostThreadPolicy.MainThreadOnly &&
                 Environment.CurrentManagedThreadId != _ownerThreadId)
             {
                 if (outError != null) *outError = default;
                 return (int)RilsStatus.ExecutionError;
             }
-            RilsValueTag[] parameterTags = function.ParameterTagsArray;
             ulong count = argumentCount.ToUInt64();
-            if (count > int.MaxValue || count != (ulong)parameterTags.Length)
+            if (count != (ulong)slot.ParameterCount)
             {
                 return (int)RilsStatus.InvalidArgument;
             }
 
-            int argCount = (int)count;
+            int argCount = slot.ParameterCount;
             try
             {
+                if (slot.RawHandler != null)
+                {
+                    // Zero-copy, zero-write-barrier direct view over native `NativeValue*`.
+                    var rawArgs = new ReadOnlySpan<RilsRawValue>(arguments, argCount);
+                    RilsRawValue rawResult = slot.RawHandler(rawArgs);
+                    if (rawResult.Tag != slot.ReturnTag)
+                    {
+                        return (int)RilsStatus.InvalidArgument;
+                    }
+                    *outValue = rawResult.ToNative();
+                    return (int)RilsStatus.Ok;
+                }
+
+                RilsValueTag[] parameterTags = slot.ParameterTags!;
                 RilsValue result;
-                if (function.SpanHandler != null)
+                if (slot.SpanHandler != null)
                 {
                     RilsValue[] buffer = argCount <= _dispatchBuffer.Length
                         ? _dispatchBuffer
@@ -329,7 +464,7 @@ namespace Rils.CSharp
                     }
                     try
                     {
-                        result = function.SpanHandler(new ReadOnlySpan<RilsValue>(buffer, 0, argCount));
+                        result = slot.SpanHandler(new ReadOnlySpan<RilsValue>(buffer, 0, argCount));
                     }
                     finally
                     {
@@ -350,10 +485,10 @@ namespace Rils.CSharp
                         }
                         values[index] = RilsValue.FromNative(arguments[index]);
                     }
-                    result = function.Handler!(values);
+                    result = slot.LegacyHandler!(values);
                 }
 
-                if (result.Tag != function.ReturnTag)
+                if (result.Tag != slot.ReturnTag)
                 {
                     return (int)RilsStatus.InvalidArgument;
                 }

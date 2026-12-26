@@ -111,15 +111,28 @@ namespace Rils.Unity.Editor
             source.AppendLine("    {");
             source.AppendLine("        internal static T Resolve<T>(UnityObjectHandleTable handles, RilsValue value) where T : UnityEngine.Object");
             source.AppendLine("        {");
-            source.AppendLine("            if (!handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target) || target == null)");
+            source.AppendLine("            if (!handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target))");
             source.AppendLine("                throw new InvalidOperationException($\"Rils host handle does not reference a live {typeof(T).FullName}.\");");
-            source.AppendLine("            return target;");
+            source.AppendLine("            return target!;");
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        internal static T Resolve<T>(UnityObjectHandleTable handles, RilsRawValue value) where T : UnityEngine.Object");
+            source.AppendLine("        {");
+            source.AppendLine("            if (!handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target))");
+            source.AppendLine("                throw new InvalidOperationException($\"Rils host handle does not reference a live {typeof(T).FullName}.\");");
+            source.AppendLine("            return target!;");
             source.AppendLine("        }");
             source.AppendLine();
             source.AppendLine("        internal static RilsValue Box(UnityObjectHandleTable handles, UnityEngine.Object value)");
             source.AppendLine("        {");
             source.AppendLine("            if (value == null) throw new InvalidOperationException(\"Unity API returned null where a host handle was required.\");");
             source.AppendLine("            return RilsValue.From(handles.Acquire(value));");
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        internal static RilsRawValue BoxRaw(UnityObjectHandleTable handles, UnityEngine.Object value)");
+            source.AppendLine("        {");
+            source.AppendLine("            if (ReferenceEquals(value, null)) throw new InvalidOperationException(\"Unity API returned null where a host handle was required.\");");
+            source.AppendLine("            return RilsRawValue.From(handles.Acquire(value));");
             source.AppendLine("        }");
             source.AppendLine("    }");
             source.AppendLine("}");
@@ -140,7 +153,7 @@ namespace Rils.Unity.Editor
             source.AppendLine("        {");
             foreach (UnityBindingMember member in members)
             {
-                source.AppendLine("            registry.Register(RilsHostFunction.FromSpan(");
+                source.AppendLine("            registry.Register(RilsHostFunction.FromRaw(");
                 source.Append("                ").Append(DescriptorExpression(member, types)).AppendLine(",");
                 source.AppendLine("                arguments =>");
                 source.AppendLine("                {");
@@ -221,7 +234,7 @@ namespace Rils.Unity.Editor
             if (returnType == typeof(void))
             {
                 source.Append("                    ").Append(invocation).AppendLine(";");
-                source.AppendLine("                    return RilsValue.Unit;");
+                source.AppendLine("                    return RilsRawValue.Unit;");
             }
             else
             {
@@ -277,25 +290,29 @@ namespace Rils.Unity.Editor
                 type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong) ||
                 type == typeof(float) || type == typeof(double) || type == typeof(char) ||
                 type == typeof(string))
-                return "RilsValue.From(" + expression + ")";
+                return "RilsRawValue.From(" + expression + ")";
             UnityBindingTypeReport mapped = types[type];
             if (mapped.transport == "Enum")
-                return "RilsValue.From((" + ManagedTypeName(Enum.GetUnderlyingType(type)) + ")(" +
+                return "RilsRawValue.From((" + ManagedTypeName(Enum.GetUnderlyingType(type)) + ")(" +
                        expression + "))";
             return mapped.transport == "InlineValue"
-                ? ClassName(type) + ".Write(" + expression + ")"
-                : "RilsGeneratedBindingSupport.Box(handles, " + expression + ")";
+                ? ClassName(type) + ".WriteRaw(" + expression + ")"
+                : "RilsGeneratedBindingSupport.BoxRaw(handles, " + expression + ")";
         }
 
         private static void AppendInlineTransport(StringBuilder source, Type type)
         {
+            FlattenedField[] fields = FlattenFields(type).ToArray();
+            bool allF32 = fields.Length >= 2 && fields.Length <= 4 &&
+                          fields.All(field => field.Type == typeof(float));
+
             source.AppendLine();
             source.Append("        internal static ").Append(ManagedTypeName(type))
                 .AppendLine(" Read(RilsValue value)");
             source.AppendLine("        {");
             source.AppendLine("            var reader = new RilsInlineValueReader(value.AsInlineValue());");
             source.Append("            var result = new ").Append(ManagedTypeName(type)).AppendLine("();");
-            foreach (FlattenedField field in FlattenFields(type))
+            foreach (FlattenedField field in fields)
             {
                 source.Append("            result.").Append(field.Path)
                     .Append(" = reader.").Append(ReadMethod(field.Type)).AppendLine("();");
@@ -303,16 +320,50 @@ namespace Rils.Unity.Editor
             source.AppendLine("            return result;");
             source.AppendLine("        }");
             source.AppendLine();
-            source.Append("        internal static RilsValue Write(").Append(ManagedTypeName(type))
+            source.Append("        internal static ").Append(ManagedTypeName(type))
+                .AppendLine(" Read(RilsRawValue value)");
+            source.AppendLine("        {");
+            if (allF32)
+            {
+                source.Append("            var result = new ").Append(ManagedTypeName(type)).AppendLine("();");
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    source.Append("            result.").Append(fields[i].Path)
+                        .Append(" = value.GetInlineF32_").Append(i).AppendLine("();");
+                }
+                source.AppendLine("            return result;");
+            }
+            else
+            {
+                source.AppendLine("            var reader = new RilsInlineValueReader(value.AsInlineValue());");
+                source.Append("            var result = new ").Append(ManagedTypeName(type)).AppendLine("();");
+                foreach (FlattenedField field in fields)
+                {
+                    source.Append("            result.").Append(field.Path)
+                        .Append(" = reader.").Append(ReadMethod(field.Type)).AppendLine("();");
+                }
+                source.AppendLine("            return result;");
+            }
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.Append("        internal static RilsRawValue WriteRaw(").Append(ManagedTypeName(type))
                 .AppendLine(" value)");
             source.AppendLine("        {");
-            source.AppendLine("            var writer = new RilsInlineValueWriter();");
-            foreach (FlattenedField field in FlattenFields(type))
+            if (allF32)
             {
-                source.Append("            writer.").Append(WriteMethod(field.Type)).Append("(value.")
-                    .Append(field.Path).AppendLine(");");
+                string args = string.Join(", ", fields.Select(field => "value." + field.Path));
+                source.Append("            return RilsRawValue.FromInlineF32(").Append(args).AppendLine(");");
             }
-            source.AppendLine("            return RilsValue.From(writer.Build());");
+            else
+            {
+                source.AppendLine("            var writer = new RilsInlineValueWriter();");
+                foreach (FlattenedField field in fields)
+                {
+                    source.Append("            writer.").Append(WriteMethod(field.Type)).Append("(value.")
+                        .Append(field.Path).AppendLine(");");
+                }
+                source.AppendLine("            return RilsRawValue.From(writer.Build());");
+            }
             source.AppendLine("        }");
         }
 

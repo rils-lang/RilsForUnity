@@ -33,6 +33,9 @@ namespace Rils.CSharp
             throw ReadError((RilsStatus)status);
         }
 
+        internal static RilsException CreateException(int status) =>
+            ReadError((RilsStatus)status);
+
         internal static RilsException LastError()
         {
             return ReadError((RilsStatus)NativeMethods.LastErrorCode());
@@ -909,6 +912,51 @@ namespace Rils.CSharp
             return RilsValue.FromNative(result);
         }
 
+        /// Executes a contiguous slice of pre-resolved 2-argument trait calls on this instance
+        /// in a single native FFI call. Returns true if every item in `[startIndex, startIndex + count)`
+        /// succeeded; otherwise sets `failedOffset` (relative to `startIndex`) and `error`.
+        public unsafe bool TryCallMethodBatch2(
+            RilsBatchCallItem2[] items,
+            int startIndex,
+            int count,
+            RilsValue sharedArg1,
+            out int failedOffset,
+            out Exception? error)
+        {
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            if (startIndex < 0 || count < 0 || startIndex + count > items.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(count));
+            }
+            EnsureUsable();
+            failedOffset = -1;
+            error = null;
+            if (count == 0)
+            {
+                return true;
+            }
+
+            NativeValue nativeArg1 = sharedArg1.ToNative();
+            fixed (RilsBatchCallItem2* basePtr = items)
+            {
+                int status = NativeMethods.InstanceCallMethodBatch2(
+                    _module.Runtime.Handle,
+                    _handle,
+                    (NativeBatchCallItem2*)(basePtr + startIndex),
+                    new UIntPtr(checked((uint)count)),
+                    nativeArg1,
+                    out UIntPtr nativeFailed);
+                if (status == (int)RilsStatus.Ok)
+                {
+                    return true;
+                }
+                ulong failed = nativeFailed.ToUInt64();
+                failedOffset = failed < (ulong)count ? (int)failed : 0;
+                error = NativeInterop.CreateException(status);
+                return false;
+            }
+        }
+
         public void Dispose()
         {
             if (_handle == 0)
@@ -963,6 +1011,30 @@ namespace Rils.CSharp
         internal ulong Handle => _handle;
     }
 
+    /// Blittable 40-byte entry for `RilsInstance.TryCallMethodBatch2` matching native `RilsBatchCallItem2`.
+    [StructLayout(LayoutKind.Sequential)]
+    public readonly struct RilsBatchCallItem2
+    {
+        internal readonly ulong ValueHandle;
+        internal readonly ulong MethodHandle;
+        internal readonly NativeValue Arg0;
+
+        public RilsBatchCallItem2(RilsScriptValue value, RilsTraitMethodHandle method, RilsValue arg0)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            if (value.IsDisposed) throw new ObjectDisposedException(nameof(RilsScriptValue));
+            if (!method.IsValid || !ReferenceEquals(method.Instance, value.Instance))
+            {
+                throw new ArgumentException(
+                    "Trait method handle is invalid or belongs to a different RilsInstance.",
+                    nameof(method));
+            }
+            ValueHandle = value.Handle;
+            MethodHandle = method.Handle;
+            Arg0 = arg0.ToNative();
+        }
+    }
+
     public sealed class RilsScriptValue : IDisposable
     {
         private readonly RilsInstance _instance;
@@ -975,6 +1047,10 @@ namespace Rils.CSharp
         }
 
         public bool IsDisposed => _handle == 0;
+
+        internal RilsInstance Instance => _instance;
+
+        internal ulong Handle => _handle;
 
         /// Zero-GC invocation of a pre-resolved trait method with 0 arguments.
         public unsafe RilsValue CallMethod(RilsTraitMethodHandle method)

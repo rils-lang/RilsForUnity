@@ -10,7 +10,5 @@
   "author": {
     "name": "Rils contributors"
   },
-  "dependencies": {
-    "com.unity.addressables": "1.22.3"
-  }
+  "dependencies": {}
 }

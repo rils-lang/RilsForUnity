@@ -3,9 +3,7 @@
     "rootNamespace": "Rils.Unity.Editor",
     "references": [
         "Rils.CSharp",
-        "RilsForUnity.Runtime",
-        "Unity.Addressables",
-        "Unity.Addressables.Editor"
+        "RilsForUnity.Runtime"
     ],
     "includePlatforms": [
         "Editor"

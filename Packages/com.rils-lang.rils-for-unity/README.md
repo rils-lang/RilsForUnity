@@ -19,7 +19,7 @@ This package integrates the Rils runtime with Unity 2022.3 LTS and later in the
 - managed formatting for generated inline values and Unity object handles in formatted output;
 - standard-library host capabilities enabled consistently during Editor compilation and Player execution;
 - an editor command that generates Unity host manifest fragments under `.rils/manifest/`;
-- optional Addressables loading support.
+- pluggable bytecode and host-manifest loading via `IRilsArtifactProvider` (`RilsUnityRuntime.CustomArtifactProvider`).
 
 The package is embedded in the `RilsForUnity` development project so changes are
 available to Unity immediately. The currently supported Windows x86_64 native
@@ -28,8 +28,7 @@ runtime is bundled under `Runtime/Rils.CSharp/Internal/x86_64/`.
 ## Layout
 
 `Runtime/` contains Unity runtime assets and the generated `Rils.CSharp/` facade
-with its native plugin contract, `Editor/` contains import and setup tools, and
-`Addressables/` contains the optional Addressables adapter.
+with its native plugin contract, and `Editor/` contains import and setup tools.
 
 ## Host interop
 

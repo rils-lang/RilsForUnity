@@ -419,6 +419,11 @@ namespace Rils.Unity
             {
                 RilsSerializedFieldSchema schema = schemas[i];
                 if (schema.Kind == RilsSerializedFieldKind.Unsupported) continue;
+                if (schema.EffectiveCollectionKind == RilsCollectionKind.HashMap
+                    && schema.KeyKind == RilsSerializedFieldKind.Unsupported)
+                {
+                    continue;
+                }
 
                 string fieldKey = string.IsNullOrEmpty(keyPrefix)
                     ? schema.Name
@@ -427,52 +432,7 @@ namespace Rils.Unity
                 segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
                 try
                 {
-                    if (schema.IsVec)
-                    {
-                        RilsSerializedFieldValue? lenStored = FindSerializedField(fieldKey + ".$len");
-                        if (lenStored != null && lenStored.HasOverride)
-                        {
-                            int len = Math.Max(0, lenStored.VecLength);
-                            overrides.Add(RilsFieldPathOverride.VecLength(segPrefix.ToArray(), len));
-                            for (int elem = 0; elem < len; elem++)
-                            {
-                                string elemKey = fieldKey + "[" + elem + "]";
-                                segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
-                                try
-                                {
-                                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
-                                    {
-                                        RilsSerializedStructSchema? elemStruct = entry.FindNestedStruct(schema.InnerTypeName);
-                                        if (elemStruct != null && elemStruct.Fields != null)
-                                        {
-                                            CollectStructOverrides(entry, runtime, elemStruct.Fields, elemKey, segPrefix, overrides, depth + 1);
-                                        }
-                                    }
-                                    else
-                                    {
-                                        CollectLeafOverride(entry, runtime, schema, elemKey, segPrefix, overrides, isVecElement: true);
-                                    }
-                                }
-                                finally
-                                {
-                                    segPrefix.RemoveAt(segPrefix.Count - 1);
-                                }
-                            }
-                        }
-                        continue;
-                    }
-
-                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
-                    {
-                        RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
-                        if (nested != null && nested.Fields != null)
-                        {
-                            CollectStructOverrides(entry, runtime, nested.Fields, fieldKey, segPrefix, overrides, depth + 1);
-                        }
-                        continue;
-                    }
-
-                    CollectLeafOverride(entry, runtime, schema, fieldKey, segPrefix, overrides, isVecElement: false);
+                    CollectFieldOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth);
                 }
                 finally
                 {
@@ -481,14 +441,165 @@ namespace Rils.Unity
             }
         }
 
-        private void CollectLeafOverride(
+        private void CollectFieldOverrides(
+            RilsEntryAsset entry,
+            RilsUnityRuntime runtime,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            List<RilsPathSegment> segPrefix,
+            List<RilsFieldPathOverride> overrides,
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+
+            RilsCollectionKind colKind = schema.EffectiveCollectionKind;
+            if (colKind != RilsCollectionKind.None)
+            {
+                RilsSerializedFieldValue? lenStored = FindSerializedField(fieldKey + ".$len");
+                if (lenStored != null && lenStored.HasOverride)
+                {
+                    int len = Math.Max(0, lenStored.VecLength);
+                    overrides.Add(RilsFieldPathOverride.VecLength(segPrefix.ToArray(), len));
+                    RilsSerializedFieldSchema? mapKeySchema = colKind == RilsCollectionKind.HashMap
+                        ? schema.CreateMapKeySchema()
+                        : null;
+                    RilsSerializedFieldSchema? mapValSchema = colKind == RilsCollectionKind.HashMap
+                        ? schema.CreateMapValueSchema()
+                        : null;
+
+                    for (int elem = 0; elem < len; elem++)
+                    {
+                        string elemKey = fieldKey + "[" + elem + "]";
+                        segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
+                        try
+                        {
+                            if (colKind == RilsCollectionKind.HashMap)
+                            {
+                                segPrefix.Add(RilsPathSegment.Field(0));
+                                try
+                                {
+                                    CollectSingleValueOverrides(entry, runtime, mapKeySchema!, elemKey + ".$k", segPrefix, overrides, depth + 1);
+                                }
+                                finally
+                                {
+                                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                                }
+
+                                segPrefix.Add(RilsPathSegment.Field(1));
+                                try
+                                {
+                                    CollectSingleValueOverrides(entry, runtime, mapValSchema!, elemKey + ".$v", segPrefix, overrides, depth + 1);
+                                }
+                                finally
+                                {
+                                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                                }
+                            }
+                            else
+                            {
+                                CollectSingleValueOverrides(entry, runtime, schema, elemKey, segPrefix, overrides, depth + 1);
+                            }
+                        }
+                        finally
+                        {
+                            segPrefix.RemoveAt(segPrefix.Count - 1);
+                        }
+                    }
+                }
+                return;
+            }
+
+            CollectSingleValueOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth);
+        }
+
+        private void CollectSingleValueOverrides(
             RilsEntryAsset entry,
             RilsUnityRuntime runtime,
             RilsSerializedFieldSchema schema,
             string key,
             List<RilsPathSegment> segPrefix,
             List<RilsFieldPathOverride> overrides,
-            bool isVecElement)
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+
+            if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+            {
+                RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
+                if (nested != null && nested.Fields != null)
+                {
+                    CollectStructOverrides(entry, runtime, nested.Fields, key, segPrefix, overrides, depth + 1);
+                }
+                return;
+            }
+
+            if (schema.Kind == RilsSerializedFieldKind.UserEnum)
+            {
+                RilsSerializedFieldValue? storedEnum = FindSerializedField(key);
+                RilsSerializedEnumSchema? enumSchema = entry.FindNestedEnum(schema.InnerTypeName);
+                bool hasStored = storedEnum != null && storedEnum.HasOverride;
+                bool isNone = schema.IsOption && (!hasStored || storedEnum!.IsOptionNone);
+
+                if (hasStored)
+                {
+                    RilsValue evVal = storedEnum!.ToRilsLeafValue(schema, runtime, out RilsFieldPathValueKind evKind, out uint evVar);
+                    overrides.Add(new RilsFieldPathOverride(segPrefix.ToArray(), evKind, enumVariant: evVar, value: evVal));
+                }
+
+                if (!isNone && enumSchema != null)
+                {
+                    int activeVariantIdx = hasStored ? Math.Max(0, storedEnum!.EnumVariantIndex) : 0;
+                    RilsSerializedEnumVariantSchema? variant = enumSchema.GetVariant(activeVariantIdx);
+                    if (variant != null && variant.PayloadFields != null && variant.PayloadFields.Length > 0)
+                    {
+                        string variantKeyPrefix = key + ".$v" + activeVariantIdx;
+                        // Emit variant tag explicitly before child payload overrides if user edited payloads without changing variant 0.
+                        if (!hasStored && HasAnyOverrideWithPrefix(variantKeyPrefix + "."))
+                        {
+                            RilsFieldPathValueKind evKind = schema.IsOption
+                                ? RilsFieldPathValueKind.OptionSomeEnum
+                                : RilsFieldPathValueKind.EnumVariant;
+                            overrides.Add(new RilsFieldPathOverride(
+                                segPrefix.ToArray(),
+                                evKind,
+                                enumVariant: checked((uint)activeVariantIdx)));
+                        }
+                        CollectStructOverrides(
+                            entry,
+                            runtime,
+                            variant.PayloadFields,
+                            variantKeyPrefix,
+                            segPrefix,
+                            overrides,
+                            depth + 1);
+                    }
+                }
+                return;
+            }
+
+            CollectLeafOverride(entry, runtime, schema, key, segPrefix, overrides);
+        }
+
+        private bool HasAnyOverrideWithPrefix(string prefix)
+        {
+            for (int i = 0; i < _serializedFields.Count; i++)
+            {
+                RilsSerializedFieldValue f = _serializedFields[i];
+                if (f.HasOverride && f.Name.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void CollectLeafOverride(
+            RilsEntryAsset entry,
+            RilsUnityRuntime runtime,
+            RilsSerializedFieldSchema schema,
+            string key,
+            List<RilsPathSegment> segPrefix,
+            List<RilsFieldPathOverride> overrides)
         {
             RilsSerializedFieldValue? stored = FindSerializedField(key);
             bool requiredRef = !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject;

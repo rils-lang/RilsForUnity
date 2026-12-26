@@ -28,7 +28,23 @@ namespace Rils.Unity
         UserStruct = 15,
     }
 
-    /// Editor and runtime schema for one serialized field on a `RilsBehaviour` or `#[unity(serializable)]` struct.
+    public enum RilsCollectionKind
+    {
+        None = 0,
+        Vec = 1,
+        HashSet = 2,
+        HashMap = 3,
+    }
+
+    public enum RilsEnumVariantKind
+    {
+        Unit = 0,
+        Tuple = 1,
+        Record = 2,
+    }
+
+    /// Editor and runtime schema for one serialized field on a `RilsBehaviour`,
+    /// `#[unity(serializable)]` struct, or complex `enum` variant payload.
     [Serializable]
     public sealed class RilsSerializedFieldSchema
     {
@@ -40,6 +56,11 @@ namespace Rils.Unity
         public RilsSerializedFieldKind Kind;
         public bool IsOption;
         public bool IsVec;
+        public RilsCollectionKind CollectionKind;
+        public string KeyRilsType = string.Empty;
+        public string KeyInnerTypeName = string.Empty;
+        public RilsSerializedFieldKind KeyKind;
+        public bool KeyIsOption;
         public bool IsRequiredReference;
         public bool IsHidden;
         public bool IsReadOnly;
@@ -51,6 +72,13 @@ namespace Rils.Unity
         public float Space;
         public bool Multiline;
         public bool TextArea;
+
+        public bool IsCollection => CollectionKind != RilsCollectionKind.None || IsVec;
+
+        public RilsCollectionKind EffectiveCollectionKind =>
+            CollectionKind != RilsCollectionKind.None
+                ? CollectionKind
+                : (IsVec ? RilsCollectionKind.Vec : RilsCollectionKind.None);
 
         public bool IsUnsignedInteger =>
             InnerTypeName is "u8" or "u16" or "u32" or "u64" or "usize";
@@ -66,10 +94,43 @@ namespace Rils.Unity
                 ? RilsUnityTypeResolver.ResolveUnityObjectType(InnerTypeName)
                 : null;
 
+        public RilsSerializedFieldSchema CreateMapKeySchema() =>
+            new RilsSerializedFieldSchema
+            {
+                FieldIndex = 0,
+                Name = "Key",
+                DisplayName = "Key",
+                RilsType = KeyRilsType,
+                InnerTypeName = KeyInnerTypeName,
+                Kind = KeyKind,
+                IsOption = KeyIsOption,
+                IsRequiredReference = !KeyIsOption && KeyKind == RilsSerializedFieldKind.UnityObject,
+                IsReadOnly = IsReadOnly,
+            };
+
+        public RilsSerializedFieldSchema CreateMapValueSchema() =>
+            new RilsSerializedFieldSchema
+            {
+                FieldIndex = 1,
+                Name = "Value",
+                DisplayName = "Value",
+                RilsType = IsOption ? $"Option<{InnerTypeName}>" : InnerTypeName,
+                InnerTypeName = InnerTypeName,
+                Kind = Kind,
+                IsOption = IsOption,
+                IsRequiredReference = !IsOption && Kind == RilsSerializedFieldKind.UnityObject,
+                IsReadOnly = IsReadOnly,
+                HasRange = HasRange,
+                RangeMin = RangeMin,
+                RangeMax = RangeMax,
+                Multiline = Multiline,
+                TextArea = TextArea,
+            };
+
         public static RilsSerializedFieldKind ClassifyLeafType(
             string innerType,
             Func<string, bool>? isSerializableStruct = null,
-            Func<string, bool>? isUserEnum = null)
+            Func<string, bool>? isSerializableEnum = null)
         {
             switch (innerType)
             {
@@ -119,7 +180,7 @@ namespace Rils.Unity
                     {
                         return RilsSerializedFieldKind.UserStruct;
                     }
-                    if (isUserEnum != null && isUserEnum(innerType))
+                    if (isSerializableEnum != null && isSerializableEnum(innerType))
                     {
                         return RilsSerializedFieldKind.UserEnum;
                     }
@@ -139,14 +200,25 @@ namespace Rils.Unity
         public RilsSerializedFieldSchema[] Fields = Array.Empty<RilsSerializedFieldSchema>();
     }
 
-    /// Flat serializable schema for a user-defined unit `enum` referenced by an entry.
+    /// Schema for one variant of a user-defined `enum` (unit, tuple, or struct/record).
+    [Serializable]
+    public sealed class RilsSerializedEnumVariantSchema
+    {
+        public string Name = string.Empty;
+        public RilsEnumVariantKind Kind;
+        public RilsSerializedFieldSchema[] PayloadFields = Array.Empty<RilsSerializedFieldSchema>();
+    }
+
+    /// Flat serializable schema for a user-defined `enum` (unit-only or `#[unity(serializable)]` complex enum).
     [Serializable]
     public sealed class RilsSerializedEnumSchema
     {
         public string TypeName = string.Empty;
         public string ShortName = string.Empty;
+        public bool IsSerializable;
         public string[] VariantNames = Array.Empty<string>();
         public bool[] VariantIsUnit = Array.Empty<bool>();
+        public RilsSerializedEnumVariantSchema[] Variants = Array.Empty<RilsSerializedEnumVariantSchema>();
 
         public bool IsAllUnit
         {
@@ -161,11 +233,20 @@ namespace Rils.Unity
                 return true;
             }
         }
+
+        public RilsSerializedEnumVariantSchema? GetVariant(int index)
+        {
+            if (Variants != null && index >= 0 && index < Variants.Length)
+            {
+                return Variants[index];
+            }
+            return null;
+        }
     }
 
     /// Serialized field override stored on a `RilsBehaviour` component (Scene/Prefab safe).
     /// `Name` stores a flat dot/bracket path such as `"speed"`, `"weapon.max_ammo"`,
-    /// `"waypoints.$len"`, `"waypoints[0]"`, or `"backup_weapons[1].mode"`.
+    /// `"enum_value"`, `"enum_value.$v3.x"`, `"map.$len"`, `"map[0].$k"`, `"map[0].$v"`.
     [Serializable]
     public sealed class RilsSerializedFieldValue
     {

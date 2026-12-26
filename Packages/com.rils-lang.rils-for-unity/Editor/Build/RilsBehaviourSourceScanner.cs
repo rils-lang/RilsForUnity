@@ -33,7 +33,9 @@ namespace Rils.Unity.Editor
 
     /// Fast, zero-VM source scanner used during Unity asset import to discover `RilsBehaviour`
     /// implementations, optional `RilsPhysicsBehaviour` implementations, and serde-style
-    /// `#[unity(...)]` container & field attributes across the crate and its dependency crates.
+    /// `#[unity(...)]` container & field attributes across the crate and its dependency crates,
+    /// including nested `#[unity(serializable)]` structs, unit & complex enums, `Vec<T>`,
+    /// `HashSet<T>`, and `HashMap<K, V>`.
     internal static class RilsBehaviourSourceScanner
     {
         private sealed class RawStructDef
@@ -69,12 +71,21 @@ namespace Rils.Unity.Editor
             internal bool TextArea;
         }
 
+        private sealed class RawEnumVariantDef
+        {
+            internal string Name = string.Empty;
+            internal RilsEnumVariantKind Kind;
+            internal List<RawFieldDef> PayloadFields = new List<RawFieldDef>();
+        }
+
         private sealed class RawEnumDef
         {
             internal string QualifiedName = string.Empty;
             internal string ShortName = string.Empty;
-            internal List<string> VariantNames = new List<string>();
-            internal List<bool> VariantIsUnit = new List<bool>();
+            internal string ModulePrefix = string.Empty;
+            internal bool IsSerializable;
+            internal List<RawEnumVariantDef> Variants = new List<RawEnumVariantDef>();
+            internal Dictionary<string, string> Imports = new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
         private sealed class ScanWorld
@@ -170,13 +181,11 @@ namespace Rils.Unity.Editor
         {
             var world = new ScanWorld();
 
-            // Scan dependency crates first (types only — never register their behaviours as entries of this crate).
             if (!string.IsNullOrEmpty(manifestFullPath) && File.Exists(manifestFullPath))
             {
                 ScanDependencyCratesRecursive(manifestFullPath!, world);
             }
 
-            // Scan the owning crate itself (recording entries, structs, and enums).
             ScanFileRecursive(
                 Path.GetFullPath(entryFullPath),
                 modulePrefix: string.Empty,
@@ -226,7 +235,6 @@ namespace Rils.Unity.Editor
                     Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
                 if (!File.Exists(depManifestPath)) continue;
 
-                // Skip scanning the core rils_for_unity runtime package (it only defines traits).
                 string depFolder = Path.GetFileName(Path.GetDirectoryName(depManifestPath) ?? string.Empty);
                 try
                 {
@@ -278,7 +286,11 @@ namespace Rils.Unity.Editor
                 {
                     visitedStructs.Add(rootDef.QualifiedName);
                     rootFields = BuildFieldsAndCollectGraph(
-                        rootDef,
+                        rootDef.Fields,
+                        rootDef.SkipAll,
+                        rootDef.ModulePrefix,
+                        rootDef.Imports,
+                        forceIncludeAll: false,
                         world,
                         visitedStructs,
                         visitedEnums,
@@ -298,7 +310,11 @@ namespace Rils.Unity.Editor
         }
 
         private static List<RilsSerializedFieldSchema> BuildFieldsAndCollectGraph(
-            RawStructDef structDef,
+            List<RawFieldDef> rawFields,
+            bool skipAll,
+            string modulePrefix,
+            Dictionary<string, string> imports,
+            bool forceIncludeAll,
             ScanWorld world,
             HashSet<string> visitedStructs,
             HashSet<string> visitedEnums,
@@ -306,44 +322,75 @@ namespace Rils.Unity.Editor
             List<RilsSerializedEnumSchema> nestedEnums)
         {
             var result = new List<RilsSerializedFieldSchema>();
-            for (int i = 0; i < structDef.Fields.Count; i++)
+            for (int i = 0; i < rawFields.Count; i++)
             {
-                RawFieldDef raw = structDef.Fields[i];
+                RawFieldDef raw = rawFields[i];
                 if (raw.Skip) continue;
 
-                bool defaultExpose = !structDef.SkipAll && raw.IsPublic;
-                bool serialized = defaultExpose || raw.ForceSerialize;
-                if (!serialized) continue;
+                if (!forceIncludeAll)
+                {
+                    bool defaultExpose = !skipAll && raw.IsPublic;
+                    bool serialized = defaultExpose || raw.ForceSerialize;
+                    if (!serialized) continue;
+                }
 
                 string normalized = NormalizeTypeWhitespace(raw.RawType);
-                bool isVec = TryUnwrapGeneric(normalized, "Vec", out string afterVec);
-                string afterVecStr = isVec ? afterVec : normalized;
-                bool isOption = TryUnwrapGeneric(afterVecStr, "Option", out string innerRaw);
-                string leafRaw = isOption ? innerRaw : afterVecStr;
+                RilsCollectionKind colKind = RilsCollectionKind.None;
+                string keyRilsType = string.Empty;
+                string keyInnerType = string.Empty;
+                RilsSerializedFieldKind keyKind = RilsSerializedFieldKind.Unsupported;
+                bool keyIsOption = false;
+                string valRaw;
 
-                string resolvedLeaf = ResolveImportedType(leafRaw, structDef.ModulePrefix, structDef.Imports, world);
-
-                RawStructDef? targetStruct = ResolveStruct(resolvedLeaf, structDef.ModulePrefix, structDef.Imports, world);
-                RawEnumDef? targetEnum = targetStruct == null
-                    ? ResolveEnum(resolvedLeaf, structDef.ModulePrefix, structDef.Imports, world)
-                    : null;
-
-                bool serializableStruct = targetStruct != null && targetStruct.IsSerializable;
-                bool unitEnum = targetEnum != null && IsAllUnitEnum(targetEnum);
-
-                RilsSerializedFieldKind kind = RilsSerializedFieldSchema.ClassifyLeafType(
-                    resolvedLeaf,
-                    isSerializableStruct: _ => serializableStruct,
-                    isUserEnum: _ => unitEnum);
-
-                string canonicalInner = kind switch
+                if (TryUnwrapGeneric2(normalized, "HashMap", out string rawKey, out string rawVal))
                 {
-                    RilsSerializedFieldKind.UserStruct when targetStruct != null => targetStruct.QualifiedName,
-                    RilsSerializedFieldKind.UserEnum when targetEnum != null => targetEnum.QualifiedName,
-                    _ => resolvedLeaf,
-                };
+                    colKind = RilsCollectionKind.HashMap;
+                    keyRilsType = rawKey;
+                    ClassifyAndCollectLeaf(
+                        rawKey,
+                        modulePrefix,
+                        imports,
+                        world,
+                        visitedStructs,
+                        visitedEnums,
+                        nestedStructs,
+                        nestedEnums,
+                        out keyIsOption,
+                        out keyInnerType,
+                        out keyKind);
+                    valRaw = rawVal;
+                }
+                else if (TryUnwrapGeneric(normalized, "HashSet", out string setItem))
+                {
+                    colKind = RilsCollectionKind.HashSet;
+                    valRaw = setItem;
+                }
+                else if (TryUnwrapGeneric(normalized, "Vec", out string vecItem))
+                {
+                    colKind = RilsCollectionKind.Vec;
+                    valRaw = vecItem;
+                }
+                else
+                {
+                    valRaw = normalized;
+                }
 
-                bool isRequiredRef = !isOption && !isVec && kind == RilsSerializedFieldKind.UnityObject;
+                ClassifyAndCollectLeaf(
+                    valRaw,
+                    modulePrefix,
+                    imports,
+                    world,
+                    visitedStructs,
+                    visitedEnums,
+                    nestedStructs,
+                    nestedEnums,
+                    out bool isOption,
+                    out string canonicalInner,
+                    out RilsSerializedFieldKind kind);
+
+                bool isRequiredRef = colKind == RilsCollectionKind.None
+                    && !isOption
+                    && kind == RilsSerializedFieldKind.UnityObject;
 
                 result.Add(new RilsSerializedFieldSchema
                 {
@@ -354,7 +401,12 @@ namespace Rils.Unity.Editor
                     InnerTypeName = canonicalInner,
                     Kind = kind,
                     IsOption = isOption,
-                    IsVec = isVec,
+                    IsVec = colKind == RilsCollectionKind.Vec,
+                    CollectionKind = colKind,
+                    KeyRilsType = keyRilsType,
+                    KeyInnerTypeName = keyInnerType,
+                    KeyKind = keyKind,
+                    KeyIsOption = keyIsOption,
                     IsRequiredReference = isRequiredRef,
                     IsHidden = raw.Hide,
                     IsReadOnly = raw.ReadOnly,
@@ -367,49 +419,125 @@ namespace Rils.Unity.Editor
                     Multiline = raw.Multiline,
                     TextArea = raw.TextArea,
                 });
-
-                if (kind == RilsSerializedFieldKind.UserStruct
-                    && targetStruct != null
-                    && visitedStructs.Add(targetStruct.QualifiedName))
-                {
-                    List<RilsSerializedFieldSchema> childFields = BuildFieldsAndCollectGraph(
-                        targetStruct,
-                        world,
-                        visitedStructs,
-                        visitedEnums,
-                        nestedStructs,
-                        nestedEnums);
-                    nestedStructs.Add(new RilsSerializedStructSchema
-                    {
-                        TypeName = targetStruct.QualifiedName,
-                        ShortName = targetStruct.ShortName,
-                        HasDefault = targetStruct.HasDefault,
-                        SkipAll = targetStruct.SkipAll,
-                        Fields = childFields.ToArray(),
-                    });
-                }
-                else if (kind == RilsSerializedFieldKind.UserEnum
-                    && targetEnum != null
-                    && visitedEnums.Add(targetEnum.QualifiedName))
-                {
-                    nestedEnums.Add(new RilsSerializedEnumSchema
-                    {
-                        TypeName = targetEnum.QualifiedName,
-                        ShortName = targetEnum.ShortName,
-                        VariantNames = targetEnum.VariantNames.ToArray(),
-                        VariantIsUnit = targetEnum.VariantIsUnit.ToArray(),
-                    });
-                }
             }
             return result;
         }
 
-        private static bool IsAllUnitEnum(RawEnumDef def)
+        private static void ClassifyAndCollectLeaf(
+            string rawLeafOrOption,
+            string modulePrefix,
+            Dictionary<string, string> imports,
+            ScanWorld world,
+            HashSet<string> visitedStructs,
+            HashSet<string> visitedEnums,
+            List<RilsSerializedStructSchema> nestedStructs,
+            List<RilsSerializedEnumSchema> nestedEnums,
+            out bool isOption,
+            out string canonicalInner,
+            out RilsSerializedFieldKind kind)
         {
-            if (def.VariantNames.Count == 0) return false;
-            for (int i = 0; i < def.VariantIsUnit.Count; i++)
+            isOption = TryUnwrapGeneric(rawLeafOrOption, "Option", out string innerRaw);
+            string leafRaw = isOption ? innerRaw : rawLeafOrOption;
+            string resolvedLeaf = ResolveImportedType(leafRaw, modulePrefix, imports, world);
+
+            RawStructDef? targetStruct = ResolveStruct(resolvedLeaf, modulePrefix, imports, world);
+            RawEnumDef? targetEnum = targetStruct == null
+                ? ResolveEnum(resolvedLeaf, modulePrefix, imports, world)
+                : null;
+
+            bool serializableStruct = targetStruct != null && targetStruct.IsSerializable;
+            bool serializableEnum = targetEnum != null && IsEnumSerializable(targetEnum);
+
+            kind = RilsSerializedFieldSchema.ClassifyLeafType(
+                resolvedLeaf,
+                isSerializableStruct: _ => serializableStruct,
+                isSerializableEnum: _ => serializableEnum);
+
+            canonicalInner = kind switch
             {
-                if (!def.VariantIsUnit[i]) return false;
+                RilsSerializedFieldKind.UserStruct when targetStruct != null => targetStruct.QualifiedName,
+                RilsSerializedFieldKind.UserEnum when targetEnum != null => targetEnum.QualifiedName,
+                _ => resolvedLeaf,
+            };
+
+            if (kind == RilsSerializedFieldKind.UserStruct
+                && targetStruct != null
+                && visitedStructs.Add(targetStruct.QualifiedName))
+            {
+                List<RilsSerializedFieldSchema> childFields = BuildFieldsAndCollectGraph(
+                    targetStruct.Fields,
+                    targetStruct.SkipAll,
+                    targetStruct.ModulePrefix,
+                    targetStruct.Imports,
+                    forceIncludeAll: false,
+                    world,
+                    visitedStructs,
+                    visitedEnums,
+                    nestedStructs,
+                    nestedEnums);
+                nestedStructs.Add(new RilsSerializedStructSchema
+                {
+                    TypeName = targetStruct.QualifiedName,
+                    ShortName = targetStruct.ShortName,
+                    HasDefault = targetStruct.HasDefault,
+                    SkipAll = targetStruct.SkipAll,
+                    Fields = childFields.ToArray(),
+                });
+            }
+            else if (kind == RilsSerializedFieldKind.UserEnum
+                && targetEnum != null
+                && visitedEnums.Add(targetEnum.QualifiedName))
+            {
+                var variantSchemas = new RilsSerializedEnumVariantSchema[targetEnum.Variants.Count];
+                var variantNames = new string[targetEnum.Variants.Count];
+                var variantIsUnit = new bool[targetEnum.Variants.Count];
+
+                for (int v = 0; v < targetEnum.Variants.Count; v++)
+                {
+                    RawEnumVariantDef rawVar = targetEnum.Variants[v];
+                    variantNames[v] = rawVar.Name;
+                    variantIsUnit[v] = rawVar.Kind == RilsEnumVariantKind.Unit;
+                    List<RilsSerializedFieldSchema> payloadSchemas = rawVar.PayloadFields.Count > 0
+                        ? BuildFieldsAndCollectGraph(
+                            rawVar.PayloadFields,
+                            skipAll: false,
+                            targetEnum.ModulePrefix,
+                            targetEnum.Imports,
+                            forceIncludeAll: true,
+                            world,
+                            visitedStructs,
+                            visitedEnums,
+                            nestedStructs,
+                            nestedEnums)
+                        : new List<RilsSerializedFieldSchema>();
+                    variantSchemas[v] = new RilsSerializedEnumVariantSchema
+                    {
+                        Name = rawVar.Name,
+                        Kind = rawVar.Kind,
+                        PayloadFields = payloadSchemas.ToArray(),
+                    };
+                }
+
+                nestedEnums.Add(new RilsSerializedEnumSchema
+                {
+                    TypeName = targetEnum.QualifiedName,
+                    ShortName = targetEnum.ShortName,
+                    IsSerializable = targetEnum.IsSerializable,
+                    VariantNames = variantNames,
+                    VariantIsUnit = variantIsUnit,
+                    Variants = variantSchemas,
+                });
+            }
+        }
+
+        /// Unit-only enums are always Inspector-selectable; complex enums with payloads require `#[unity(serializable)]`.
+        private static bool IsEnumSerializable(RawEnumDef def)
+        {
+            if (def.Variants.Count == 0) return false;
+            if (def.IsSerializable) return true;
+            for (int i = 0; i < def.Variants.Count; i++)
+            {
+                if (def.Variants[i].Kind != RilsEnumVariantKind.Unit) return false;
             }
             return true;
         }
@@ -539,6 +667,10 @@ namespace Rils.Unity.Editor
                     : cratePrefix + "::" + modQualified;
             }
 
+            string fullModulePrefix = string.IsNullOrEmpty(cratePrefix)
+                ? modulePrefix
+                : (string.IsNullOrEmpty(modulePrefix) ? cratePrefix : cratePrefix + "::" + modulePrefix);
+
             if (collectEntries)
             {
                 foreach (Match match in BehaviourImplDeclaration.Matches(stripped))
@@ -586,9 +718,7 @@ namespace Rils.Unity.Editor
                 {
                     QualifiedName = qualified,
                     ShortName = structName,
-                    ModulePrefix = string.IsNullOrEmpty(cratePrefix)
-                        ? modulePrefix
-                        : (string.IsNullOrEmpty(modulePrefix) ? cratePrefix : cratePrefix + "::" + modulePrefix),
+                    ModulePrefix = fullModulePrefix,
                     IsSerializable = isSerializable,
                     SkipAll = skipAll,
                     HasDefault = hasDerivedDefault || explicitDefaults.Contains(structName),
@@ -609,8 +739,11 @@ namespace Rils.Unity.Editor
                 int closeBrace = FindMatchingBrace(commentsOnly, openBrace);
                 if (closeBrace < 0) continue;
 
+                List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
+                ParseContainerAttributes(containerAttrs, out bool isSerializable, out _, out _);
+
                 string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
-                RawEnumDef? parsed = ParseRawEnum(Qualify(enumName), enumName, body);
+                RawEnumDef? parsed = ParseRawEnum(Qualify(enumName), enumName, fullModulePrefix, isSerializable, imports, body);
                 if (parsed == null) continue;
                 world.EnumsByQualified[parsed.QualifiedName] = parsed;
                 if (!world.EnumsByShort.ContainsKey(enumName))
@@ -794,7 +927,6 @@ namespace Rils.Unity.Editor
                     string item = rawItem.Trim();
                     if (string.IsNullOrEmpty(item)) continue;
 
-                    // Simple flags
                     switch (item)
                     {
                         case "serialize":
@@ -820,7 +952,6 @@ namespace Rils.Unity.Editor
                             continue;
                     }
 
-                    // Nested list item: e.g. range(0, 100)
                     int openParen = item.IndexOf('(');
                     int eq = FindTopLevelChar(item, '=');
                     if (openParen > 0 && (eq < 0 || openParen < eq))
@@ -846,7 +977,6 @@ namespace Rils.Unity.Editor
                         continue;
                     }
 
-                    // Key = value item: header = "...", tooltip = "...", rename = "...", space = 12
                     if (eq > 0)
                     {
                         string key = item.Substring(0, eq).Trim();
@@ -874,14 +1004,24 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private static RawEnumDef? ParseRawEnum(string qualifiedName, string shortName, string body)
+        private static RawEnumDef? ParseRawEnum(
+            string qualifiedName,
+            string shortName,
+            string modulePrefix,
+            bool isSerializable,
+            Dictionary<string, string> imports,
+            string body)
         {
             List<string> chunks = SplitTopLevel(body, ',');
             var def = new RawEnumDef
             {
                 QualifiedName = qualifiedName,
                 ShortName = shortName,
+                ModulePrefix = modulePrefix,
+                IsSerializable = isSerializable,
+                Imports = imports,
             };
+
             for (int i = 0; i < chunks.Count; i++)
             {
                 string chunk = chunks[i].Trim();
@@ -889,23 +1029,79 @@ namespace Rils.Unity.Editor
                 ExtractAttributesFromSegment(chunk, out string decl);
                 if (string.IsNullOrEmpty(decl)) continue;
 
-                int paren = decl.IndexOf('(');
-                int brace = decl.IndexOf('{');
-                int eq = decl.IndexOf('=');
-                bool isUnit = paren < 0 && brace < 0;
+                int openParen = decl.IndexOf('(');
+                int openBrace = decl.IndexOf('{');
+                int eq = FindTopLevelChar(decl, '=');
 
-                int nameEnd = decl.Length;
-                if (paren >= 0 && paren < nameEnd) nameEnd = paren;
-                if (brace >= 0 && brace < nameEnd) nameEnd = brace;
-                if (eq >= 0 && eq < nameEnd) nameEnd = eq;
+                if (openParen > 0 && (openBrace < 0 || openParen < openBrace) && (eq < 0 || openParen < eq))
+                {
+                    string variantName = decl.Substring(0, openParen).Trim();
+                    int closeParen = FindMatchingCloseParen(decl, openParen);
+                    if (!IsValidIdentifier(variantName) || closeParen < 0) continue;
 
-                string variantName = decl.Substring(0, nameEnd).Trim();
-                if (!IsValidIdentifier(variantName)) continue;
+                    string inner = decl.Substring(openParen + 1, closeParen - openParen - 1).Trim();
+                    List<string> typeChunks = SplitTopLevel(inner, ',');
+                    var payloadFields = new List<RawFieldDef>();
+                    int idx = 0;
+                    for (int t = 0; t < typeChunks.Count; t++)
+                    {
+                        string tChunk = typeChunks[t].Trim();
+                        if (string.IsNullOrEmpty(tChunk)) continue;
+                        List<ParsedAttribute> fAttrs = ExtractAttributesFromSegment(tChunk, out string typeText);
+                        if (string.IsNullOrEmpty(typeText)) continue;
+                        var rf = new RawFieldDef
+                        {
+                            FieldIndex = idx,
+                            Name = idx.ToString(CultureInfo.InvariantCulture),
+                            DisplayName = typeChunks.Count == 1 ? "Value" : $"Item {idx}",
+                            RawType = typeText,
+                            IsPublic = true,
+                        };
+                        ApplyFieldAttributes(fAttrs, rf);
+                        payloadFields.Add(rf);
+                        idx++;
+                    }
+                    def.Variants.Add(new RawEnumVariantDef
+                    {
+                        Name = variantName,
+                        Kind = RilsEnumVariantKind.Tuple,
+                        PayloadFields = payloadFields,
+                    });
+                    continue;
+                }
 
-                def.VariantNames.Add(variantName);
-                def.VariantIsUnit.Add(isUnit);
+                if (openBrace > 0 && (eq < 0 || openBrace < eq))
+                {
+                    string variantName = decl.Substring(0, openBrace).Trim();
+                    int closeBrace = FindMatchingBrace(decl, openBrace);
+                    if (!IsValidIdentifier(variantName) || closeBrace < 0) continue;
+
+                    string inner = decl.Substring(openBrace + 1, closeBrace - openBrace - 1);
+                    List<RawFieldDef> recordFields = ParseRawStructFields(inner);
+                    for (int f = 0; f < recordFields.Count; f++)
+                    {
+                        recordFields[f].IsPublic = true;
+                    }
+                    def.Variants.Add(new RawEnumVariantDef
+                    {
+                        Name = variantName,
+                        Kind = RilsEnumVariantKind.Record,
+                        PayloadFields = recordFields,
+                    });
+                    continue;
+                }
+
+                int nameEnd = eq >= 0 ? eq : decl.Length;
+                string unitName = decl.Substring(0, nameEnd).Trim();
+                if (!IsValidIdentifier(unitName)) continue;
+                def.Variants.Add(new RawEnumVariantDef
+                {
+                    Name = unitName,
+                    Kind = RilsEnumVariantKind.Unit,
+                });
             }
-            return def.VariantNames.Count > 0 ? def : null;
+
+            return def.Variants.Count > 0 ? def : null;
         }
 
         private static Dictionary<string, string> ParseTypeImports(string strippedSource)
@@ -965,28 +1161,42 @@ namespace Rils.Unity.Editor
 
         private static bool TryUnwrapGeneric(string typeName, string wrapper, out string inner)
         {
-            string prefix = wrapper + "<";
-            string stdPrefix = "std::" + wrapper.ToLowerInvariant() + "::" + wrapper + "<";
-            string corePrefix = "core::" + wrapper.ToLowerInvariant() + "::" + wrapper + "<";
+            string[] prefixes =
+            {
+                wrapper + "<",
+                "std::collections::" + wrapper + "<",
+                "std::" + wrapper.ToLowerInvariant() + "::" + wrapper + "<",
+                "core::" + wrapper.ToLowerInvariant() + "::" + wrapper + "<",
+            };
             if (typeName.EndsWith(">", StringComparison.Ordinal))
             {
-                if (typeName.StartsWith(prefix, StringComparison.Ordinal))
+                for (int i = 0; i < prefixes.Length; i++)
                 {
-                    inner = typeName.Substring(prefix.Length, typeName.Length - prefix.Length - 1).Trim();
-                    return true;
-                }
-                if (typeName.StartsWith(stdPrefix, StringComparison.Ordinal))
-                {
-                    inner = typeName.Substring(stdPrefix.Length, typeName.Length - stdPrefix.Length - 1).Trim();
-                    return true;
-                }
-                if (typeName.StartsWith(corePrefix, StringComparison.Ordinal))
-                {
-                    inner = typeName.Substring(corePrefix.Length, typeName.Length - corePrefix.Length - 1).Trim();
-                    return true;
+                    if (typeName.StartsWith(prefixes[i], StringComparison.Ordinal))
+                    {
+                        inner = typeName.Substring(prefixes[i].Length, typeName.Length - prefixes[i].Length - 1).Trim();
+                        return true;
+                    }
                 }
             }
             inner = typeName;
+            return false;
+        }
+
+        private static bool TryUnwrapGeneric2(string typeName, string wrapper, out string arg0, out string arg1)
+        {
+            if (TryUnwrapGeneric(typeName, wrapper, out string inside))
+            {
+                List<string> parts = SplitTopLevel(inside, ',');
+                if (parts.Count == 2)
+                {
+                    arg0 = parts[0].Trim();
+                    arg1 = parts[1].Trim();
+                    return !string.IsNullOrEmpty(arg0) && !string.IsNullOrEmpty(arg1);
+                }
+            }
+            arg0 = string.Empty;
+            arg1 = string.Empty;
             return false;
         }
 
@@ -1004,7 +1214,6 @@ namespace Rils.Unity.Editor
         private static bool TryParseNumber(string raw, out double value)
         {
             string s = raw.Trim();
-            // Strip optional Rils numeric suffix (e.g. 10.0f32, 100usize, 50i32)
             string[] suffixes = { "usize", "isize", "f64", "f32", "u128", "i128", "u64", "i64", "u32", "i32", "u16", "i16", "u8", "i8" };
             for (int i = 0; i < suffixes.Length; i++)
             {

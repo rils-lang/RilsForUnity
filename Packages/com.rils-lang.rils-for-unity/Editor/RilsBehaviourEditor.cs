@@ -10,8 +10,9 @@ namespace Rils.Unity.Editor
     /// Custom Unity Inspector for `RilsBehaviour` supporting serde-style `#[unity(...)]`
     /// attributes (`serialize`, `skip`, `hide`, `read_only`, `rename`, `header`, `tooltip`,
     /// `range` on all integer/float types, `space`, `multiline`, `text_area`), nested
-    /// `#[unity(serializable)]` structs, user `enum` popups, `Vec<T>` lists, `Option<T>`,
-    /// non-nullable reference validation, and live PlayMode read/write.
+    /// `#[unity(serializable)]` structs, unit & complex algebraic `enum`s, `Vec<T>`,
+    /// `HashSet<T>`, `HashMap<K, V>`, `Option<T>`, non-nullable reference validation,
+    /// and live PlayMode read/write.
     [CustomEditor(typeof(RilsBehaviour))]
     internal sealed class RilsBehaviourEditor : UnityEditor.Editor
     {
@@ -81,7 +82,6 @@ namespace Rils.Unity.Editor
 
             if (isLive)
             {
-                // Repaint continuously in PlayMode so live / #[unity(read_only)] fields reflect real-time VM state.
                 Repaint();
             }
         }
@@ -98,7 +98,7 @@ namespace Rils.Unity.Editor
         {
             if (depth > MaxInspectorDepth)
             {
-                EditorGUILayout.HelpBox("Maximum serialized struct nesting depth reached.", MessageType.Warning);
+                EditorGUILayout.HelpBox("Maximum serialized nesting depth reached.", MessageType.Warning);
                 return;
             }
 
@@ -107,7 +107,6 @@ namespace Rils.Unity.Editor
                 RilsSerializedFieldSchema schema = schemas[i];
                 if (schema.IsHidden)
                 {
-                    // Still validate required references even if hidden.
                     ValidateHiddenRequired(behaviour, entry, schema, keyPrefix, missingRequiredPaths, depth);
                     continue;
                 }
@@ -135,30 +134,26 @@ namespace Rils.Unity.Editor
                 segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
                 try
                 {
-                    if (schema.Kind == RilsSerializedFieldKind.Unsupported)
+                    bool mapKeyUnsupported = schema.EffectiveCollectionKind == RilsCollectionKind.HashMap
+                        && schema.KeyKind == RilsSerializedFieldKind.Unsupported;
+                    if (schema.Kind == RilsSerializedFieldKind.Unsupported || mapKeyUnsupported)
                     {
                         using (new EditorGUI.DisabledScope(true))
                         {
                             EditorGUILayout.TextField(
                                 label,
-                                $"({schema.RilsType} — mark struct #[unity(serializable)] or #[unity(skip)])");
+                                $"({schema.RilsType} — mark #[unity(serializable)] or #[unity(skip)])");
                         }
                         continue;
                     }
 
-                    if (schema.IsVec)
+                    if (schema.IsCollection)
                     {
-                        DrawVecField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
+                        DrawCollectionField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
                         continue;
                     }
 
-                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
-                    {
-                        DrawNestedStructField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
-                        continue;
-                    }
-
-                    DrawLeafField(
+                    DrawSingleValueField(
                         behaviour,
                         entry,
                         schema,
@@ -167,13 +162,41 @@ namespace Rils.Unity.Editor
                         segPrefix,
                         isLive,
                         missingRequiredPaths,
-                        isVecElement: false);
+                        isCollectionElement: false,
+                        depth);
                 }
                 finally
                 {
                     segPrefix.RemoveAt(segPrefix.Count - 1);
                 }
             }
+        }
+
+        private void DrawSingleValueField(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            GUIContent label,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            bool isCollectionElement,
+            int depth)
+        {
+            if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+            {
+                DrawNestedStructField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
+                return;
+            }
+
+            if (schema.Kind == RilsSerializedFieldKind.UserEnum)
+            {
+                DrawEnumField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, isCollectionElement, depth);
+                return;
+            }
+
+            DrawLeafField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, isCollectionElement);
         }
 
         private void ValidateHiddenRequired(
@@ -194,7 +217,7 @@ namespace Rils.Unity.Editor
                     missingRequiredPaths.Add(fieldKey);
                 }
             }
-            else if (!schema.IsVec && schema.Kind == RilsSerializedFieldKind.UserStruct)
+            else if (!schema.IsCollection && schema.Kind == RilsSerializedFieldKind.UserStruct)
             {
                 RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
                 if (nested?.Fields != null)
@@ -252,7 +275,6 @@ namespace Rils.Unity.Editor
             }
             else
             {
-                // Still validate required references inside collapsed structs.
                 for (int i = 0; i < nested.Fields.Length; i++)
                 {
                     ValidateHiddenRequired(behaviour, entry, nested.Fields[i], fieldKey, missingRequiredPaths, depth + 1);
@@ -260,7 +282,82 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private void DrawVecField(
+        private void DrawEnumField(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            GUIContent label,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            bool isCollectionElement,
+            int depth)
+        {
+            // Draw the variant selector (including Option<Enum> toggle if applicable)
+            DrawLeafField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, isCollectionElement);
+
+            RilsSerializedEnumSchema? enumSchema = entry.FindNestedEnum(schema.InnerTypeName);
+            if (enumSchema == null || enumSchema.IsAllUnit)
+            {
+                return;
+            }
+
+            // Determine active variant index & Option state
+            RilsPathSegment[] path = segPrefix.ToArray();
+            int activeVariantIdx = 0;
+            bool isOptionNone = schema.IsOption;
+            if (isLive)
+            {
+                var probe = CreateDefaultDisplayValue(schema, fieldKey);
+                if (behaviour.TryReadLivePath(path, schema, probe))
+                {
+                    isOptionNone = probe.IsOptionNone;
+                    activeVariantIdx = probe.EnumVariantIndex;
+                }
+            }
+            else
+            {
+                RilsSerializedFieldValue? stored = behaviour.FindSerializedField(fieldKey);
+                if (stored != null && stored.HasOverride)
+                {
+                    isOptionNone = schema.IsOption && stored.IsOptionNone;
+                    activeVariantIdx = stored.EnumVariantIndex;
+                }
+                else
+                {
+                    isOptionNone = schema.IsOption;
+                    activeVariantIdx = 0;
+                }
+            }
+
+            if (isOptionNone) return;
+
+            RilsSerializedEnumVariantSchema? variant = enumSchema.GetVariant(activeVariantIdx);
+            if (variant == null || variant.PayloadFields == null || variant.PayloadFields.Length == 0)
+            {
+                return;
+            }
+
+            // Render active variant's tuple/record payload fields indented directly underneath!
+            string variantKeyPrefix = fieldKey + ".$v" + activeVariantIdx;
+            EditorGUI.indentLevel++;
+            using (new EditorGUI.DisabledScope(schema.IsReadOnly))
+            {
+                DrawStructFields(
+                    behaviour,
+                    entry,
+                    variant.PayloadFields,
+                    variantKeyPrefix,
+                    segPrefix,
+                    isLive,
+                    missingRequiredPaths,
+                    depth + 1);
+            }
+            EditorGUI.indentLevel--;
+        }
+
+        private void DrawCollectionField(
             RilsBehaviour behaviour,
             RilsEntryAsset entry,
             RilsSerializedFieldSchema schema,
@@ -271,12 +368,13 @@ namespace Rils.Unity.Editor
             List<string> missingRequiredPaths,
             int depth)
         {
+            RilsCollectionKind colKind = schema.EffectiveCollectionKind;
             string lenKey = fieldKey + ".$len";
             RilsSerializedFieldValue? storedLen = behaviour.FindSerializedField(lenKey);
-            RilsPathSegment[] vecSegs = segPrefix.ToArray();
+            RilsPathSegment[] colSegs = segPrefix.ToArray();
 
             int currentLen;
-            if (isLive && behaviour.TryReadLiveVecLength(vecSegs, out int liveLen))
+            if (isLive && behaviour.TryReadLiveVecLength(colSegs, out int liveLen))
             {
                 currentLen = liveLen;
             }
@@ -288,10 +386,17 @@ namespace Rils.Unity.Editor
             string foldoutKey = behaviour.GetInstanceID() + ":" + fieldKey;
             bool expanded = GetFoldout(foldoutKey, defaultValue: false);
 
+            string badge = colKind switch
+            {
+                RilsCollectionKind.HashMap => $"Map ({currentLen})",
+                RilsCollectionKind.HashSet => $"Set ({currentLen})",
+                _ => $"({currentLen})",
+            };
+
             EditorGUILayout.BeginHorizontal();
             expanded = EditorGUILayout.Foldout(
                 expanded,
-                new GUIContent($"{label.text} ({currentLen})", label.tooltip),
+                new GUIContent($"{label.text}  {badge}", label.tooltip),
                 toggleOnLabelClick: true);
             Foldouts[foldoutKey] = expanded;
 
@@ -324,11 +429,11 @@ namespace Rils.Unity.Editor
             {
                 if (isLive)
                 {
-                    behaviour.TryResizeLiveVec(vecSegs, nextLen);
+                    behaviour.TryResizeLiveVec(colSegs, nextLen);
                 }
                 else
                 {
-                    Undo.RecordObject(behaviour, $"Resize Rils Vec '{fieldKey}'");
+                    Undo.RecordObject(behaviour, $"Resize Rils collection '{fieldKey}'");
                     behaviour.SetSerializedFieldOverride(new RilsSerializedFieldValue
                     {
                         Name = lenKey,
@@ -342,12 +447,12 @@ namespace Rils.Unity.Editor
 
             if (!expanded)
             {
-                // Validate required references in collapsed Vec<GameObject> / Vec<Struct>.
                 if (!isLive && !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject)
                 {
+                    string suffix = colKind == RilsCollectionKind.HashMap ? ".$v" : string.Empty;
                     for (int elem = 0; elem < currentLen; elem++)
                     {
-                        string elemKey = fieldKey + "[" + elem + "]";
+                        string elemKey = fieldKey + "[" + elem + "]" + suffix;
                         RilsSerializedFieldValue? storedElem = behaviour.FindSerializedField(elemKey);
                         if (storedElem == null || storedElem.ObjectValue == null)
                         {
@@ -361,50 +466,107 @@ namespace Rils.Unity.Editor
             EditorGUI.indentLevel++;
             using (new EditorGUI.DisabledScope(schema.IsReadOnly))
             {
-                RilsSerializedStructSchema? elemStruct = schema.Kind == RilsSerializedFieldKind.UserStruct
-                    ? entry.FindNestedStruct(schema.InnerTypeName)
+                RilsSerializedFieldSchema? mapKeySchema = colKind == RilsCollectionKind.HashMap
+                    ? schema.CreateMapKeySchema()
                     : null;
+                RilsSerializedFieldSchema? mapValSchema = colKind == RilsCollectionKind.HashMap
+                    ? schema.CreateMapValueSchema()
+                    : null;
+
+                HashSet<string>? seenKeys = (colKind == RilsCollectionKind.HashMap || colKind == RilsCollectionKind.HashSet) && !isLive
+                    ? new HashSet<string>(StringComparer.Ordinal)
+                    : null;
+                bool hasDuplicateKey = false;
 
                 for (int elem = 0; elem < currentLen; elem++)
                 {
                     string elemKey = fieldKey + "[" + elem + "]";
-                    var elemLabel = new GUIContent($"Element {elem}");
                     segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
                     try
                     {
-                        if (schema.Kind == RilsSerializedFieldKind.UserStruct && elemStruct != null)
+                        if (colKind == RilsCollectionKind.HashMap)
                         {
-                            string elemFoldoutKey = behaviour.GetInstanceID() + ":" + elemKey;
-                            bool elemExpanded = GetFoldout(elemFoldoutKey, defaultValue: true);
-                            elemExpanded = EditorGUILayout.Foldout(elemExpanded, elemLabel, toggleOnLabelClick: true);
-                            Foldouts[elemFoldoutKey] = elemExpanded;
-                            if (elemExpanded)
+                            string entryFoldoutKey = behaviour.GetInstanceID() + ":" + elemKey;
+                            bool entryExpanded = GetFoldout(entryFoldoutKey, defaultValue: true);
+                            entryExpanded = EditorGUILayout.Foldout(
+                                entryExpanded,
+                                new GUIContent($"Entry {elem}"),
+                                toggleOnLabelClick: true);
+                            Foldouts[entryFoldoutKey] = entryExpanded;
+
+                            if (seenKeys != null)
+                            {
+                                string sig = ComputeKeySignature(behaviour.FindSerializedField(elemKey + ".$k"), mapKeySchema!);
+                                if (!seenKeys.Add(sig)) hasDuplicateKey = true;
+                            }
+
+                            if (entryExpanded)
                             {
                                 EditorGUI.indentLevel++;
-                                DrawStructFields(
-                                    behaviour,
-                                    entry,
-                                    elemStruct.Fields,
-                                    elemKey,
-                                    segPrefix,
-                                    isLive,
-                                    missingRequiredPaths,
-                                    depth + 1);
+                                segPrefix.Add(RilsPathSegment.Field(0));
+                                try
+                                {
+                                    DrawSingleValueField(
+                                        behaviour,
+                                        entry,
+                                        mapKeySchema!,
+                                        elemKey + ".$k",
+                                        new GUIContent("Key"),
+                                        segPrefix,
+                                        isLive,
+                                        missingRequiredPaths,
+                                        isCollectionElement: true,
+                                        depth + 1);
+                                }
+                                finally
+                                {
+                                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                                }
+
+                                segPrefix.Add(RilsPathSegment.Field(1));
+                                try
+                                {
+                                    DrawSingleValueField(
+                                        behaviour,
+                                        entry,
+                                        mapValSchema!,
+                                        elemKey + ".$v",
+                                        new GUIContent("Value"),
+                                        segPrefix,
+                                        isLive,
+                                        missingRequiredPaths,
+                                        isCollectionElement: true,
+                                        depth + 1);
+                                }
+                                finally
+                                {
+                                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                                }
                                 EditorGUI.indentLevel--;
                             }
                         }
                         else
                         {
-                            DrawLeafField(
+                            if (seenKeys != null)
+                            {
+                                string sig = ComputeKeySignature(behaviour.FindSerializedField(elemKey), schema);
+                                if (!seenKeys.Add(sig)) hasDuplicateKey = true;
+                            }
+
+                            string elemLabelText = colKind == RilsCollectionKind.HashSet
+                                ? $"Item {elem}"
+                                : $"Element {elem}";
+                            DrawSingleValueField(
                                 behaviour,
                                 entry,
                                 schema,
                                 elemKey,
-                                elemLabel,
+                                new GUIContent(elemLabelText),
                                 segPrefix,
                                 isLive,
                                 missingRequiredPaths,
-                                isVecElement: true);
+                                isCollectionElement: true,
+                                depth + 1);
                         }
                     }
                     finally
@@ -412,8 +574,28 @@ namespace Rils.Unity.Editor
                         segPrefix.RemoveAt(segPrefix.Count - 1);
                     }
                 }
+
+                if (hasDuplicateKey)
+                {
+                    EditorGUILayout.HelpBox(
+                        $"Duplicate key detected in '{label.text}'. Keys in HashMap/HashSet should be unique.",
+                        MessageType.Warning);
+                }
             }
             EditorGUI.indentLevel--;
+        }
+
+        private static string ComputeKeySignature(RilsSerializedFieldValue? v, RilsSerializedFieldSchema schema)
+        {
+            if (v == null) return "<default>";
+            return schema.Kind switch
+            {
+                RilsSerializedFieldKind.Bool => v.BoolValue ? "1" : "0",
+                RilsSerializedFieldKind.Int or RilsSerializedFieldKind.Long => v.LongValue.ToString(),
+                RilsSerializedFieldKind.String => "s:" + (v.StringValue ?? string.Empty),
+                RilsSerializedFieldKind.UserEnum => "e:" + v.EnumVariantIndex,
+                _ => v.Name,
+            };
         }
 
         private void DrawLeafField(
@@ -425,7 +607,7 @@ namespace Rils.Unity.Editor
             List<RilsPathSegment> segPrefix,
             bool isLive,
             List<string> missingRequiredPaths,
-            bool isVecElement)
+            bool isCollectionElement)
         {
             RilsSerializedFieldValue? stored = behaviour.FindSerializedField(fieldKey);
             RilsPathSegment[] path = segPrefix.ToArray();
@@ -511,7 +693,7 @@ namespace Rils.Unity.Editor
                         }
                     }
 
-                    if (!isLive && !isVecElement && stored != null && stored.HasOverride)
+                    if (!isLive && !isCollectionElement && stored != null && stored.HasOverride)
                     {
                         if (GUILayout.Button(new GUIContent("R", "Reset to Rils Default"), GUILayout.Width(22f)))
                         {
@@ -532,7 +714,7 @@ namespace Rils.Unity.Editor
                         changed = true;
                     }
 
-                    if (!isLive && !isVecElement && stored != null && stored.HasOverride)
+                    if (!isLive && !isCollectionElement && stored != null && stored.HasOverride)
                     {
                         if (GUILayout.Button(new GUIContent("R", "Reset to Rils Default"), GUILayout.Width(22f)))
                         {

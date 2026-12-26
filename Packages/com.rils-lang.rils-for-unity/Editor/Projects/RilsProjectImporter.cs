@@ -13,7 +13,7 @@ namespace Rils.Unity.Editor
     /// Actual incremental compilation runs in `RilsCrateBuildPipeline` into `Library/RilsBuild/`
     /// (Editor) and `StreamingAssets/RilsBuild/` (Player).
     /// Non-`rils.toml` `.toml` files are passed through as ordinary `TextAsset`s.
-    [ScriptedImporter(6, "toml")]
+    [ScriptedImporter(7, "toml")]
     internal sealed class RilsProjectImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)

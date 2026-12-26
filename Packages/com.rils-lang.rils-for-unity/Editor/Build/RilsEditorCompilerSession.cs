@@ -1,29 +1,292 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Rils.CSharp;
 using RilsForUnity;
 using UnityEditor;
-using UnityEngine;
 
 namespace Rils.Unity.Editor
 {
-    /// Long-lived Editor compiler session that keeps one `RilsRuntime` and its native Tier 2
-    /// in-memory `IncrementalCompiler` (module AST/type cache + per-function MIR cache) alive
-    /// across edits, rebuilding only when `.rilshm` host manifests change or the AppDomain reloads.
+    internal readonly struct RilsBatchCompileRequest
+    {
+        internal readonly string EntryFullPath;
+        internal readonly string ShardKey;
+        internal readonly RilsBytecodePruneSetting PruneSetting;
+
+        internal RilsBatchCompileRequest(
+            string entryFullPath,
+            string shardKey,
+            RilsBytecodePruneSetting pruneSetting)
+        {
+            EntryFullPath = entryFullPath;
+            ShardKey = shardKey;
+            PruneSetting = pruneSetting;
+        }
+    }
+
+    internal readonly struct RilsBatchCompileResult
+    {
+        internal readonly bool Succeeded;
+        internal readonly byte[] Bytecode;
+        internal readonly IReadOnlyList<string> BehaviourEntries;
+        internal readonly long ElapsedMilliseconds;
+        internal readonly Exception? Error;
+
+        internal RilsBatchCompileResult(
+            bool succeeded,
+            byte[] bytecode,
+            IReadOnlyList<string> behaviourEntries,
+            long elapsedMilliseconds,
+            Exception? error)
+        {
+            Succeeded = succeeded;
+            Bytecode = bytecode;
+            BehaviourEntries = behaviourEntries;
+            ElapsedMilliseconds = elapsedMilliseconds;
+            Error = error;
+        }
+    }
+
+    /// Long-lived, deterministically sharded Editor compiler session.
+    /// Keeps dedicated background worker threads — each owning a thread-pinned `RilsRuntime`
+    /// and its native Tier 2 in-memory `IncrementalCompiler` — so multi-crate "Build All" runs
+    /// compile dirty crates in parallel while single-crate edits always route back to the exact
+    /// same warm shard (preserving `ModuleCache` and `FunctionUnitCache` hits).
     [InitializeOnLoad]
     internal static class RilsEditorCompilerSession
     {
         private static readonly string[] BehaviourKeepTraits = { "RilsBehaviour" };
         private static readonly object SessionLock = new object();
 
-        private static RilsRuntime? _runtime;
-        private static RilsHostRegistry? _hosts;
-        private static string _manifestSignature = string.Empty;
-        private static byte[] _mergedHostManifest = Array.Empty<byte>();
+        // Match Rust's 8 MB default stack so deeply nested AST/type recursion never overflows on Windows.
+        private const int WorkerStackBytes = 8 * 1024 * 1024;
+        private static readonly int WorkerShardCount =
+            Math.Max(2, Math.Min(8, Environment.ProcessorCount / 2));
+
+        private sealed class HostSessionSnapshot
+        {
+            internal readonly int Version;
+            internal readonly string Signature;
+            internal readonly byte[] MergedHostManifest;
+            internal readonly string[] ConfiguredAssemblies;
+            internal readonly string CacheDirectory;
+
+            internal HostSessionSnapshot(
+                int version,
+                string signature,
+                byte[] mergedHostManifest,
+                string[] configuredAssemblies,
+                string cacheDirectory)
+            {
+                Version = version;
+                Signature = signature;
+                MergedHostManifest = mergedHostManifest;
+                ConfiguredAssemblies = configuredAssemblies;
+                CacheDirectory = cacheDirectory;
+            }
+        }
+
+        private sealed class CompileWorkItem
+        {
+            internal readonly HostSessionSnapshot Snapshot;
+            internal readonly string EntryFullPath;
+            internal readonly RilsBytecodePruneSetting PruneSetting;
+            internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
+            internal RilsBatchCompileResult Result;
+
+            internal CompileWorkItem(
+                HostSessionSnapshot snapshot,
+                string entryFullPath,
+                RilsBytecodePruneSetting pruneSetting)
+            {
+                Snapshot = snapshot;
+                EntryFullPath = entryFullPath;
+                PruneSetting = pruneSetting;
+            }
+        }
+
+        private sealed class CompilerWorker : IDisposable
+        {
+            private readonly BlockingCollection<CompileWorkItem?> _queue =
+                new BlockingCollection<CompileWorkItem?>();
+            private readonly Thread _thread;
+            private bool _disposed;
+
+            internal CompilerWorker(int shardIndex)
+            {
+                _thread = new Thread(RunLoop, WorkerStackBytes)
+                {
+                    IsBackground = true,
+                    Name = $"RilsCompilerWorker-{shardIndex}",
+                };
+                _thread.Start();
+            }
+
+            internal CompileWorkItem Enqueue(
+                HostSessionSnapshot snapshot,
+                string entryFullPath,
+                RilsBytecodePruneSetting pruneSetting)
+            {
+                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting);
+                _queue.Add(item);
+                return item;
+            }
+
+            private void RunLoop()
+            {
+                RilsRuntime? runtime = null;
+                RilsHostRegistry? hosts = null;
+                int loadedVersion = -1;
+
+                void DisposeLocal()
+                {
+                    // Strict disposal order: RilsRuntime before RilsHostRegistry.
+                    runtime?.Dispose();
+                    runtime = null;
+                    hosts?.Dispose();
+                    hosts = null;
+                    loadedVersion = -1;
+                }
+
+                try
+                {
+                    foreach (CompileWorkItem? item in _queue.GetConsumingEnumerable())
+                    {
+                        if (item == null) break;
+
+                        var stopwatch = Stopwatch.StartNew();
+                        try
+                        {
+                            if (runtime == null || loadedVersion != item.Snapshot.Version)
+                            {
+                                DisposeLocal();
+                                CreateWorkerRuntime(item.Snapshot, out runtime, out hosts);
+                                loadedVersion = item.Snapshot.Version;
+                            }
+
+                            byte[] bytecode;
+                            IReadOnlyList<string> behaviourEntries;
+                            using (RilsModule module = runtime.CompileFileCached(
+                                       item.EntryFullPath,
+                                       item.Snapshot.CacheDirectory))
+                            {
+                                behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
+                                if (item.PruneSetting == RilsBytecodePruneSetting.None)
+                                {
+                                    bytecode = module.GetBytecode();
+                                }
+                                else
+                                {
+                                    RilsPruneMode mode = item.PruneSetting == RilsBytecodePruneSetting.Executable
+                                        ? RilsPruneMode.Executable
+                                        : RilsPruneMode.Library;
+                                    using (RilsModule pruned = module.Prune(
+                                               mode,
+                                               keepExports: null,
+                                               keepTraits: BehaviourKeepTraits))
+                                    {
+                                        bytecode = pruned.GetBytecode();
+                                    }
+                                }
+                            }
+
+                            stopwatch.Stop();
+                            item.Result = new RilsBatchCompileResult(
+                                succeeded: true,
+                                bytecode: bytecode,
+                                behaviourEntries: behaviourEntries,
+                                elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
+                                error: null);
+                        }
+                        catch (Exception ex)
+                        {
+                            stopwatch.Stop();
+                            item.Result = new RilsBatchCompileResult(
+                                succeeded: false,
+                                bytecode: Array.Empty<byte>(),
+                                behaviourEntries: Array.Empty<string>(),
+                                elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
+                                error: ex);
+                        }
+                        finally
+                        {
+                            item.Completed.Set();
+                        }
+                    }
+                }
+                finally
+                {
+                    DisposeLocal();
+                }
+            }
+
+            private static void CreateWorkerRuntime(
+                HostSessionSnapshot snapshot,
+                out RilsRuntime runtime,
+                out RilsHostRegistry? hosts)
+            {
+                var rt = new RilsRuntime();
+                RilsHostRegistry? reg = null;
+                try
+                {
+                    rt.AllowStandardLibrary();
+                    if (snapshot.MergedHostManifest.Length != 0)
+                    {
+                        reg = new RilsHostRegistry(rt);
+                        rt.RegisterHostManifest(snapshot.MergedHostManifest);
+                        foreach (string assembly in snapshot.ConfiguredAssemblies)
+                        {
+                            rt.AllowCapability(
+                                "unity.generated." +
+                                UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
+                        }
+                        UnityGeneratedBindingRegistry.AllowInstalledCapabilities(reg);
+                        rt.FreezeHostRegistry();
+                    }
+                    runtime = rt;
+                    hosts = reg;
+                }
+                catch
+                {
+                    rt.Dispose();
+                    reg?.Dispose();
+                    throw;
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                try
+                {
+                    _queue.Add(null);
+                    _queue.CompleteAdding();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Already completed.
+                }
+                if (_thread.IsAlive)
+                {
+                    _thread.Join(5000);
+                }
+                _queue.Dispose();
+            }
+        }
+
+        private static readonly CompilerWorker?[] Workers = new CompilerWorker?[WorkerShardCount];
+        private static readonly Dictionary<string, int> ShardByKey =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private static int _nextShard;
+        private static HostSessionSnapshot? _snapshot;
+        private static int _nextVersion;
 
         static RilsEditorCompilerSession()
         {
@@ -44,47 +307,75 @@ namespace Rils.Unity.Editor
             string entryFullPath,
             RilsBytecodePruneSetting pruneSetting,
             out byte[] bytecode,
-            out IReadOnlyList<string> behaviourEntries)
+            out IReadOnlyList<string> behaviourEntries,
+            string? shardKey = null)
         {
+            RilsBatchCompileResult[] results = CompileBatch(new[]
+            {
+                new RilsBatchCompileRequest(entryFullPath, shardKey ?? entryFullPath, pruneSetting),
+            });
+            RilsBatchCompileResult result = results[0];
+            if (!result.Succeeded)
+            {
+                throw result.Error ?? new InvalidOperationException($"Failed to compile '{entryFullPath}'.");
+            }
+            bytecode = result.Bytecode;
+            behaviourEntries = result.BehaviourEntries;
+        }
+
+        internal static RilsBatchCompileResult[] CompileBatch(
+            IReadOnlyList<RilsBatchCompileRequest> requests)
+        {
+            if (requests.Count == 0)
+            {
+                return Array.Empty<RilsBatchCompileResult>();
+            }
+
+            HostSessionSnapshot snapshot;
+            CompilerWorker[] assignedWorkers = new CompilerWorker[requests.Count];
             lock (SessionLock)
             {
-                RilsRuntime runtime = EnsureSessionReady();
-                string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                string cacheDirectory = Path.Combine(projectRoot, ".rils", "cache");
-                EnsureLocalRilsGitIgnore(projectRoot);
-
-                using (RilsModule module = runtime.CompileFileCached(entryFullPath, cacheDirectory))
+                snapshot = EnsureSnapshotReadyLocked();
+                for (int i = 0; i < requests.Count; i++)
                 {
-                    behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
-                    if (pruneSetting == RilsBytecodePruneSetting.None)
+                    int shard = SelectShard(requests[i].ShardKey);
+                    CompilerWorker? worker = Workers[shard];
+                    if (worker == null)
                     {
-                        bytecode = module.GetBytecode();
+                        worker = new CompilerWorker(shard);
+                        Workers[shard] = worker;
                     }
-                    else
-                    {
-                        RilsPruneMode mode = pruneSetting == RilsBytecodePruneSetting.Executable
-                            ? RilsPruneMode.Executable
-                            : RilsPruneMode.Library;
-                        using (RilsModule pruned = module.Prune(
-                                   mode,
-                                   keepExports: null,
-                                   keepTraits: BehaviourKeepTraits))
-                        {
-                            bytecode = pruned.GetBytecode();
-                        }
-                    }
+                    assignedWorkers[i] = worker;
                 }
             }
+
+            var items = new CompileWorkItem[requests.Count];
+            for (int i = 0; i < requests.Count; i++)
+            {
+                items[i] = assignedWorkers[i].Enqueue(
+                    snapshot,
+                    requests[i].EntryFullPath,
+                    requests[i].PruneSetting);
+            }
+
+            var results = new RilsBatchCompileResult[requests.Count];
+            for (int i = 0; i < items.Length; i++)
+            {
+                items[i].Completed.Wait();
+                results[i] = items[i].Result;
+                items[i].Completed.Dispose();
+            }
+            return results;
         }
 
         internal static byte[] GetMergedHostManifestBytes()
         {
             lock (SessionLock)
             {
-                EnsureSessionReady();
-                return _mergedHostManifest.Length == 0
+                HostSessionSnapshot snapshot = EnsureSnapshotReadyLocked();
+                return snapshot.MergedHostManifest.Length == 0
                     ? Array.Empty<byte>()
-                    : (byte[])_mergedHostManifest.Clone();
+                    : (byte[])snapshot.MergedHostManifest.Clone();
             }
         }
 
@@ -106,73 +397,72 @@ namespace Rils.Unity.Editor
 
         private static void DisposeSessionLocked()
         {
-            // Strict disposal order: RilsRuntime must be disposed before RilsHostRegistry.
-            _runtime?.Dispose();
-            _runtime = null;
-            _hosts?.Dispose();
-            _hosts = null;
-            _manifestSignature = string.Empty;
-            _mergedHostManifest = Array.Empty<byte>();
+            for (int i = 0; i < Workers.Length; i++)
+            {
+                Workers[i]?.Dispose();
+                Workers[i] = null;
+            }
+            ShardByKey.Clear();
+            _nextShard = 0;
+            _snapshot = null;
         }
 
-        private static RilsRuntime EnsureSessionReady()
+        private static int SelectShard(string key)
+        {
+            if (ShardByKey.TryGetValue(key, out int existing))
+            {
+                return existing;
+            }
+            int assigned = _nextShard;
+            _nextShard = (_nextShard + 1) % WorkerShardCount;
+            ShardByKey[key] = assigned;
+            return assigned;
+        }
+
+        private static HostSessionSnapshot EnsureSnapshotReadyLocked()
         {
             UnityBindingConfiguration configuration = UnityBindingConfiguration.LoadProjectConfiguration();
             List<string> manifestFiles = FindHostManifestFiles(configuration.ManifestDirectory);
             string signature = ComputeManifestSignature(configuration.Assemblies, manifestFiles);
 
-            if (_runtime != null && string.Equals(_manifestSignature, signature, StringComparison.Ordinal))
+            if (_snapshot != null && string.Equals(_snapshot.Signature, signature, StringComparison.Ordinal))
             {
-                return _runtime;
+                return _snapshot;
             }
 
-            DisposeSessionLocked();
+            string projectRoot = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
+            string cacheDirectory = Path.Combine(projectRoot, ".rils", "cache");
+            EnsureLocalRilsGitIgnore(projectRoot);
 
-            var runtime = new RilsRuntime();
-            RilsHostRegistry? hosts = null;
-            try
+            byte[] mergedHostManifest;
+            if (manifestFiles.Count != 0)
             {
-                runtime.AllowStandardLibrary();
-                if (manifestFiles.Count != 0)
+                RoslynBindingManifestSynchronizer.InstallDiscoveredProviders();
+                using var mergeRuntime = new RilsRuntime();
+                mergeRuntime.AllowStandardLibrary();
+                foreach (string manifestPath in manifestFiles)
                 {
-                    hosts = new RilsHostRegistry(runtime);
-                    foreach (string manifestPath in manifestFiles)
-                    {
-                        runtime.RegisterHostManifest(File.ReadAllBytes(manifestPath));
-                    }
-                    foreach (string assembly in configuration.Assemblies)
-                    {
-                        runtime.AllowCapability(
-                            "unity.generated." +
-                            UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
-                    }
-                    RoslynBindingManifestSynchronizer.InstallDiscoveredProviders();
-                    UnityGeneratedBindingRegistry.AllowInstalledCapabilities(hosts);
-                    runtime.FreezeHostRegistry();
-                    _mergedHostManifest = runtime.GetHostManifest();
+                    mergeRuntime.RegisterHostManifest(File.ReadAllBytes(manifestPath));
                 }
-                else
-                {
-                    _mergedHostManifest = Array.Empty<byte>();
-                }
-
-                _runtime = runtime;
-                _hosts = hosts;
-                _manifestSignature = signature;
-                return _runtime;
+                mergedHostManifest = mergeRuntime.GetHostManifest();
             }
-            catch
+            else
             {
-                runtime.Dispose();
-                hosts?.Dispose();
-                _mergedHostManifest = Array.Empty<byte>();
-                throw;
+                mergedHostManifest = Array.Empty<byte>();
             }
+
+            _snapshot = new HostSessionSnapshot(
+                version: ++_nextVersion,
+                signature: signature,
+                mergedHostManifest: mergedHostManifest,
+                configuredAssemblies: configuration.Assemblies.ToArray(),
+                cacheDirectory: cacheDirectory);
+            return _snapshot;
         }
 
         private static List<string> FindHostManifestFiles(string relativeManifestDir)
         {
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string projectRoot = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
             string manifestDirectory = Path.GetFullPath(Path.Combine(projectRoot, relativeManifestDir));
             if (!Directory.Exists(manifestDirectory))
             {

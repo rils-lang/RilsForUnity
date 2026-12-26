@@ -157,12 +157,49 @@ namespace Rils.Unity.Editor
                 useFingerprintCache: outputRoot == null);
         }
 
+        private readonly struct PendingCompileJob
+        {
+            internal readonly string EntryAssetPath;
+            internal readonly string EntryFullPath;
+            internal readonly string ArtifactKey;
+            internal readonly string OutputPath;
+            internal readonly string FingerprintPath;
+            internal readonly string? Fingerprint;
+            internal readonly bool UseFingerprintCache;
+            internal readonly RilsBytecodePruneSetting PruneMode;
+
+            internal PendingCompileJob(
+                string entryAssetPath,
+                string entryFullPath,
+                string artifactKey,
+                string outputPath,
+                string fingerprintPath,
+                string? fingerprint,
+                bool useFingerprintCache,
+                RilsBytecodePruneSetting pruneMode)
+            {
+                EntryAssetPath = entryAssetPath;
+                EntryFullPath = entryFullPath;
+                ArtifactKey = artifactKey;
+                OutputPath = outputPath;
+                FingerprintPath = fingerprintPath;
+                Fingerprint = fingerprint;
+                UseFingerprintCache = useFingerprintCache;
+                PruneMode = pruneMode;
+            }
+        }
+
         internal static RilsBuildAllSummary BuildAllEntryArtifacts(
             RilsBytecodePruneSetting pruneMode,
             bool logSummary,
             string? outputRoot = null)
         {
             string targetRoot = outputRoot ?? EditorBuildOutputRoot;
+            bool useFingerprintCache = outputRoot == null;
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string manifestSignature = useFingerprintCache
+                ? RilsEditorCompilerSession.GetCurrentManifestSignature()
+                : string.Empty;
             var stopwatch = Stopwatch.StartNew();
 
             int entryCrates = 0;
@@ -173,6 +210,55 @@ namespace Rils.Unity.Editor
             long totalBytes = 0;
 
             var artifactOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var dirtyJobs = new List<PendingCompileJob>();
+
+            void QueueOrHit(string entryAssetPath, string? manifestAssetPath, string artifactKey)
+            {
+                string entryFullPath = Path.GetFullPath(Path.Combine(projectRoot, entryAssetPath));
+                string outputPath = Path.Combine(targetRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
+                string fingerprintPath = outputPath + ".fp";
+                string? fingerprint = null;
+
+                if (useFingerprintCache)
+                {
+                    var fpWatch = Stopwatch.StartNew();
+                    fingerprint = ComputeInputFingerprint(
+                        projectRoot,
+                        entryFullPath,
+                        manifestAssetPath,
+                        pruneMode,
+                        manifestSignature);
+                    if (File.Exists(outputPath)
+                        && File.Exists(fingerprintPath)
+                        && string.Equals(File.ReadAllText(fingerprintPath, Utf8), fingerprint, StringComparison.Ordinal))
+                    {
+                        int existingLength = (int)new FileInfo(outputPath).Length;
+                        fpWatch.Stop();
+                        var hitRecord = new RilsCrateBuildRecord(
+                            artifactKey,
+                            succeeded: true,
+                            bytecodeLength: existingLength,
+                            elapsedMilliseconds: fpWatch.ElapsedMilliseconds,
+                            cacheHit: true,
+                            diskWritten: false,
+                            errorMessage: string.Empty);
+                        BuildRecords[artifactKey] = hitRecord;
+                        cacheHits++;
+                        totalBytes += existingLength;
+                        return;
+                    }
+                }
+
+                dirtyJobs.Add(new PendingCompileJob(
+                    entryAssetPath,
+                    entryFullPath,
+                    artifactKey,
+                    outputPath,
+                    fingerprintPath,
+                    fingerprint,
+                    useFingerprintCache,
+                    pruneMode));
+            }
 
             foreach (RilsProjectAsset project in RilsProjectAssetDrawer.FindAllCrateAssets())
             {
@@ -193,30 +279,66 @@ namespace Rils.Unity.Editor
                 artifactOwners[project.ArtifactKey] = project.ManifestAssetPath;
 
                 entryCrates++;
-                RilsCrateBuildRecord record = BuildProjectCrate(project, pruneMode, targetRoot);
-                if (!record.Succeeded)
+                if (!string.IsNullOrWhiteSpace(project.EntrySourcePath))
                 {
-                    failed++;
-                }
-                else
-                {
-                    if (record.CacheHit) cacheHits++;
-                    totalBytes += record.BytecodeLength;
+                    QueueOrHit(project.EntrySourcePath, project.ManifestAssetPath, project.ArtifactKey);
                 }
             }
 
             foreach (RilsScriptAsset script in FindStandaloneEntryScripts())
             {
                 standaloneScripts++;
-                RilsCrateBuildRecord record = BuildStandaloneScript(script, pruneMode, targetRoot);
-                if (!record.Succeeded)
+                if (!string.IsNullOrWhiteSpace(script.SourceName))
                 {
-                    failed++;
+                    QueueOrHit(script.SourceName, manifestAssetPath: null, script.ArtifactKey);
                 }
-                else
+            }
+
+            if (dirtyJobs.Count > 0)
+            {
+                var requests = new RilsBatchCompileRequest[dirtyJobs.Count];
+                for (int i = 0; i < dirtyJobs.Count; i++)
                 {
-                    if (record.CacheHit) cacheHits++;
-                    totalBytes += record.BytecodeLength;
+                    requests[i] = new RilsBatchCompileRequest(
+                        dirtyJobs[i].EntryFullPath,
+                        dirtyJobs[i].ArtifactKey,
+                        dirtyJobs[i].PruneMode);
+                }
+
+                RilsBatchCompileResult[] results = RilsEditorCompilerSession.CompileBatch(requests);
+                for (int i = 0; i < dirtyJobs.Count; i++)
+                {
+                    PendingCompileJob job = dirtyJobs[i];
+                    RilsBatchCompileResult res = results[i];
+                    if (!res.Succeeded)
+                    {
+                        Debug.LogError($"[RilsBuild] Failed to compile '{job.EntryAssetPath}': {res.Error}");
+                        BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
+                            job.ArtifactKey,
+                            succeeded: false,
+                            bytecodeLength: 0,
+                            elapsedMilliseconds: res.ElapsedMilliseconds,
+                            cacheHit: false,
+                            diskWritten: false,
+                            errorMessage: res.Error?.Message ?? "Compilation failed");
+                        failed++;
+                        continue;
+                    }
+
+                    bool written = WriteIfChanged(job.OutputPath, res.Bytecode);
+                    if (job.UseFingerprintCache && job.Fingerprint != null)
+                    {
+                        WriteTextIfChanged(job.FingerprintPath, job.Fingerprint);
+                    }
+                    BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
+                        job.ArtifactKey,
+                        succeeded: true,
+                        bytecodeLength: res.Bytecode.Length,
+                        elapsedMilliseconds: res.ElapsedMilliseconds,
+                        cacheHit: false,
+                        diskWritten: written,
+                        errorMessage: string.Empty);
+                    totalBytes += res.Bytecode.Length;
                 }
             }
 
@@ -314,7 +436,8 @@ namespace Rils.Unity.Editor
                     entryFullPath,
                     pruneMode,
                     out byte[] bytecode,
-                    out _);
+                    out _,
+                    shardKey: artifactKey);
 
                 bool written = WriteIfChanged(outputPath, bytecode);
                 if (useFingerprintCache && fingerprint != null)
@@ -355,7 +478,8 @@ namespace Rils.Unity.Editor
             string projectRoot,
             string entryFullPath,
             string? manifestAssetPath,
-            RilsBytecodePruneSetting pruneMode)
+            RilsBytecodePruneSetting pruneMode,
+            string? precomputedManifestSignature = null)
         {
             var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(manifestAssetPath))
@@ -384,7 +508,7 @@ namespace Rils.Unity.Editor
 
             var sb = new StringBuilder(files.Count * 64 + 128);
             sb.Append("v1|prune=").Append((int)pruneMode).Append('|');
-            sb.Append(RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
+            sb.Append(precomputedManifestSignature ?? RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
             foreach (string file in files)
             {
                 var info = new FileInfo(file);

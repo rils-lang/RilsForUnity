@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Text;
 using Rils.CSharp;
 using RilsForUnity;
 using UnityEngine;
@@ -25,55 +24,52 @@ namespace Rils.Unity
         Quaternion = 11,
         UnityObject = 12,
         HostEnum = 13,
+        UserEnum = 14,
+        UserStruct = 15,
     }
 
-    /// Editor and runtime schema for one inspector-exposed field of a `RilsBehaviour` struct.
+    /// Editor and runtime schema for one serialized field on a `RilsBehaviour` or `#[unity(serializable)]` struct.
     [Serializable]
     public sealed class RilsSerializedFieldSchema
     {
         public int FieldIndex;
         public string Name = string.Empty;
+        public string DisplayName = string.Empty;
         public string RilsType = string.Empty;
         public string InnerTypeName = string.Empty;
-        public RilsSerializedFieldKind Kind = RilsSerializedFieldKind.Unsupported;
+        public RilsSerializedFieldKind Kind;
         public bool IsOption;
-        public bool IsPublic;
-        public bool HasRange;
-        public float RangeMin;
-        public float RangeMax;
+        public bool IsVec;
+        public bool IsRequiredReference;
+        public bool IsHidden;
+        public bool IsReadOnly;
         public string Header = string.Empty;
         public string Tooltip = string.Empty;
+        public bool HasRange;
+        public double RangeMin;
+        public double RangeMax;
+        public float Space;
+        public bool Multiline;
+        public bool TextArea;
 
-        /// Non-`Option` `UnityEngine.Object` references cannot be left empty in the Inspector.
-        public bool IsRequiredReference =>
-            Kind == RilsSerializedFieldKind.UnityObject && !IsOption;
+        public bool IsUnsignedInteger =>
+            InnerTypeName is "u8" or "u16" or "u32" or "u64" or "usize";
 
-        public static void ClassifyType(
-            string rilsType,
-            out bool isOption,
-            out string innerTypeName,
-            out RilsSerializedFieldKind kind)
-        {
-            string trimmed = (rilsType ?? string.Empty).Trim();
-            isOption = false;
-            innerTypeName = trimmed;
+        public bool IsNumeric =>
+            Kind is RilsSerializedFieldKind.Int
+                or RilsSerializedFieldKind.Long
+                or RilsSerializedFieldKind.Float
+                or RilsSerializedFieldKind.Double;
 
-            if (trimmed.StartsWith("Option<", StringComparison.Ordinal) && trimmed.EndsWith(">", StringComparison.Ordinal))
-            {
-                isOption = true;
-                innerTypeName = trimmed.Substring(7, trimmed.Length - 8).Trim();
-            }
-            else if (trimmed.StartsWith("core::option::Option<", StringComparison.Ordinal) &&
-                     trimmed.EndsWith(">", StringComparison.Ordinal))
-            {
-                isOption = true;
-                innerTypeName = trimmed.Substring(21, trimmed.Length - 22).Trim();
-            }
+        public Type? ResolveUnityObjectType() =>
+            Kind == RilsSerializedFieldKind.UnityObject
+                ? RilsUnityTypeResolver.ResolveUnityObjectType(InnerTypeName)
+                : null;
 
-            kind = ClassifyInnerType(innerTypeName);
-        }
-
-        public static RilsSerializedFieldKind ClassifyInnerType(string innerType)
+        public static RilsSerializedFieldKind ClassifyLeafType(
+            string innerType,
+            Func<string, bool>? isSerializableStruct = null,
+            Func<string, bool>? isUserEnum = null)
         {
             switch (innerType)
             {
@@ -119,12 +115,57 @@ namespace Rils.Unity
                     {
                         return RilsSerializedFieldKind.UnityObject;
                     }
+                    if (isSerializableStruct != null && isSerializableStruct(innerType))
+                    {
+                        return RilsSerializedFieldKind.UserStruct;
+                    }
+                    if (isUserEnum != null && isUserEnum(innerType))
+                    {
+                        return RilsSerializedFieldKind.UserEnum;
+                    }
                     return RilsSerializedFieldKind.Unsupported;
             }
         }
     }
 
+    /// Flat serializable schema for a nested `#[unity(serializable)]` struct referenced by an entry.
+    [Serializable]
+    public sealed class RilsSerializedStructSchema
+    {
+        public string TypeName = string.Empty;
+        public string ShortName = string.Empty;
+        public bool HasDefault;
+        public bool SkipAll;
+        public RilsSerializedFieldSchema[] Fields = Array.Empty<RilsSerializedFieldSchema>();
+    }
+
+    /// Flat serializable schema for a user-defined unit `enum` referenced by an entry.
+    [Serializable]
+    public sealed class RilsSerializedEnumSchema
+    {
+        public string TypeName = string.Empty;
+        public string ShortName = string.Empty;
+        public string[] VariantNames = Array.Empty<string>();
+        public bool[] VariantIsUnit = Array.Empty<bool>();
+
+        public bool IsAllUnit
+        {
+            get
+            {
+                if (VariantNames == null || VariantNames.Length == 0) return false;
+                if (VariantIsUnit == null || VariantIsUnit.Length != VariantNames.Length) return true;
+                for (int i = 0; i < VariantIsUnit.Length; i++)
+                {
+                    if (!VariantIsUnit[i]) return false;
+                }
+                return true;
+            }
+        }
+    }
+
     /// Serialized field override stored on a `RilsBehaviour` component (Scene/Prefab safe).
+    /// `Name` stores a flat dot/bracket path such as `"speed"`, `"weapon.max_ammo"`,
+    /// `"waypoints.$len"`, `"waypoints[0]"`, or `"backup_weapons[1].mode"`.
     [Serializable]
     public sealed class RilsSerializedFieldValue
     {
@@ -139,44 +180,65 @@ namespace Rils.Unity
         public Color ColorValue = Color.white;
         public Quaternion QuaternionValue = Quaternion.identity;
         public UnityEngine.Object? ObjectValue;
+        public int EnumVariantIndex;
+        public int VecLength;
 
-        public RilsValue ToRilsValue(
+        public RilsValue ToRilsLeafValue(
             RilsSerializedFieldSchema schema,
             RilsUnityRuntime runtime,
-            out bool isOptionNone)
+            out RilsFieldPathValueKind valueKind,
+            out uint enumVariant)
         {
+            enumVariant = 0;
+
             if (schema.IsOption)
             {
                 if (schema.Kind == RilsSerializedFieldKind.UnityObject)
                 {
                     if (ObjectValue == null)
                     {
-                        isOptionNone = true;
+                        valueKind = RilsFieldPathValueKind.OptionNone;
                         return RilsValue.Unit;
                     }
-                    isOptionNone = false;
+                    valueKind = RilsFieldPathValueKind.OptionSome;
                     return RilsValue.From(runtime.AcquireObjectHandle(ObjectValue));
                 }
 
                 if (IsOptionNone)
                 {
-                    isOptionNone = true;
+                    valueKind = RilsFieldPathValueKind.OptionNone;
                     return RilsValue.Unit;
                 }
+
+                if (schema.Kind == RilsSerializedFieldKind.UserEnum)
+                {
+                    valueKind = RilsFieldPathValueKind.OptionSomeEnum;
+                    enumVariant = EnumVariantIndex < 0 ? 0U : (uint)EnumVariantIndex;
+                    return RilsValue.Unit;
+                }
+
+                valueKind = RilsFieldPathValueKind.OptionSome;
+                return ConvertNonOptionValue(schema, runtime);
             }
 
-            isOptionNone = false;
-            return ConvertNonNullValue(schema, runtime);
+            if (schema.Kind == RilsSerializedFieldKind.UserEnum)
+            {
+                valueKind = RilsFieldPathValueKind.EnumVariant;
+                enumVariant = EnumVariantIndex < 0 ? 0U : (uint)EnumVariantIndex;
+                return RilsValue.Unit;
+            }
+
+            valueKind = RilsFieldPathValueKind.Value;
+            return ConvertNonOptionValue(schema, runtime);
         }
 
-        private RilsValue ConvertNonNullValue(RilsSerializedFieldSchema schema, RilsUnityRuntime runtime)
+        private RilsValue ConvertNonOptionValue(RilsSerializedFieldSchema schema, RilsUnityRuntime runtime)
         {
             switch (schema.Kind)
             {
                 case RilsSerializedFieldKind.Bool:
                     return RilsValue.From(BoolValue);
                 case RilsSerializedFieldKind.Int:
-                    return ConvertInteger(schema.InnerTypeName, LongValue);
                 case RilsSerializedFieldKind.Long:
                     return ConvertInteger(schema.InnerTypeName, LongValue);
                 case RilsSerializedFieldKind.Float:
@@ -255,20 +317,36 @@ namespace Rils.Unity
             _ => RilsValue.From((int)Math.Clamp(value, int.MinValue, int.MaxValue)),
         };
 
-        public static bool TryPopulateFromRilsValue(
+        public static bool TryPopulateFromPathResult(
             RilsSerializedFieldSchema schema,
+            RilsFieldPathValueKind valueKind,
+            uint enumVariant,
+            int vecLen,
             RilsValue value,
-            bool isOptionNone,
             UnityObjectHandleTable handles,
             RilsSerializedFieldValue target)
         {
-            target.IsOptionNone = isOptionNone;
-            if (isOptionNone)
+            if (valueKind == RilsFieldPathValueKind.VecLen)
             {
+                target.VecLength = vecLen;
+                target.IsOptionNone = false;
+                return true;
+            }
+
+            if (valueKind == RilsFieldPathValueKind.OptionNone)
+            {
+                target.IsOptionNone = true;
                 if (schema.Kind == RilsSerializedFieldKind.UnityObject)
                 {
                     target.ObjectValue = null;
                 }
+                return true;
+            }
+
+            target.IsOptionNone = false;
+            if (valueKind is RilsFieldPathValueKind.EnumVariant or RilsFieldPathValueKind.OptionSomeEnum)
+            {
+                target.EnumVariantIndex = unchecked((int)enumVariant);
                 return true;
             }
 
@@ -366,7 +444,6 @@ namespace Rils.Unity
 
         private static Type? ResolveUncached(string rilsTypeName)
         {
-            // Fast path for the most common Unity object types.
             switch (rilsTypeName)
             {
                 case "GameObject":
@@ -375,30 +452,18 @@ namespace Rils.Unity
                 case "Transform":
                 case "unity_engine::Transform":
                     return typeof(Transform);
-                case "RectTransform":
-                case "unity_engine::RectTransform":
-                    return typeof(RectTransform);
                 case "Component":
                 case "unity_engine::Component":
                     return typeof(Component);
-                case "Material":
-                case "unity_engine::Material":
-                    return typeof(Material);
-                case "Mesh":
-                case "unity_engine::Mesh":
-                    return typeof(Mesh);
-                case "Texture":
-                case "unity_engine::Texture":
-                    return typeof(Texture);
-                case "Texture2D":
-                case "unity_engine::Texture2D":
-                    return typeof(Texture2D);
-                case "Sprite":
-                case "unity_engine::Sprite":
-                    return typeof(Sprite);
-                case "Shader":
-                case "unity_engine::Shader":
-                    return typeof(Shader);
+                case "MonoBehaviour":
+                case "unity_engine::MonoBehaviour":
+                    return typeof(MonoBehaviour);
+                case "Behaviour":
+                case "unity_engine::Behaviour":
+                    return typeof(Behaviour);
+                case "Object":
+                case "unity_engine::Object":
+                    return typeof(UnityEngine.Object);
                 case "Camera":
                 case "unity_engine::Camera":
                     return typeof(Camera);
@@ -411,32 +476,84 @@ namespace Rils.Unity
                 case "MeshRenderer":
                 case "unity_engine::MeshRenderer":
                     return typeof(MeshRenderer);
+                case "Material":
+                case "unity_engine::Material":
+                    return typeof(Material);
+                case "Texture":
+                case "unity_engine::Texture":
+                    return typeof(Texture);
+                case "Texture2D":
+                case "unity_engine::Texture2D":
+                    return typeof(Texture2D);
+                case "Sprite":
+                case "unity_engine::Sprite":
+                    return typeof(Sprite);
+                case "AudioClip":
+                case "unity_engine::AudioClip":
+                    return typeof(AudioClip);
+                case "AudioSource":
+                case "unity_engine::AudioSource":
+                    return typeof(AudioSource);
+                case "Shader":
+                case "unity_engine::Shader":
+                    return typeof(Shader);
+                case "Mesh":
+                case "unity_engine::Mesh":
+                    return typeof(Mesh);
                 case "ScriptableObject":
                 case "unity_engine::ScriptableObject":
                     return typeof(ScriptableObject);
-                case "Object":
-                case "unity_engine::Object":
-                    return typeof(UnityEngine.Object);
+                case "TextAsset":
+                case "unity_engine::TextAsset":
+                    return typeof(TextAsset);
+                case "Animator":
+                case "unity_engine::Animator":
+                    return typeof(Animator);
             }
 
-            // General fallback for any `unity_engine::...::TypeName` (e.g. Rigidbody, Collider, AudioClip, etc.).
-            if (rilsTypeName.StartsWith("unity_engine::", StringComparison.Ordinal))
+            string shortName = rilsTypeName;
+            int sep = rilsTypeName.LastIndexOf("::", StringComparison.Ordinal);
+            if (sep >= 0 && sep + 2 < rilsTypeName.Length)
             {
-                string[] parts = rilsTypeName.Split(new[] { "::" }, StringSplitOptions.None);
-                string typeName = parts[parts.Length - 1];
-                var ns = new StringBuilder("UnityEngine");
-                for (int i = 1; i < parts.Length - 1; i++)
+                shortName = rilsTypeName.Substring(sep + 2);
+            }
+
+            string unityQualified = rilsTypeName.Contains("::", StringComparison.Ordinal)
+                ? ToPascalNamespace(rilsTypeName)
+                : "UnityEngine." + shortName;
+
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type? exact = assembly.GetType(unityQualified, throwOnError: false);
+                if (exact != null && typeof(UnityEngine.Object).IsAssignableFrom(exact))
                 {
-                    ns.Append('.');
-                    ns.Append(SnakeToPascal(parts[i]));
+                    return exact;
                 }
-                string fullName = ns + "." + typeName;
-                foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            }
+
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string asmName = assembly.GetName().Name ?? string.Empty;
+                if (!asmName.StartsWith("UnityEngine", StringComparison.Ordinal))
                 {
-                    Type? t = asm.GetType(fullName, throwOnError: false);
-                    if (t != null && typeof(UnityEngine.Object).IsAssignableFrom(t))
+                    continue;
+                }
+                Type[] types;
+                try
+                {
+                    types = assembly.GetExportedTypes();
+                }
+                catch
+                {
+                    continue;
+                }
+                for (int i = 0; i < types.Length; i++)
+                {
+                    Type candidate = types[i];
+                    if (string.Equals(candidate.Name, shortName, StringComparison.Ordinal)
+                        && typeof(UnityEngine.Object).IsAssignableFrom(candidate))
                     {
-                        return t;
+                        return candidate;
                     }
                 }
             }
@@ -444,21 +561,27 @@ namespace Rils.Unity
             return null;
         }
 
-        private static string SnakeToPascal(string value)
+        private static string ToPascalNamespace(string rilsPath)
         {
-            var sb = new StringBuilder(value.Length);
-            bool upperNext = true;
-            foreach (char ch in value)
+            string[] parts = rilsPath.Split(new[] { "::" }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length - 1; i++)
             {
-                if (ch == '_')
+                if (parts[i] == "unity_engine")
                 {
-                    upperNext = true;
+                    parts[i] = "UnityEngine";
                     continue;
                 }
-                sb.Append(upperNext ? char.ToUpperInvariant(ch) : ch);
-                upperNext = false;
+                string[] words = parts[i].Split('_');
+                for (int w = 0; w < words.Length; w++)
+                {
+                    if (words[w].Length > 0)
+                    {
+                        words[w] = char.ToUpperInvariant(words[w][0]) + words[w].Substring(1);
+                    }
+                }
+                parts[i] = string.Concat(words);
             }
-            return sb.ToString();
+            return string.Join(".", parts);
         }
     }
 }

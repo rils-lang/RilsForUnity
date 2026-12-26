@@ -44,6 +44,12 @@ namespace Rils.Unity
         [SerializeField, HideInInspector]
         private RilsSerializedFieldSchema[] _serializedFields = Array.Empty<RilsSerializedFieldSchema>();
 
+        [SerializeField, HideInInspector]
+        private RilsSerializedStructSchema[] _nestedStructs = Array.Empty<RilsSerializedStructSchema>();
+
+        [SerializeField, HideInInspector]
+        private RilsSerializedEnumSchema[] _nestedEnums = Array.Empty<RilsSerializedEnumSchema>();
+
         public RilsProjectAsset? Project => _project;
 
         public RilsScriptAsset Script => _script != null
@@ -78,6 +84,58 @@ namespace Rils.Unity
 
         public IReadOnlyList<RilsSerializedFieldSchema> SerializedFields => _serializedFields;
 
+        public IReadOnlyList<RilsSerializedStructSchema> NestedStructs => _nestedStructs;
+
+        public IReadOnlyList<RilsSerializedEnumSchema> NestedEnums => _nestedEnums;
+
+        public RilsSerializedStructSchema? FindNestedStruct(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName) || _nestedStructs == null) return null;
+            for (int i = 0; i < _nestedStructs.Length; i++)
+            {
+                if (string.Equals(_nestedStructs[i].TypeName, typeName, StringComparison.Ordinal))
+                {
+                    return _nestedStructs[i];
+                }
+            }
+            string shortName = ShortTypeName(typeName);
+            for (int i = 0; i < _nestedStructs.Length; i++)
+            {
+                if (string.Equals(_nestedStructs[i].ShortName, shortName, StringComparison.Ordinal))
+                {
+                    return _nestedStructs[i];
+                }
+            }
+            return null;
+        }
+
+        public RilsSerializedEnumSchema? FindNestedEnum(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName) || _nestedEnums == null) return null;
+            for (int i = 0; i < _nestedEnums.Length; i++)
+            {
+                if (string.Equals(_nestedEnums[i].TypeName, typeName, StringComparison.Ordinal))
+                {
+                    return _nestedEnums[i];
+                }
+            }
+            string shortName = ShortTypeName(typeName);
+            for (int i = 0; i < _nestedEnums.Length; i++)
+            {
+                if (string.Equals(_nestedEnums[i].ShortName, shortName, StringComparison.Ordinal))
+                {
+                    return _nestedEnums[i];
+                }
+            }
+            return null;
+        }
+
+        private static string ShortTypeName(string typeName)
+        {
+            int idx = typeName.LastIndexOf("::", StringComparison.Ordinal);
+            return idx >= 0 && idx + 2 < typeName.Length ? typeName.Substring(idx + 2) : typeName;
+        }
+
         public byte[] GetBytecode() => RilsUnityRuntime.LoadBytecode(this);
 
         public byte[] GetHostManifest() => RilsUnityRuntime.LoadSharedHostManifest();
@@ -87,7 +145,9 @@ namespace Rils.Unity
             string entryId,
             RilsLifecycleFlags lifecycleFlags,
             IReadOnlyList<RilsLibraryAsset>? libraries = null,
-            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null)
+            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null,
+            IReadOnlyList<RilsSerializedStructSchema>? nestedStructs = null,
+            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null)
         {
             _project = null;
             _script = script != null ? script : throw new ArgumentNullException(nameof(script));
@@ -99,6 +159,12 @@ namespace Rils.Unity
             _serializedFields = serializedFields != null
                 ? serializedFields.ToArray()
                 : Array.Empty<RilsSerializedFieldSchema>();
+            _nestedStructs = nestedStructs != null
+                ? nestedStructs.ToArray()
+                : Array.Empty<RilsSerializedStructSchema>();
+            _nestedEnums = nestedEnums != null
+                ? nestedEnums.ToArray()
+                : Array.Empty<RilsSerializedEnumSchema>();
         }
 
         internal void Initialize(
@@ -106,7 +172,9 @@ namespace Rils.Unity
             string entryId,
             RilsLifecycleFlags lifecycleFlags,
             IReadOnlyList<RilsLibraryAsset>? libraries = null,
-            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null)
+            IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null,
+            IReadOnlyList<RilsSerializedStructSchema>? nestedStructs = null,
+            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null)
         {
             _project = project != null ? project : throw new ArgumentNullException(nameof(project));
             _script = null;
@@ -118,6 +186,12 @@ namespace Rils.Unity
             _serializedFields = serializedFields != null
                 ? serializedFields.ToArray()
                 : Array.Empty<RilsSerializedFieldSchema>();
+            _nestedStructs = nestedStructs != null
+                ? nestedStructs.ToArray()
+                : Array.Empty<RilsSerializedStructSchema>();
+            _nestedEnums = nestedEnums != null
+                ? nestedEnums.ToArray()
+                : Array.Empty<RilsSerializedEnumSchema>();
         }
     }
 }

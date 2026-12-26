@@ -1,14 +1,25 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using Rils.CSharp;
 using UnityEditor;
 using UnityEngine;
 
 namespace Rils.Unity.Editor
 {
+    /// Custom Unity Inspector for `RilsBehaviour` supporting serde-style `#[unity(...)]`
+    /// attributes (`serialize`, `skip`, `hide`, `read_only`, `rename`, `header`, `tooltip`,
+    /// `range` on all integer/float types, `space`, `multiline`, `text_area`), nested
+    /// `#[unity(serializable)]` structs, user `enum` popups, `Vec<T>` lists, `Option<T>`,
+    /// non-nullable reference validation, and live PlayMode read/write.
     [CustomEditor(typeof(RilsBehaviour))]
     internal sealed class RilsBehaviourEditor : UnityEditor.Editor
     {
+        private const int MaxInspectorDepth = 8;
+
+        private static readonly Dictionary<string, bool> Foldouts =
+            new Dictionary<string, bool>(StringComparer.Ordinal);
+
         private SerializedProperty? _entryProp;
         private SerializedProperty? _disableOnErrorProp;
 
@@ -22,8 +33,8 @@ namespace Rils.Unity.Editor
         {
             serializedObject.Update();
 
-            if (_entryProp != null) EditorGUILayout.PropertyField(_entryProp);
-            if (_disableOnErrorProp != null) EditorGUILayout.PropertyField(_disableOnErrorProp);
+            EditorGUILayout.PropertyField(_entryProp, new GUIContent("Rils Entry"));
+            EditorGUILayout.PropertyField(_disableOnErrorProp, new GUIContent("Disable On Error"));
 
             serializedObject.ApplyModifiedProperties();
 
@@ -31,182 +42,536 @@ namespace Rils.Unity.Editor
             RilsEntryAsset? entry = behaviour.Entry;
             if (entry == null)
             {
+                EditorGUILayout.HelpBox("Assign a RilsEntryAsset to configure fields and run this behaviour.", MessageType.Info);
                 return;
             }
 
-            IReadOnlyList<RilsSerializedFieldSchema> fields = entry.SerializedFields;
-            if (fields == null || fields.Count == 0)
+            IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
+            if (schemas == null || schemas.Count == 0)
             {
                 return;
             }
 
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Rils Serialized Fields", EditorStyles.boldLabel);
-
+            EditorGUILayout.Space(6f);
             bool isLive = Application.isPlaying && behaviour.HasLiveState;
-            var liveSnapshot = new RilsSerializedFieldValue();
-            int missingRequiredCount = 0;
+            var missingRequiredPaths = new List<string>();
+            var segPrefix = new List<RilsPathSegment>(4);
 
-            for (int i = 0; i < fields.Count; i++)
+            DrawStructFields(
+                behaviour,
+                entry,
+                schemas,
+                keyPrefix: string.Empty,
+                segPrefix,
+                isLive,
+                missingRequiredPaths,
+                depth: 0);
+
+            if (missingRequiredPaths.Count > 0)
             {
-                RilsSerializedFieldSchema schema = fields[i];
-                if (!string.IsNullOrEmpty(schema.Header))
-                {
-                    EditorGUILayout.Space(4);
-                    EditorGUILayout.LabelField(schema.Header, EditorStyles.boldLabel);
-                }
-
-                if (schema.Kind == RilsSerializedFieldKind.Unsupported)
-                {
-                    using (new EditorGUI.DisabledScope(true))
-                    {
-                        EditorGUILayout.TextField(
-                            new GUIContent(ObjectNames.NicifyVariableName(schema.Name), schema.Tooltip),
-                            $"Unsupported ({schema.RilsType})");
-                    }
-                    continue;
-                }
-
-                RilsSerializedFieldValue? stored = behaviour.FindSerializedField(schema.Name);
-                RilsSerializedFieldValue current;
-                if (isLive && behaviour.TryReadLiveField(schema, liveSnapshot))
-                {
-                    current = liveSnapshot;
-                }
-                else if (stored != null && stored.HasOverride)
-                {
-                    current = stored;
-                }
-                else
-                {
-                    current = CreateDefaultDisplayValue(schema);
-                }
-
-                bool isOverridden = stored != null && stored.HasOverride;
-                bool isMissingRequired = schema.IsRequiredReference && current.ObjectValue == null;
-                if (isMissingRequired)
-                {
-                    missingRequiredCount++;
-                }
-
-                string labelText = ObjectNames.NicifyVariableName(schema.Name);
-                if (schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject)
-                {
-                    labelText += " (Optional)";
-                }
-                else if (!isLive && !isOverridden && !schema.IsRequiredReference)
-                {
-                    labelText += " (default)";
-                }
-                var label = new GUIContent(labelText, schema.Tooltip);
-
-                Color prevBg = GUI.backgroundColor;
-                if (isMissingRequired)
-                {
-                    GUI.backgroundColor = new Color(1f, 0.55f, 0.55f, 1f);
-                }
-
-                EditorGUI.BeginChangeCheck();
-                RilsSerializedFieldValue edited = CloneValue(current);
-                edited.Name = schema.Name;
-
-                EditorGUILayout.BeginHorizontal();
-                DrawFieldControl(schema, label, edited);
-                if (!isLive && isOverridden && !schema.IsRequiredReference)
-                {
-                    if (GUILayout.Button(new GUIContent("↺", "Reset to Rils Default"), GUILayout.Width(24)))
-                    {
-                        Undo.RecordObject(behaviour, "Reset Rils Field");
-                        behaviour.ClearSerializedFieldOverride(schema.Name);
-                        EditorUtility.SetDirty(behaviour);
-                        EditorGUILayout.EndHorizontal();
-                        GUI.backgroundColor = prevBg;
-                        continue;
-                    }
-                }
-                EditorGUILayout.EndHorizontal();
-
-                GUI.backgroundColor = prevBg;
-
-                if (EditorGUI.EndChangeCheck())
-                {
-                    edited.HasOverride = true;
-                    if (isLive)
-                    {
-                        behaviour.TryWriteLiveField(schema, edited);
-                    }
-                    else
-                    {
-                        Undo.RecordObject(behaviour, $"Edit Rils Field {schema.Name}");
-                        behaviour.SetSerializedFieldOverride(edited);
-                        EditorUtility.SetDirty(behaviour);
-                    }
-                }
-
-                if (isMissingRequired)
-                {
-                    string shortType = ShortTypeName(schema.InnerTypeName);
-                    EditorGUILayout.HelpBox(
-                        $"Required field '{schema.Name}' ({shortType}) cannot be empty. " +
-                        $"Assign a {shortType} or change the Rils type to Option<{shortType}>.",
-                        MessageType.Error);
-                }
+                EditorGUILayout.Space(4f);
+                string preview = missingRequiredPaths.Count <= 4
+                    ? string.Join(", ", missingRequiredPaths)
+                    : string.Join(", ", missingRequiredPaths.GetRange(0, 4)) + $" (+{missingRequiredPaths.Count - 4} more)";
+                EditorGUILayout.HelpBox(
+                    $"Missing {missingRequiredPaths.Count} required reference field(s): {preview}.\n" +
+                    "Non-Option Unity object fields cannot be left empty. Assign a reference or wrap the type in Option<...>.",
+                    MessageType.Error);
             }
 
             if (isLive)
             {
+                // Repaint continuously in PlayMode so live / #[unity(read_only)] fields reflect real-time VM state.
                 Repaint();
-            }
-            else if (missingRequiredCount > 0)
-            {
-                EditorGUILayout.Space(2);
-                EditorGUILayout.HelpBox(
-                    $"{missingRequiredCount} required Rils reference field(s) must be assigned before Play Mode.",
-                    MessageType.Warning);
             }
         }
 
-        private static void DrawFieldControl(
-            RilsSerializedFieldSchema schema,
-            GUIContent label,
-            RilsSerializedFieldValue value)
+        private void DrawStructFields(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            IReadOnlyList<RilsSerializedFieldSchema> schemas,
+            string keyPrefix,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            int depth)
         {
-            if (schema.Kind == RilsSerializedFieldKind.UnityObject)
+            if (depth > MaxInspectorDepth)
             {
-                Type objType = RilsUnityTypeResolver.ResolveUnityObjectType(schema.InnerTypeName)
-                    ?? typeof(UnityEngine.Object);
-                UnityEngine.Object? picked = EditorGUILayout.ObjectField(
-                    label,
-                    value.ObjectValue,
-                    objType,
-                    allowSceneObjects: true);
-                value.ObjectValue = picked;
-                value.IsOptionNone = picked == null;
+                EditorGUILayout.HelpBox("Maximum serialized struct nesting depth reached.", MessageType.Warning);
                 return;
             }
 
-            if (schema.IsOption)
+            for (int i = 0; i < schemas.Count; i++)
             {
-                bool hasValue = !value.IsOptionNone;
-                bool nextHasValue = EditorGUILayout.ToggleLeft(
-                    label,
-                    hasValue,
-                    GUILayout.Width(EditorGUIUtility.labelWidth));
-                value.IsOptionNone = !nextHasValue;
-                using (new EditorGUI.DisabledScope(!nextHasValue))
+                RilsSerializedFieldSchema schema = schemas[i];
+                if (schema.IsHidden)
                 {
-                    DrawScalarOrInlineControl(schema, GUIContent.none, value);
+                    // Still validate required references even if hidden.
+                    ValidateHiddenRequired(behaviour, entry, schema, keyPrefix, missingRequiredPaths, depth);
+                    continue;
+                }
+
+                if (schema.Space > 0f)
+                {
+                    EditorGUILayout.Space(schema.Space);
+                }
+
+                if (!string.IsNullOrEmpty(schema.Header))
+                {
+                    EditorGUILayout.Space(4f);
+                    EditorGUILayout.LabelField(schema.Header, EditorStyles.boldLabel);
+                }
+
+                string fieldKey = string.IsNullOrEmpty(keyPrefix)
+                    ? schema.Name
+                    : keyPrefix + "." + schema.Name;
+
+                string labelText = !string.IsNullOrEmpty(schema.DisplayName)
+                    ? schema.DisplayName
+                    : ObjectNames.NicifyVariableName(schema.Name);
+                var label = new GUIContent(labelText, schema.Tooltip);
+
+                segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
+                try
+                {
+                    if (schema.Kind == RilsSerializedFieldKind.Unsupported)
+                    {
+                        using (new EditorGUI.DisabledScope(true))
+                        {
+                            EditorGUILayout.TextField(
+                                label,
+                                $"({schema.RilsType} — mark struct #[unity(serializable)] or #[unity(skip)])");
+                        }
+                        continue;
+                    }
+
+                    if (schema.IsVec)
+                    {
+                        DrawVecField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
+                        continue;
+                    }
+
+                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+                    {
+                        DrawNestedStructField(behaviour, entry, schema, fieldKey, label, segPrefix, isLive, missingRequiredPaths, depth);
+                        continue;
+                    }
+
+                    DrawLeafField(
+                        behaviour,
+                        entry,
+                        schema,
+                        fieldKey,
+                        label,
+                        segPrefix,
+                        isLive,
+                        missingRequiredPaths,
+                        isVecElement: false);
+                }
+                finally
+                {
+                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                }
+            }
+        }
+
+        private void ValidateHiddenRequired(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string keyPrefix,
+            List<string> missingRequiredPaths,
+            int depth)
+        {
+            if (depth > MaxInspectorDepth) return;
+            string fieldKey = string.IsNullOrEmpty(keyPrefix) ? schema.Name : keyPrefix + "." + schema.Name;
+            if (schema.IsRequiredReference)
+            {
+                RilsSerializedFieldValue? stored = behaviour.FindSerializedField(fieldKey);
+                if (stored == null || stored.ObjectValue == null)
+                {
+                    missingRequiredPaths.Add(fieldKey);
+                }
+            }
+            else if (!schema.IsVec && schema.Kind == RilsSerializedFieldKind.UserStruct)
+            {
+                RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
+                if (nested?.Fields != null)
+                {
+                    for (int i = 0; i < nested.Fields.Length; i++)
+                    {
+                        ValidateHiddenRequired(behaviour, entry, nested.Fields[i], fieldKey, missingRequiredPaths, depth + 1);
+                    }
+                }
+            }
+        }
+
+        private void DrawNestedStructField(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            GUIContent label,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            int depth)
+        {
+            RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
+            if (nested == null)
+            {
+                using (new EditorGUI.DisabledScope(true))
+                {
+                    EditorGUILayout.TextField(label, $"({schema.RilsType} — struct schema missing)");
                 }
                 return;
             }
 
-            value.IsOptionNone = false;
-            DrawScalarOrInlineControl(schema, label, value);
+            string foldoutKey = behaviour.GetInstanceID() + ":" + fieldKey;
+            bool expanded = GetFoldout(foldoutKey, defaultValue: depth == 0);
+            expanded = EditorGUILayout.Foldout(expanded, label, toggleOnLabelClick: true);
+            Foldouts[foldoutKey] = expanded;
+
+            if (expanded)
+            {
+                EditorGUI.indentLevel++;
+                using (new EditorGUI.DisabledScope(schema.IsReadOnly))
+                {
+                    DrawStructFields(
+                        behaviour,
+                        entry,
+                        nested.Fields,
+                        fieldKey,
+                        segPrefix,
+                        isLive,
+                        missingRequiredPaths,
+                        depth + 1);
+                }
+                EditorGUI.indentLevel--;
+            }
+            else
+            {
+                // Still validate required references inside collapsed structs.
+                for (int i = 0; i < nested.Fields.Length; i++)
+                {
+                    ValidateHiddenRequired(behaviour, entry, nested.Fields[i], fieldKey, missingRequiredPaths, depth + 1);
+                }
+            }
         }
 
-        private static void DrawScalarOrInlineControl(
+        private void DrawVecField(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
             RilsSerializedFieldSchema schema,
+            string fieldKey,
             GUIContent label,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            int depth)
+        {
+            string lenKey = fieldKey + ".$len";
+            RilsSerializedFieldValue? storedLen = behaviour.FindSerializedField(lenKey);
+            RilsPathSegment[] vecSegs = segPrefix.ToArray();
+
+            int currentLen;
+            if (isLive && behaviour.TryReadLiveVecLength(vecSegs, out int liveLen))
+            {
+                currentLen = liveLen;
+            }
+            else
+            {
+                currentLen = storedLen != null && storedLen.HasOverride ? Math.Max(0, storedLen.VecLength) : 0;
+            }
+
+            string foldoutKey = behaviour.GetInstanceID() + ":" + fieldKey;
+            bool expanded = GetFoldout(foldoutKey, defaultValue: false);
+
+            EditorGUILayout.BeginHorizontal();
+            expanded = EditorGUILayout.Foldout(
+                expanded,
+                new GUIContent($"{label.text} ({currentLen})", label.tooltip),
+                toggleOnLabelClick: true);
+            Foldouts[foldoutKey] = expanded;
+
+            int nextLen = currentLen;
+            using (new EditorGUI.DisabledScope(schema.IsReadOnly))
+            {
+                EditorGUI.BeginChangeCheck();
+                int typedLen = EditorGUILayout.DelayedIntField(currentLen, GUILayout.Width(48f));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    nextLen = Math.Max(0, Math.Min(typedLen, 1024));
+                }
+                if (GUILayout.Button("+", EditorStyles.miniButtonLeft, GUILayout.Width(22f)))
+                {
+                    nextLen = Math.Min(currentLen + 1, 1024);
+                    Foldouts[foldoutKey] = true;
+                    expanded = true;
+                }
+                using (new EditorGUI.DisabledScope(currentLen <= 0))
+                {
+                    if (GUILayout.Button("-", EditorStyles.miniButtonRight, GUILayout.Width(22f)))
+                    {
+                        nextLen = Math.Max(0, currentLen - 1);
+                    }
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+
+            if (nextLen != currentLen && !schema.IsReadOnly)
+            {
+                if (isLive)
+                {
+                    behaviour.TryResizeLiveVec(vecSegs, nextLen);
+                }
+                else
+                {
+                    Undo.RecordObject(behaviour, $"Resize Rils Vec '{fieldKey}'");
+                    behaviour.SetSerializedFieldOverride(new RilsSerializedFieldValue
+                    {
+                        Name = lenKey,
+                        HasOverride = true,
+                        VecLength = nextLen,
+                    });
+                    EditorUtility.SetDirty(behaviour);
+                }
+                currentLen = nextLen;
+            }
+
+            if (!expanded)
+            {
+                // Validate required references in collapsed Vec<GameObject> / Vec<Struct>.
+                if (!isLive && !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject)
+                {
+                    for (int elem = 0; elem < currentLen; elem++)
+                    {
+                        string elemKey = fieldKey + "[" + elem + "]";
+                        RilsSerializedFieldValue? storedElem = behaviour.FindSerializedField(elemKey);
+                        if (storedElem == null || storedElem.ObjectValue == null)
+                        {
+                            missingRequiredPaths.Add(elemKey);
+                        }
+                    }
+                }
+                return;
+            }
+
+            EditorGUI.indentLevel++;
+            using (new EditorGUI.DisabledScope(schema.IsReadOnly))
+            {
+                RilsSerializedStructSchema? elemStruct = schema.Kind == RilsSerializedFieldKind.UserStruct
+                    ? entry.FindNestedStruct(schema.InnerTypeName)
+                    : null;
+
+                for (int elem = 0; elem < currentLen; elem++)
+                {
+                    string elemKey = fieldKey + "[" + elem + "]";
+                    var elemLabel = new GUIContent($"Element {elem}");
+                    segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
+                    try
+                    {
+                        if (schema.Kind == RilsSerializedFieldKind.UserStruct && elemStruct != null)
+                        {
+                            string elemFoldoutKey = behaviour.GetInstanceID() + ":" + elemKey;
+                            bool elemExpanded = GetFoldout(elemFoldoutKey, defaultValue: true);
+                            elemExpanded = EditorGUILayout.Foldout(elemExpanded, elemLabel, toggleOnLabelClick: true);
+                            Foldouts[elemFoldoutKey] = elemExpanded;
+                            if (elemExpanded)
+                            {
+                                EditorGUI.indentLevel++;
+                                DrawStructFields(
+                                    behaviour,
+                                    entry,
+                                    elemStruct.Fields,
+                                    elemKey,
+                                    segPrefix,
+                                    isLive,
+                                    missingRequiredPaths,
+                                    depth + 1);
+                                EditorGUI.indentLevel--;
+                            }
+                        }
+                        else
+                        {
+                            DrawLeafField(
+                                behaviour,
+                                entry,
+                                schema,
+                                elemKey,
+                                elemLabel,
+                                segPrefix,
+                                isLive,
+                                missingRequiredPaths,
+                                isVecElement: true);
+                        }
+                    }
+                    finally
+                    {
+                        segPrefix.RemoveAt(segPrefix.Count - 1);
+                    }
+                }
+            }
+            EditorGUI.indentLevel--;
+        }
+
+        private void DrawLeafField(
+            RilsBehaviour behaviour,
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            GUIContent label,
+            List<RilsPathSegment> segPrefix,
+            bool isLive,
+            List<string> missingRequiredPaths,
+            bool isVecElement)
+        {
+            RilsSerializedFieldValue? stored = behaviour.FindSerializedField(fieldKey);
+            RilsPathSegment[] path = segPrefix.ToArray();
+            RilsSerializedFieldValue working;
+
+            if (isLive)
+            {
+                working = CreateDefaultDisplayValue(schema, fieldKey);
+                if (!behaviour.TryReadLivePath(path, schema, working))
+                {
+                    working = stored != null ? CloneValue(stored) : CreateDefaultDisplayValue(schema, fieldKey);
+                }
+            }
+            else
+            {
+                working = stored != null ? CloneValue(stored) : CreateDefaultDisplayValue(schema, fieldKey);
+            }
+
+            bool isRequiredRef = !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject;
+            bool isMissingRequired = isRequiredRef && working.ObjectValue == null;
+            if (isMissingRequired)
+            {
+                missingRequiredPaths.Add(fieldKey);
+            }
+
+            bool changed = false;
+            bool resetRequested = false;
+
+            using (new EditorGUI.DisabledScope(schema.IsReadOnly))
+            {
+                if (schema.Kind == RilsSerializedFieldKind.UnityObject)
+                {
+                    Type objectType = schema.ResolveUnityObjectType() ?? typeof(UnityEngine.Object);
+                    Color prevBg = GUI.backgroundColor;
+                    if (isMissingRequired)
+                    {
+                        GUI.backgroundColor = new Color(1f, 0.45f, 0.45f, 1f);
+                    }
+
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUI.BeginChangeCheck();
+                    string suffix = schema.IsOption ? " (Optional)" : " *";
+                    var objLabel = new GUIContent(label.text + suffix, label.tooltip);
+                    UnityEngine.Object? picked = EditorGUILayout.ObjectField(
+                        objLabel,
+                        working.ObjectValue,
+                        objectType,
+                        allowSceneObjects: true);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        working.ObjectValue = picked;
+                        working.IsOptionNone = picked == null;
+                        working.HasOverride = true;
+                        changed = true;
+                    }
+                    EditorGUILayout.EndHorizontal();
+                    GUI.backgroundColor = prevBg;
+                }
+                else if (schema.IsOption)
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUI.BeginChangeCheck();
+                    bool hasValue = EditorGUILayout.ToggleLeft(
+                        new GUIContent(label.text, label.tooltip),
+                        !working.IsOptionNone,
+                        GUILayout.Width(EditorGUIUtility.labelWidth));
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        working.IsOptionNone = !hasValue;
+                        working.HasOverride = true;
+                        changed = true;
+                    }
+
+                    using (new EditorGUI.DisabledScope(working.IsOptionNone))
+                    {
+                        EditorGUI.BeginChangeCheck();
+                        DrawNonObjectValueControl(GUIContent.none, schema, entry, working);
+                        if (EditorGUI.EndChangeCheck())
+                        {
+                            working.IsOptionNone = false;
+                            working.HasOverride = true;
+                            changed = true;
+                        }
+                    }
+
+                    if (!isLive && !isVecElement && stored != null && stored.HasOverride)
+                    {
+                        if (GUILayout.Button(new GUIContent("R", "Reset to Rils Default"), GUILayout.Width(22f)))
+                        {
+                            resetRequested = true;
+                        }
+                    }
+                    EditorGUILayout.EndHorizontal();
+                }
+                else
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUI.BeginChangeCheck();
+                    DrawNonObjectValueControl(label, schema, entry, working);
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        working.HasOverride = true;
+                        working.IsOptionNone = false;
+                        changed = true;
+                    }
+
+                    if (!isLive && !isVecElement && stored != null && stored.HasOverride)
+                    {
+                        if (GUILayout.Button(new GUIContent("R", "Reset to Rils Default"), GUILayout.Width(22f)))
+                        {
+                            resetRequested = true;
+                        }
+                    }
+                    EditorGUILayout.EndHorizontal();
+                }
+            }
+
+            if (schema.IsReadOnly) return;
+
+            if (resetRequested && !isLive)
+            {
+                Undo.RecordObject(behaviour, $"Reset Rils field '{fieldKey}'");
+                behaviour.ClearSerializedFieldOverride(fieldKey);
+                EditorUtility.SetDirty(behaviour);
+                return;
+            }
+
+            if (!changed) return;
+
+            if (isLive)
+            {
+                behaviour.TryWriteLivePath(path, schema, working);
+            }
+            else
+            {
+                Undo.RecordObject(behaviour, $"Edit Rils field '{fieldKey}'");
+                working.Name = fieldKey;
+                behaviour.SetSerializedFieldOverride(working);
+                EditorUtility.SetDirty(behaviour);
+            }
+        }
+
+        private static void DrawNonObjectValueControl(
+            GUIContent label,
+            RilsSerializedFieldSchema schema,
+            RilsEntryAsset entry,
             RilsSerializedFieldValue value)
         {
             switch (schema.Kind)
@@ -215,30 +580,74 @@ namespace Rils.Unity.Editor
                     value.BoolValue = EditorGUILayout.Toggle(label, value.BoolValue);
                     break;
                 case RilsSerializedFieldKind.Int:
+                {
+                    GetIntegerTypeBounds(schema.InnerTypeName, out double typeMin, out double typeMax);
                     if (schema.HasRange)
                     {
-                        value.LongValue = EditorGUILayout.IntSlider(
-                            label,
-                            (int)value.LongValue,
-                            Mathf.RoundToInt(schema.RangeMin),
-                            Mathf.RoundToInt(schema.RangeMax));
+                        int min = (int)Math.Ceiling(Math.Max(typeMin, Math.Min(schema.RangeMin, schema.RangeMax)));
+                        int max = (int)Math.Floor(Math.Min(typeMax, Math.Max(schema.RangeMin, schema.RangeMax)));
+                        if (max < min) max = min;
+                        int clamped = (int)Math.Clamp(value.LongValue, min, max);
+                        value.LongValue = EditorGUILayout.IntSlider(label, clamped, min, max);
                     }
                     else
                     {
-                        value.LongValue = EditorGUILayout.IntField(label, (int)value.LongValue);
+                        int raw = EditorGUILayout.IntField(label, (int)Math.Clamp(value.LongValue, int.MinValue, int.MaxValue));
+                        value.LongValue = (long)Math.Clamp((double)raw, typeMin, typeMax);
                     }
                     break;
+                }
                 case RilsSerializedFieldKind.Long:
-                    value.LongValue = EditorGUILayout.LongField(label, value.LongValue);
+                {
+                    GetIntegerTypeBounds(schema.InnerTypeName, out double typeMin, out double typeMax);
+                    if (schema.HasRange)
+                    {
+                        double lo = Math.Max(typeMin, Math.Min(schema.RangeMin, schema.RangeMax));
+                        double hi = Math.Min(typeMax, Math.Max(schema.RangeMin, schema.RangeMax));
+                        if (hi < lo) hi = lo;
+
+                        if (lo >= int.MinValue && hi <= int.MaxValue)
+                        {
+                            int min = (int)Math.Ceiling(lo);
+                            int max = (int)Math.Floor(hi);
+                            if (max < min) max = min;
+                            int clamped = (int)Math.Clamp(value.LongValue, min, max);
+                            value.LongValue = EditorGUILayout.IntSlider(label, clamped, min, max);
+                        }
+                        else
+                        {
+                            long minL = (long)Math.Max(long.MinValue, lo);
+                            long maxL = (long)Math.Min(long.MaxValue, hi);
+                            long clamped = Math.Clamp(value.LongValue, minL, maxL);
+                            EditorGUILayout.BeginHorizontal();
+                            if (label != GUIContent.none && !string.IsNullOrEmpty(label.text))
+                            {
+                                EditorGUILayout.PrefixLabel(label);
+                            }
+                            float sliderF = GUILayout.HorizontalSlider((float)clamped, (float)minL, (float)maxL);
+                            long sliderL = Math.Clamp((long)Math.Round(sliderF), minL, maxL);
+                            long typed = EditorGUILayout.LongField(sliderL, GUILayout.Width(72f));
+                            value.LongValue = Math.Clamp(typed, minL, maxL);
+                            EditorGUILayout.EndHorizontal();
+                        }
+                    }
+                    else
+                    {
+                        long typed = EditorGUILayout.LongField(label, value.LongValue);
+                        value.LongValue = schema.IsUnsignedInteger && typed < 0 ? 0L : typed;
+                    }
                     break;
+                }
                 case RilsSerializedFieldKind.Float:
                     if (schema.HasRange)
                     {
+                        float min = (float)Math.Min(schema.RangeMin, schema.RangeMax);
+                        float max = (float)Math.Max(schema.RangeMin, schema.RangeMax);
                         value.DoubleValue = EditorGUILayout.Slider(
                             label,
-                            (float)value.DoubleValue,
-                            schema.RangeMin,
-                            schema.RangeMax);
+                            Mathf.Clamp((float)value.DoubleValue, min, max),
+                            min,
+                            max);
                     }
                     else
                     {
@@ -246,10 +655,41 @@ namespace Rils.Unity.Editor
                     }
                     break;
                 case RilsSerializedFieldKind.Double:
-                    value.DoubleValue = EditorGUILayout.DoubleField(label, value.DoubleValue);
+                    if (schema.HasRange)
+                    {
+                        float min = (float)Math.Min(schema.RangeMin, schema.RangeMax);
+                        float max = (float)Math.Max(schema.RangeMin, schema.RangeMax);
+                        value.DoubleValue = EditorGUILayout.Slider(
+                            label,
+                            Mathf.Clamp((float)value.DoubleValue, min, max),
+                            min,
+                            max);
+                    }
+                    else
+                    {
+                        value.DoubleValue = EditorGUILayout.DoubleField(label, value.DoubleValue);
+                    }
                     break;
                 case RilsSerializedFieldKind.String:
-                    value.StringValue = EditorGUILayout.TextField(label, value.StringValue ?? string.Empty);
+                    if (schema.Multiline || schema.TextArea)
+                    {
+                        EditorGUILayout.BeginVertical();
+                        if (label != GUIContent.none && !string.IsNullOrEmpty(label.text))
+                        {
+                            EditorGUILayout.LabelField(label);
+                        }
+                        var areaStyle = new GUIStyle(EditorStyles.textArea) { wordWrap = schema.TextArea };
+                        float minHeight = schema.TextArea ? 54f : 42f;
+                        value.StringValue = EditorGUILayout.TextArea(
+                            value.StringValue ?? string.Empty,
+                            areaStyle,
+                            GUILayout.MinHeight(minHeight));
+                        EditorGUILayout.EndVertical();
+                    }
+                    else
+                    {
+                        value.StringValue = EditorGUILayout.TextField(label, value.StringValue ?? string.Empty);
+                    }
                     break;
                 case RilsSerializedFieldKind.Vector2:
                 {
@@ -275,13 +715,50 @@ namespace Rils.Unity.Editor
                     value.QuaternionValue = Quaternion.Euler(euler);
                     break;
                 }
+                case RilsSerializedFieldKind.UserEnum:
+                {
+                    RilsSerializedEnumSchema? enumSchema = entry.FindNestedEnum(schema.InnerTypeName);
+                    if (enumSchema != null && enumSchema.VariantNames.Length > 0)
+                    {
+                        int idx = Math.Clamp(value.EnumVariantIndex, 0, enumSchema.VariantNames.Length - 1);
+                        value.EnumVariantIndex = EditorGUILayout.Popup(label, idx, enumSchema.VariantNames);
+                    }
+                    else
+                    {
+                        value.EnumVariantIndex = Math.Max(0, EditorGUILayout.IntField(label, value.EnumVariantIndex));
+                    }
+                    break;
+                }
             }
         }
 
-        private static RilsSerializedFieldValue CreateDefaultDisplayValue(RilsSerializedFieldSchema schema) =>
+        private static void GetIntegerTypeBounds(string innerType, out double min, out double max)
+        {
+            switch (innerType)
+            {
+                case "i8": min = sbyte.MinValue; max = sbyte.MaxValue; break;
+                case "i16": min = short.MinValue; max = short.MaxValue; break;
+                case "i32": min = int.MinValue; max = int.MaxValue; break;
+                case "u8": min = 0; max = byte.MaxValue; break;
+                case "u16": min = 0; max = ushort.MaxValue; break;
+                case "u32": min = 0; max = int.MaxValue; break;
+                case "u64":
+                case "usize": min = 0; max = long.MaxValue; break;
+                default: min = long.MinValue; max = long.MaxValue; break;
+            }
+        }
+
+        private static bool GetFoldout(string key, bool defaultValue)
+        {
+            if (Foldouts.TryGetValue(key, out bool current)) return current;
+            Foldouts[key] = defaultValue;
+            return defaultValue;
+        }
+
+        private static RilsSerializedFieldValue CreateDefaultDisplayValue(RilsSerializedFieldSchema schema, string key) =>
             new RilsSerializedFieldValue
             {
-                Name = schema.Name,
+                Name = key,
                 HasOverride = false,
                 IsOptionNone = schema.IsOption,
                 ColorValue = Color.white,
@@ -302,12 +779,8 @@ namespace Rils.Unity.Editor
                 ColorValue = src.ColorValue,
                 QuaternionValue = src.QuaternionValue,
                 ObjectValue = src.ObjectValue,
+                EnumVariantIndex = src.EnumVariantIndex,
+                VecLength = src.VecLength,
             };
-
-        private static string ShortTypeName(string typeName)
-        {
-            int idx = typeName.LastIndexOf("::", StringComparison.Ordinal);
-            return idx >= 0 && idx + 2 < typeName.Length ? typeName.Substring(idx + 2) : typeName;
-        }
     }
 }

@@ -1044,6 +1044,69 @@ namespace Rils.CSharp
             }
         }
 
+        /// Creates a persistent struct value for `targetType` with nested path overrides
+        /// (supporting nested structs, unit enums, `Option<T>`, and `Vec<T>`).
+        public unsafe RilsScriptValue CreateValueWithPathOverrides(
+            string targetType,
+            IReadOnlyList<RilsFieldPathOverride> overrides)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            if (overrides == null) throw new ArgumentNullException(nameof(overrides));
+            EnsureUsable();
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            int count = overrides.Count;
+            var nativeOverrides = new NativeFieldPathOverride[count];
+            var pins = new GCHandle[count];
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    RilsFieldPathOverride ov = overrides[i];
+                    RilsPathSegment[] segments = ov.Segments ?? Array.Empty<RilsPathSegment>();
+                    RilsPathSegment* segPtr = null;
+                    if (segments.Length > 0)
+                    {
+                        pins[i] = GCHandle.Alloc(segments, GCHandleType.Pinned);
+                        segPtr = (RilsPathSegment*)pins[i].AddrOfPinnedObject();
+                    }
+                    nativeOverrides[i] = new NativeFieldPathOverride
+                    {
+                        Segments = segPtr,
+                        SegmentCount = new UIntPtr(checked((uint)segments.Length)),
+                        ValueKind = ov.ValueKind,
+                        EnumVariant = ov.EnumVariant,
+                        VecLen = new UIntPtr(checked((uint)ov.VecLen)),
+                        Value = ov.ValueKind == RilsFieldPathValueKind.Value || ov.ValueKind == RilsFieldPathValueKind.OptionSome
+                            ? ov.Value.ToNative()
+                            : default,
+                    };
+                }
+
+                fixed (byte* targetPointer = targetBytes)
+                fixed (NativeFieldPathOverride* overridePointer = nativeOverrides)
+                {
+                    NativeInterop.Check(NativeMethods.ScriptValueCreateWithPathOverrides(
+                        _module.Runtime.Handle,
+                        _handle,
+                        NativeInterop.Slice(targetPointer, targetBytes.Length),
+                        count == 0 ? null : overridePointer,
+                        new UIntPtr(checked((uint)count)),
+                        out ulong valueHandle));
+                    var value = new RilsScriptValue(this, valueHandle);
+                    _scriptValues.Add(value);
+                    return value;
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < pins.Length; i++)
+                {
+                    if (pins[i].IsAllocated) pins[i].Free();
+                }
+            }
+        }
+
         public unsafe RilsValue Call(string functionName, params RilsValue[] arguments)
         {
             if (functionName == null) throw new ArgumentNullException(nameof(functionName));
@@ -1232,6 +1295,48 @@ namespace Rils.CSharp
             new RilsFieldOverride(fieldIndex, false, value);
     }
 
+    /// Nested path initialization entry passed to `RilsInstance.CreateValueWithPathOverrides`.
+    public readonly struct RilsFieldPathOverride
+    {
+        public RilsPathSegment[] Segments { get; }
+        public RilsFieldPathValueKind ValueKind { get; }
+        public uint EnumVariant { get; }
+        public int VecLen { get; }
+        public RilsValue Value { get; }
+
+        public RilsFieldPathOverride(
+            RilsPathSegment[] segments,
+            RilsFieldPathValueKind valueKind,
+            uint enumVariant = 0,
+            int vecLen = 0,
+            RilsValue value = default)
+        {
+            Segments = segments ?? throw new ArgumentNullException(nameof(segments));
+            ValueKind = valueKind;
+            EnumVariant = enumVariant;
+            VecLen = vecLen;
+            Value = value;
+        }
+
+        public static RilsFieldPathOverride Leaf(RilsPathSegment[] segments, RilsValue value) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.Value, value: value);
+
+        public static RilsFieldPathOverride OptionNone(RilsPathSegment[] segments) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.OptionNone);
+
+        public static RilsFieldPathOverride OptionSome(RilsPathSegment[] segments, RilsValue value) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.OptionSome, value: value);
+
+        public static RilsFieldPathOverride Enum(RilsPathSegment[] segments, uint variantIndex) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.EnumVariant, enumVariant: variantIndex);
+
+        public static RilsFieldPathOverride OptionSomeEnum(RilsPathSegment[] segments, uint variantIndex) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.OptionSomeEnum, enumVariant: variantIndex);
+
+        public static RilsFieldPathOverride VecLength(RilsPathSegment[] segments, int length) =>
+            new RilsFieldPathOverride(segments, RilsFieldPathValueKind.VecLen, vecLen: length);
+    }
+
     public sealed class RilsScriptValue : IDisposable
     {
         private readonly RilsInstance _instance;
@@ -1275,6 +1380,59 @@ namespace Rils.CSharp
                 fieldIndex,
                 isOptionNone ? 1U : 0U,
                 isOptionNone ? default : value.ToNative()));
+        }
+
+        /// Reads a nested field, enum variant, `Option<T>`, or `Vec<T>` length at `segments`.
+        public unsafe RilsValue GetPath(
+            ReadOnlySpan<RilsPathSegment> segments,
+            out RilsFieldPathValueKind valueKind,
+            out uint enumVariant,
+            out int vecLen)
+        {
+            EnsureUsable();
+            fixed (RilsPathSegment* segPtr = segments)
+            {
+                NativeInterop.Check(NativeMethods.ScriptValueGetPath(
+                    _instance.Module.Runtime.Handle,
+                    _instance.Handle,
+                    _handle,
+                    segments.Length == 0 ? null : segPtr,
+                    new UIntPtr(checked((uint)segments.Length)),
+                    out valueKind,
+                    out enumVariant,
+                    out UIntPtr nativeVecLen,
+                    out NativeValue nativeVal));
+                vecLen = checked((int)nativeVecLen.ToUInt64());
+                return valueKind == RilsFieldPathValueKind.Value || valueKind == RilsFieldPathValueKind.OptionSome
+                    ? RilsValue.FromNative(nativeVal)
+                    : RilsValue.Unit;
+            }
+        }
+
+        /// Writes a nested field, enum variant, `Option<T>`, or resizes a `Vec<T>` at `segments`.
+        public unsafe void SetPath(
+            ReadOnlySpan<RilsPathSegment> segments,
+            RilsFieldPathValueKind valueKind,
+            uint enumVariant = 0,
+            int vecLen = 0,
+            RilsValue value = default)
+        {
+            EnsureUsable();
+            fixed (RilsPathSegment* segPtr = segments)
+            {
+                NativeInterop.Check(NativeMethods.ScriptValueSetPath(
+                    _instance.Module.Runtime.Handle,
+                    _instance.Handle,
+                    _handle,
+                    segments.Length == 0 ? null : segPtr,
+                    new UIntPtr(checked((uint)segments.Length)),
+                    valueKind,
+                    enumVariant,
+                    new UIntPtr(checked((uint)vecLen)),
+                    valueKind == RilsFieldPathValueKind.Value || valueKind == RilsFieldPathValueKind.OptionSome
+                        ? value.ToNative()
+                        : default));
+            }
         }
 
         /// Zero-GC invocation of a pre-resolved trait method with 0 arguments.

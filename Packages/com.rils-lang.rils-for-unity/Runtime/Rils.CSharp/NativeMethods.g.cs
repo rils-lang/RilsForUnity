@@ -164,6 +164,52 @@ internal struct NativeFieldOverride
     internal NativeValue Value;
 }
 
+public enum RilsPathSegmentKind : uint
+{
+    Field = 0,
+    Index = 1,
+}
+
+public enum RilsFieldPathValueKind : uint
+{
+    Value = 0,
+    OptionNone = 1,
+    OptionSome = 2,
+    EnumVariant = 3,
+    OptionSomeEnum = 4,
+    VecLen = 5,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct RilsPathSegment
+{
+    public readonly RilsPathSegmentKind Kind;
+    public readonly uint Index;
+
+    public RilsPathSegment(RilsPathSegmentKind kind, uint index)
+    {
+        Kind = kind;
+        Index = index;
+    }
+
+    public static RilsPathSegment Field(uint fieldIndex) =>
+        new RilsPathSegment(RilsPathSegmentKind.Field, fieldIndex);
+
+    public static RilsPathSegment Element(uint elementIndex) =>
+        new RilsPathSegment(RilsPathSegmentKind.Index, elementIndex);
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeFieldPathOverride
+{
+    internal RilsPathSegment* Segments;
+    internal UIntPtr SegmentCount;
+    internal RilsFieldPathValueKind ValueKind;
+    internal uint EnumVariant;
+    internal UIntPtr VecLen;
+    internal NativeValue Value;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeHostFunction
 {
@@ -424,6 +470,15 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_set_field")]
     internal static extern int ScriptValueSetField(ulong @runtime, ulong @instance, ulong @value, uint @field_index, uint @is_option_none, NativeValue @field_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_create_with_path_overrides")]
+    internal static extern int ScriptValueCreateWithPathOverrides(ulong @runtime, ulong @instance, NativeSlice @target, NativeFieldPathOverride* @overrides, UIntPtr @override_count, out ulong @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_get_path")]
+    internal static extern int ScriptValueGetPath(ulong @runtime, ulong @instance, ulong @value, RilsPathSegment* @segments, UIntPtr @segment_count, out RilsFieldPathValueKind @out_value_kind, out uint @out_enum_variant, out UIntPtr @out_vec_len, out NativeValue @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_set_path")]
+    internal static extern int ScriptValueSetPath(ulong @runtime, ulong @instance, ulong @value, RilsPathSegment* @segments, UIntPtr @segment_count, RilsFieldPathValueKind @value_kind, uint @enum_variant, UIntPtr @vec_len, NativeValue @field_value);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_trait_method_is_noop")]
     internal static extern int TraitMethodIsNoop(ulong @runtime, ulong @instance, ulong @method, out uint @out_is_noop);

@@ -107,8 +107,31 @@ namespace Rils.Unity
             }
         }
 
-        /// Reads a live field value from the running Rils instance (for PlayMode Inspector / C# interop).
+        /// Reads a live top-level field value from the running Rils instance.
         public bool TryReadLiveField(RilsSerializedFieldSchema schema, RilsSerializedFieldValue target)
+        {
+            if (schema == null) return false;
+            return TryReadLivePath(
+                stackalloc RilsPathSegment[] { RilsPathSegment.Field(checked((uint)schema.FieldIndex)) },
+                schema,
+                target);
+        }
+
+        /// Writes a live top-level field value directly into the running Rils instance.
+        public bool TryWriteLiveField(RilsSerializedFieldSchema schema, RilsSerializedFieldValue value)
+        {
+            if (schema == null) return false;
+            return TryWriteLivePath(
+                stackalloc RilsPathSegment[] { RilsPathSegment.Field(checked((uint)schema.FieldIndex)) },
+                schema,
+                value);
+        }
+
+        /// Reads a live leaf field value at an arbitrary nested struct / Vec element path.
+        public bool TryReadLivePath(
+            ReadOnlySpan<RilsPathSegment> path,
+            RilsSerializedFieldSchema schema,
+            RilsSerializedFieldValue target)
         {
             if (schema == null || target == null || !HasLiveState || _runtime == null || _state == null)
             {
@@ -116,11 +139,13 @@ namespace Rils.Unity
             }
             try
             {
-                RilsValue val = _state.GetField(checked((uint)schema.FieldIndex), out bool isOptionNone);
-                return RilsSerializedFieldValue.TryPopulateFromRilsValue(
+                RilsValue val = _state.GetPath(path, out RilsFieldPathValueKind kind, out uint enumVar, out int vecLen);
+                return RilsSerializedFieldValue.TryPopulateFromPathResult(
                     schema,
+                    kind,
+                    enumVar,
+                    vecLen,
                     val,
-                    isOptionNone,
                     _runtime.Handles,
                     target);
             }
@@ -130,8 +155,11 @@ namespace Rils.Unity
             }
         }
 
-        /// Writes a live field value directly into the running Rils instance (for PlayMode Inspector / C# interop).
-        public bool TryWriteLiveField(RilsSerializedFieldSchema schema, RilsSerializedFieldValue value)
+        /// Writes a live leaf field value at an arbitrary nested struct / Vec element path.
+        public bool TryWriteLivePath(
+            ReadOnlySpan<RilsPathSegment> path,
+            RilsSerializedFieldSchema schema,
+            RilsSerializedFieldValue value)
         {
             if (schema == null || value == null || !HasLiveState || _runtime == null || _state == null)
             {
@@ -143,8 +171,46 @@ namespace Rils.Unity
             }
             try
             {
-                RilsValue rilsVal = value.ToRilsValue(schema, _runtime, out bool isOptionNone);
-                _state.SetField(checked((uint)schema.FieldIndex), isOptionNone, rilsVal);
+                RilsValue rilsVal = value.ToRilsLeafValue(
+                    schema,
+                    _runtime,
+                    out RilsFieldPathValueKind kind,
+                    out uint enumVar);
+                _state.SetPath(path, kind, enumVariant: enumVar, value: rilsVal);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, this);
+                return false;
+            }
+        }
+
+        /// Reads the live element count of a `Vec<T>` at `path`.
+        public bool TryReadLiveVecLength(ReadOnlySpan<RilsPathSegment> path, out int length)
+        {
+            length = 0;
+            if (!HasLiveState || _state == null) return false;
+            try
+            {
+                _state.GetPath(path, out RilsFieldPathValueKind kind, out _, out int vecLen);
+                if (kind != RilsFieldPathValueKind.VecLen) return false;
+                length = vecLen;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// Resizes a live `Vec<T>` at `path` in PlayMode (shrinking drops removed elements; growing default-initializes).
+        public bool TryResizeLiveVec(ReadOnlySpan<RilsPathSegment> path, int newLength)
+        {
+            if (newLength < 0 || !HasLiveState || _state == null) return false;
+            try
+            {
+                _state.SetPath(path, RilsFieldPathValueKind.VecLen, vecLen: newLength);
                 return true;
             }
             catch (Exception exception)
@@ -175,9 +241,9 @@ namespace Rils.Unity
                     instance =>
                     {
                         if (_destroyed || _runtime == null) return;
-                        RilsFieldOverride[] overrides = BuildInitialFieldOverrides(_entry, _runtime);
+                        List<RilsFieldPathOverride> overrides = BuildInitialPathOverrides(_entry, _runtime);
                         _methods = _program.GetOrResolveBehaviourMethods(_entry.EntryId);
-                        _state = instance.CreateValueWithFields(_entry.EntryId, overrides);
+                        _state = instance.CreateValueWithPathOverrides(_entry.EntryId, overrides);
                         _awakeCompleted = true;
 
                         if (_methods.Awake.IsValid)
@@ -322,47 +388,127 @@ namespace Rils.Unity
             }
         }
 
-        private RilsFieldOverride[] BuildInitialFieldOverrides(RilsEntryAsset entry, RilsUnityRuntime runtime)
+        private const int MaxFieldNestingDepth = 8;
+
+        private List<RilsFieldPathOverride> BuildInitialPathOverrides(RilsEntryAsset entry, RilsUnityRuntime runtime)
         {
+            var overrides = new List<RilsFieldPathOverride>();
             IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
             if (schemas == null || schemas.Count == 0)
             {
-                return Array.Empty<RilsFieldOverride>();
+                return overrides;
             }
 
-            List<RilsFieldOverride>? overrides = null;
+            var segments = new List<RilsPathSegment>(4);
+            CollectStructOverrides(entry, runtime, schemas, string.Empty, segments, overrides, 0);
+            return overrides;
+        }
+
+        private void CollectStructOverrides(
+            RilsEntryAsset entry,
+            RilsUnityRuntime runtime,
+            IReadOnlyList<RilsSerializedFieldSchema> schemas,
+            string keyPrefix,
+            List<RilsPathSegment> segPrefix,
+            List<RilsFieldPathOverride> overrides,
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+
             for (int i = 0; i < schemas.Count; i++)
             {
                 RilsSerializedFieldSchema schema = schemas[i];
                 if (schema.Kind == RilsSerializedFieldKind.Unsupported) continue;
 
-                RilsSerializedFieldValue? stored = FindSerializedField(schema.Name);
-                if (schema.IsRequiredReference)
+                string fieldKey = string.IsNullOrEmpty(keyPrefix)
+                    ? schema.Name
+                    : keyPrefix + "." + schema.Name;
+
+                segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
+                try
                 {
-                    if (stored == null || stored.ObjectValue == null)
+                    if (schema.IsVec)
                     {
-                        throw new InvalidOperationException(
-                            $"Required Rils reference field '{entry.EntryId}.{schema.Name}' ({schema.InnerTypeName}) " +
-                            $"is unassigned on GameObject '{name}'. Assign a reference in the Inspector or declare it as Option<...>.");
+                        RilsSerializedFieldValue? lenStored = FindSerializedField(fieldKey + ".$len");
+                        if (lenStored != null && lenStored.HasOverride)
+                        {
+                            int len = Math.Max(0, lenStored.VecLength);
+                            overrides.Add(RilsFieldPathOverride.VecLength(segPrefix.ToArray(), len));
+                            for (int elem = 0; elem < len; elem++)
+                            {
+                                string elemKey = fieldKey + "[" + elem + "]";
+                                segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
+                                try
+                                {
+                                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+                                    {
+                                        RilsSerializedStructSchema? elemStruct = entry.FindNestedStruct(schema.InnerTypeName);
+                                        if (elemStruct != null && elemStruct.Fields != null)
+                                        {
+                                            CollectStructOverrides(entry, runtime, elemStruct.Fields, elemKey, segPrefix, overrides, depth + 1);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        CollectLeafOverride(entry, runtime, schema, elemKey, segPrefix, overrides, isVecElement: true);
+                                    }
+                                }
+                                finally
+                                {
+                                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                                }
+                            }
+                        }
+                        continue;
                     }
-                    overrides ??= new List<RilsFieldOverride>();
-                    RilsValue val = stored.ToRilsValue(schema, runtime, out _);
-                    overrides.Add(new RilsFieldOverride(checked((uint)schema.FieldIndex), val));
-                    continue;
+
+                    if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+                    {
+                        RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
+                        if (nested != null && nested.Fields != null)
+                        {
+                            CollectStructOverrides(entry, runtime, nested.Fields, fieldKey, segPrefix, overrides, depth + 1);
+                        }
+                        continue;
+                    }
+
+                    CollectLeafOverride(entry, runtime, schema, fieldKey, segPrefix, overrides, isVecElement: false);
                 }
+                finally
+                {
+                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                }
+            }
+        }
 
-                if (stored == null || !stored.HasOverride) continue;
-
-                overrides ??= new List<RilsFieldOverride>();
-                RilsValue rilsVal = stored.ToRilsValue(schema, runtime, out bool isNone);
-                overrides.Add(isNone
-                    ? RilsFieldOverride.OptionNone(checked((uint)schema.FieldIndex))
-                    : schema.IsOption
-                        ? RilsFieldOverride.OptionSome(checked((uint)schema.FieldIndex), rilsVal)
-                        : new RilsFieldOverride(checked((uint)schema.FieldIndex), rilsVal));
+        private void CollectLeafOverride(
+            RilsEntryAsset entry,
+            RilsUnityRuntime runtime,
+            RilsSerializedFieldSchema schema,
+            string key,
+            List<RilsPathSegment> segPrefix,
+            List<RilsFieldPathOverride> overrides,
+            bool isVecElement)
+        {
+            RilsSerializedFieldValue? stored = FindSerializedField(key);
+            bool requiredRef = !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject;
+            if (requiredRef)
+            {
+                if (stored == null || stored.ObjectValue == null)
+                {
+                    throw new InvalidOperationException(
+                        $"Required Rils reference field '{entry.EntryId}.{key}' ({schema.InnerTypeName}) " +
+                        $"is unassigned on GameObject '{name}'. Assign a reference in the Inspector or declare it as Option<...>.");
+                }
+                RilsValue val = stored.ToRilsLeafValue(schema, runtime, out RilsFieldPathValueKind kind, out uint enumVar);
+                overrides.Add(new RilsFieldPathOverride(segPrefix.ToArray(), kind, enumVariant: enumVar, value: val));
+                return;
             }
 
-            return overrides != null ? overrides.ToArray() : Array.Empty<RilsFieldOverride>();
+            if (stored == null || !stored.HasOverride) return;
+
+            RilsValue leafVal = stored.ToRilsLeafValue(schema, runtime, out RilsFieldPathValueKind leafKind, out uint leafEnum);
+            overrides.Add(new RilsFieldPathOverride(segPrefix.ToArray(), leafKind, enumVariant: leafEnum, value: leafVal));
         }
 
         private void RegisterActiveTickPhases()

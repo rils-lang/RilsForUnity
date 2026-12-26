@@ -13,7 +13,7 @@ namespace Rils.Unity.Editor
     /// Actual incremental compilation runs in `RilsCrateBuildPipeline` into `Library/RilsBuild/`
     /// (Editor) and `StreamingAssets/RilsBuild/` (Player).
     /// Non-`rils.toml` `.toml` files are passed through as ordinary `TextAsset`s.
-    [ScriptedImporter(5, "toml")]
+    [ScriptedImporter(6, "toml")]
     internal sealed class RilsProjectImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)
@@ -50,7 +50,7 @@ namespace Rils.Unity.Editor
 
                 IReadOnlyList<RilsBehaviourScannedEntry> scannedEntries =
                     entryFullPath != null && File.Exists(entryFullPath)
-                        ? RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(entryFullPath)
+                        ? RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(entryFullPath, fullPath)
                         : Array.Empty<RilsBehaviourScannedEntry>();
 
                 bool hasEntries = scannedEntries.Count > 0;
@@ -83,7 +83,9 @@ namespace Rils.Unity.Editor
                         projectAsset,
                         scanned.EntryId,
                         scanned.LifecycleFlags,
-                        serializedFields: scanned.SerializedFields);
+                        serializedFields: scanned.SerializedFields,
+                        nestedStructs: scanned.NestedStructs,
+                        nestedEnums: scanned.NestedEnums);
                     context.AddObjectToAsset("entry:" + scanned.EntryId, entry);
                 }
             }

@@ -11,7 +11,7 @@ namespace Rils.Unity.Editor
     /// - Files owned by an `Assets/**/rils.toml` crate are imported as metadata-only source assets.
     /// - Standalone `.rils` scripts discover `RilsBehaviour` entries via fast source scanning and
     ///   build incrementally into `Library/RilsBuild/` through `RilsCrateBuildPipeline`.
-    [ScriptedImporter(6, "rils")]
+    [ScriptedImporter(7, "rils")]
     internal sealed class RilsScriptImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext context)
@@ -59,7 +59,9 @@ namespace Rils.Unity.Editor
                         script,
                         scanned.EntryId,
                         scanned.LifecycleFlags,
-                        serializedFields: scanned.SerializedFields);
+                        serializedFields: scanned.SerializedFields,
+                        nestedStructs: scanned.NestedStructs,
+                        nestedEnums: scanned.NestedEnums);
                     context.AddObjectToAsset("entry:" + scanned.EntryId, entry);
                 }
             }

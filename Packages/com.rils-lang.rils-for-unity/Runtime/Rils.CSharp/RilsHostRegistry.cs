@@ -156,6 +156,8 @@ namespace Rils.CSharp
         private readonly RilsRuntime _runtime;
         private readonly Dictionary<ulong, RilsHostFunction> _functions =
             new Dictionary<ulong, RilsHostFunction>();
+        private readonly HashSet<ulong>? _predeclaredFunctionIds;
+        private readonly HashSet<string>? _predeclaredTypeNames;
         private FastDispatchSlot[]? _fastTable;
         private ulong _fastMask;
         // Reusable non-reentrant main-thread argument buffer for zero-GC `FromSpan` host dispatch.
@@ -174,6 +176,58 @@ namespace Rils.CSharp
                 _runtime.Handle,
                 Dispatcher,
                 GCHandle.ToIntPtr(_selfHandle)));
+            (_predeclaredFunctionIds, _predeclaredTypeNames) = ReadPredeclaredManifest(_runtime);
+        }
+
+        private static (HashSet<ulong>?, HashSet<string>?) ReadPredeclaredManifest(RilsRuntime runtime)
+        {
+            ulong handle = runtime.Handle;
+            HashSet<ulong>? functionIds = null;
+            NativeInterop.Check(NativeMethods.RuntimeDeclaredFunctionIdCount(handle, out UIntPtr fnCountNative));
+            int fnCount = checked((int)fnCountNative.ToUInt64());
+            if (fnCount > 0)
+            {
+                var ids = new ulong[fnCount];
+                fixed (ulong* ptr = ids)
+                {
+                    NativeInterop.Check(NativeMethods.RuntimeWriteDeclaredFunctionIds(
+                        handle,
+                        ptr,
+                        new UIntPtr(checked((uint)ids.Length)),
+                        out UIntPtr written));
+                    int count = checked((int)written.ToUInt64());
+                    functionIds = new HashSet<ulong>(count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        functionIds.Add(ids[i]);
+                    }
+                }
+            }
+
+            HashSet<string>? typeNames = null;
+            NativeInterop.Check(NativeMethods.RuntimeDeclaredTypeNamesSize(handle, out UIntPtr typeBytesNative));
+            int typeBytesLen = checked((int)typeBytesNative.ToUInt64());
+            if (typeBytesLen > 0)
+            {
+                var bytes = new byte[typeBytesLen];
+                fixed (byte* ptr = bytes)
+                {
+                    NativeInterop.Check(NativeMethods.RuntimeWriteDeclaredTypeNames(
+                        handle,
+                        ptr,
+                        new UIntPtr(checked((uint)bytes.Length)),
+                        out UIntPtr written));
+                    string joined = Encoding.UTF8.GetString(bytes, 0, checked((int)written.ToUInt64()));
+                    string[] split = joined.Split('\n');
+                    typeNames = new HashSet<string>(split.Length, StringComparer.Ordinal);
+                    for (int i = 0; i < split.Length; i++)
+                    {
+                        if (split[i].Length > 0) typeNames.Add(split[i]);
+                    }
+                }
+            }
+
+            return (functionIds, typeNames);
         }
 
         public void Register(RilsHostFunction function)
@@ -191,15 +245,18 @@ namespace Rils.CSharp
                 throw new NotSupportedException(
                     "Main-thread scheduling is not enabled by the synchronous host bridge yet.");
             }
-            try
+            if (_predeclaredFunctionIds == null || !_predeclaredFunctionIds.Contains(function.FunctionId))
             {
-                RilsHostDeclarationInterop.Register(_runtime, function.Descriptor);
-            }
-            catch (RilsException exception) when (
-                exception.Message.IndexOf("already declared", StringComparison.Ordinal) >= 0)
-            {
-                // The declaration came from a registered manifest fragment;
-                // retain the managed callback for dispatch.
+                try
+                {
+                    RilsHostDeclarationInterop.Register(_runtime, function.Descriptor);
+                }
+                catch (RilsException exception) when (
+                    exception.Message.IndexOf("already declared", StringComparison.Ordinal) >= 0)
+                {
+                    // The declaration came from a registered manifest fragment;
+                    // retain the managed callback for dispatch.
+                }
             }
             _functions.Add(function.FunctionId, function);
         }
@@ -209,6 +266,10 @@ namespace Rils.CSharp
             EnsureOpen();
             if (type == null) throw new ArgumentNullException(nameof(type));
             if (_frozen) throw new InvalidOperationException("The Rils host registry is already frozen.");
+            if (_predeclaredTypeNames != null && _predeclaredTypeNames.Contains(type.Name))
+            {
+                return;
+            }
             RilsHostDeclarationInterop.Register(_runtime, type);
         }
 

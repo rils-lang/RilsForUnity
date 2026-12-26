@@ -192,7 +192,8 @@ namespace Rils.Unity.Editor
         internal static RilsBuildAllSummary BuildAllEntryArtifacts(
             RilsBytecodePruneSetting pruneMode,
             bool logSummary,
-            string? outputRoot = null)
+            string? outputRoot = null,
+            bool stripSymbols = false)
         {
             string targetRoot = outputRoot ?? EditorBuildOutputRoot;
             bool useFingerprintCache = outputRoot == null;
@@ -302,7 +303,8 @@ namespace Rils.Unity.Editor
                     requests[i] = new RilsBatchCompileRequest(
                         dirtyJobs[i].EntryFullPath,
                         dirtyJobs[i].ArtifactKey,
-                        dirtyJobs[i].PruneMode);
+                        dirtyJobs[i].PruneMode,
+                        stripSymbols);
                 }
 
                 RilsBatchCompileResult[] results = RilsEditorCompilerSession.CompileBatch(requests);

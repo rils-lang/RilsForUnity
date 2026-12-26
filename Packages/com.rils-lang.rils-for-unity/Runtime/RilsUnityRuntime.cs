@@ -363,6 +363,7 @@ namespace Rils.Unity
 
         private static RilsUnityRuntime? _current;
         private static bool _hooksRegistered;
+        private static bool _bindingsInstalled;
         private static bool _shuttingDown;
         private static readonly StreamingAssetsRilsArtifactProvider DefaultPlayerProvider =
             new StreamingAssetsRilsArtifactProvider();
@@ -667,6 +668,7 @@ namespace Rils.Unity
         /// installed even when Domain Reload is disabled or invoked from EditMode tools.
         internal static void EnsureBindingsInstalled()
         {
+            if (_bindingsInstalled) return;
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 Type? catalogType = assembly.GetType(
@@ -697,6 +699,7 @@ namespace Rils.Unity
                     }
                 }
             }
+            _bindingsInstalled = true;
         }
     }
 }

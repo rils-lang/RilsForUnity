@@ -405,6 +405,18 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_bind_host_intrinsic")]
     internal static extern int RuntimeBindHostIntrinsic(ulong @runtime, ulong @function_id, uint @intrinsic_id);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_declared_function_id_count")]
+    internal static extern int RuntimeDeclaredFunctionIdCount(ulong @runtime, out UIntPtr @out_count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_write_declared_function_ids")]
+    internal static extern int RuntimeWriteDeclaredFunctionIds(ulong @runtime, ulong* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_declared_type_names_size")]
+    internal static extern int RuntimeDeclaredTypeNamesSize(ulong @runtime, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_write_declared_type_names")]
+    internal static extern int RuntimeWriteDeclaredTypeNames(ulong @runtime, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_string_create")]
     internal static extern int StringCreate(NativeSlice @utf8, out ulong @out_string);
 

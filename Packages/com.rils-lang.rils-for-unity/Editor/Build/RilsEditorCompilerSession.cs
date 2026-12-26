@@ -18,15 +18,18 @@ namespace Rils.Unity.Editor
         internal readonly string EntryFullPath;
         internal readonly string ShardKey;
         internal readonly RilsBytecodePruneSetting PruneSetting;
+        internal readonly bool StripSymbols;
 
         internal RilsBatchCompileRequest(
             string entryFullPath,
             string shardKey,
-            RilsBytecodePruneSetting pruneSetting)
+            RilsBytecodePruneSetting pruneSetting,
+            bool stripSymbols = false)
         {
             EntryFullPath = entryFullPath;
             ShardKey = shardKey;
             PruneSetting = pruneSetting;
+            StripSymbols = stripSymbols;
         }
     }
 
@@ -97,17 +100,20 @@ namespace Rils.Unity.Editor
             internal readonly HostSessionSnapshot Snapshot;
             internal readonly string EntryFullPath;
             internal readonly RilsBytecodePruneSetting PruneSetting;
+            internal readonly bool StripSymbols;
             internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
             internal RilsBatchCompileResult Result;
 
             internal CompileWorkItem(
                 HostSessionSnapshot snapshot,
                 string entryFullPath,
-                RilsBytecodePruneSetting pruneSetting)
+                RilsBytecodePruneSetting pruneSetting,
+                bool stripSymbols)
             {
                 Snapshot = snapshot;
                 EntryFullPath = entryFullPath;
                 PruneSetting = pruneSetting;
+                StripSymbols = stripSymbols;
             }
         }
 
@@ -131,9 +137,10 @@ namespace Rils.Unity.Editor
             internal CompileWorkItem Enqueue(
                 HostSessionSnapshot snapshot,
                 string entryFullPath,
-                RilsBytecodePruneSetting pruneSetting)
+                RilsBytecodePruneSetting pruneSetting,
+                bool stripSymbols = false)
             {
-                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting);
+                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting, stripSymbols);
                 _queue.Add(item);
                 return item;
             }
@@ -179,7 +186,9 @@ namespace Rils.Unity.Editor
                                 behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
                                 if (item.PruneSetting == RilsBytecodePruneSetting.None)
                                 {
-                                    bytecode = module.GetBytecode();
+                                    bytecode = item.StripSymbols
+                                        ? module.GetStrippedBytecode()
+                                        : module.GetBytecode();
                                 }
                                 else
                                 {
@@ -191,7 +200,9 @@ namespace Rils.Unity.Editor
                                                keepExports: null,
                                                keepTraits: BehaviourKeepTraits))
                                     {
-                                        bytecode = pruned.GetBytecode();
+                                        bytecode = item.StripSymbols
+                                            ? pruned.GetStrippedBytecode()
+                                            : pruned.GetBytecode();
                                     }
                                 }
                             }

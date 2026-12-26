@@ -1,4 +1,0 @@
-pub fn validate_project_static_api() -> bool {
-    project_validation::add(20, 22) == 42 &&
-        project_validation::is_positive(1.0f32)
-}

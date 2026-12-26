@@ -1,7 +1,0 @@
-/// Exercises a real Unity static property whose value crosses the host ABI as
-/// an owned UTF-8 string.
-pub fn validate_unity_string_binding() -> bool {
-    let version = unity_engine::application::unity_version();
-    println!("[Host String] Unity version: {}", version);
-    version != ""
-}

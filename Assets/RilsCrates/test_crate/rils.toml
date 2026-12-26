@@ -1,0 +1,7 @@
+[project]
+name = "test_crate"
+src = ["src"]
+
+[dependencies.rils_for_unity]
+path = "../../../Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
+prelude = true

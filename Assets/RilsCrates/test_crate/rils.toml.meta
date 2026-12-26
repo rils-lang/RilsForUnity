@@ -1,0 +1,13 @@
+fileFormatVersion: 2
+guid: babe34e38ceb47c49a865ae20dfa5ccb
+ScriptedImporter:
+  internalIDToNameTable: []
+  externalObjects: {}
+  serializedVersion: 2
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 
+  script: {fileID: 11500000, guid: d1d7fb27d668a1443a60a17bebda5241, type: 3}
+  _dependencyLinks:
+  - packageName: rils_for_unity
+    guid: 7b046b106980b6f439f06fbca4e0fb69

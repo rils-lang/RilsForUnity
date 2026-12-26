@@ -1,0 +1,71 @@
+use unity_engine::*;
+
+#[unity(serializable)]
+pub struct TestBehaviour {
+    #[unity(header = "Test Behaviour Header")]
+    pub float_value: f32,
+    #[unity(range(0, 100))]
+    pub range_value: usize,
+    pub option_value: Option<f32>,
+    pub go: GameObject,
+    pub option_go: Option<GameObject>,
+
+    _ignore: bool,
+    pub auto_serialize: string,
+    #[unity(skip)]
+    pub ignore_serialized: string,
+    #[unity(hide)]
+    pub hide_but_serialized: string,
+
+    #[unity(
+        header = "Value Header",
+        tooltip = "This is a tooltip for the value field",
+    )]
+    pub value: bool,
+    pub structure: MyStruct,
+    pub enum_value: ComplexEnum,
+
+    #[unity(
+        header = "Collection Header",
+        serialize
+    )]
+    list: Vec<NormalEnum>,
+    #[unity(serialize)]
+    map: HashMap<i32, string>,
+
+    #[unity(header = "Unsupported Header")]
+    pub unsupported: UnsupportedStruct,
+    #[unity(serialize)]
+    unsupported_2: UnsupportedStruct,
+}
+
+#[unity(serializable)]
+pub struct MyStruct {
+    pub pos: Vector3,
+    pub pos2: Vector2,
+    pub selectable: NormalEnum,
+}
+
+#[unity(serializable)]
+pub enum NormalEnum {
+    Variant1,
+    Variant2,
+}
+
+#[unity(serializable)]
+pub enum ComplexEnum {
+    Nothing,
+    SomeValue(i32),
+    TupleValue(i32, f32),
+    StructValue { x: i32, y: f32 },
+}
+
+struct UnsupportedStruct {
+    pub value: i32,
+}
+
+impl RilsBehaviour for TestBehaviour {
+    fn awake(&mut self, go: GameObject) {
+        println!("TestBehaviour awake called on GameObject: {}", go.name());
+    }
+}

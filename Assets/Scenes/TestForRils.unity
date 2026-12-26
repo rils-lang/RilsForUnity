@@ -122,7 +122,7 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
---- !u!1 &755775955
+--- !u!1 &1506237530
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -130,55 +130,9 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 755775957}
-  - component: {fileID: 755775956}
-  m_Layer: 0
-  m_Name: DroneSwarmHost
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &755775956
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 755775955}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 6dcce6a331eb79b43ae525759aa2d3b0, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  _entry: {fileID: -4904810844525242766, guid: f720d547da628db4889ba17900d654cf, type: 3}
-  _disableOnError: 1
---- !u!4 &755775957
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 755775955}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!1 &1537324413
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1537324416}
-  - component: {fileID: 1537324415}
-  - component: {fileID: 1537324414}
+  - component: {fileID: 1506237533}
+  - component: {fileID: 1506237532}
+  - component: {fileID: 1506237531}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -186,21 +140,21 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!81 &1537324414
+--- !u!81 &1506237531
 AudioListener:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1537324413}
+  m_GameObject: {fileID: 1506237530}
   m_Enabled: 1
---- !u!20 &1537324415
+--- !u!20 &1506237532
 Camera:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1537324413}
+  m_GameObject: {fileID: 1506237530}
   m_Enabled: 1
   serializedVersion: 2
   m_ClearFlags: 1
@@ -245,24 +199,188 @@ Camera:
   m_OcclusionCulling: 1
   m_StereoConvergence: 10
   m_StereoSeparation: 0.022
---- !u!4 &1537324416
+--- !u!4 &1506237533
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1537324413}
+  m_GameObject: {fileID: 1506237530}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.13801251, y: 0, z: 0, w: 0.99043053}
-  m_LocalPosition: {x: 0, y: 4.5, z: -9.5}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: -10}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1917909766
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1917909767}
+  - component: {fileID: 1917909768}
+  m_Layer: 0
+  m_Name: GameObject
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1917909767
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1917909766}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1917909768
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1917909766}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6dcce6a331eb79b43ae525759aa2d3b0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  _entry: {fileID: 2965023037096269168, guid: babe34e38ceb47c49a865ae20dfa5ccb, type: 3}
+  _disableOnError: 1
+  _serializedFields:
+  - Name: range_value
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 54
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 0
+  - Name: list.$len
+    HasOverride: 1
+    IsOptionNone: 1
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 3
+  - Name: list[0]
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 1
+    VecLength: 0
+  - Name: auto_serialize
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: sadasdasda
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 0
+  - Name: option_value
+    HasOverride: 1
+    IsOptionNone: 1
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 0
+  - Name: map.$len
+    HasOverride: 1
+    IsOptionNone: 1
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 3
+  - Name: map[2].$k
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 1
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 0
+  - Name: map[1].$k
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 2
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 0
+    VecLength: 0
+  - Name: enum_value
+    HasOverride: 1
+    IsOptionNone: 0
+    BoolValue: 0
+    LongValue: 0
+    DoubleValue: 0
+    StringValue: 
+    VectorValue: {x: 0, y: 0, z: 0, w: 0}
+    ColorValue: {r: 1, g: 1, b: 1, a: 1}
+    QuaternionValue: {x: 0, y: 0, z: 0, w: 1}
+    ObjectValue: {fileID: 0}
+    EnumVariantIndex: 2
+    VecLength: 0
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
-  - {fileID: 1537324416}
-  - {fileID: 755775957}
+  - {fileID: 1506237533}
+  - {fileID: 1917909767}

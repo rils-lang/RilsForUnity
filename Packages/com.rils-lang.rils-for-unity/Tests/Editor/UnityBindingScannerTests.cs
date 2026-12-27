@@ -491,6 +491,17 @@ namespace RilsForUnity.Tests
                         }
                     ", "generated-generic-invalid-cast-bound.rils");
                 });
+
+                Assert.Throws<RilsException>(() =>
+                {
+                    using RilsModule invalidMut = runtime.Compile(@"
+                        use unity_engine::*;
+                        pub fn invalid_mut_receiver(host: GameObject) {
+                            let trans: Transform = host.transform();
+                            trans.set_local_position(Vector3::new(1.0f32, 2.0f32, 3.0f32));
+                        }
+                    ", "generated-host-immutable-receiver.rils");
+                });
             }
             finally
             {

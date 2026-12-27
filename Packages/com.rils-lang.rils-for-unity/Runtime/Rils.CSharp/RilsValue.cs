@@ -450,6 +450,12 @@ namespace Rils.CSharp
             RilsValueTag.HostHandle,
             unchecked((ulong)value.ObjectId),
             (ulong)value.Generation << 32 | value.TypeId);
+
+        public static RilsRawValue NullHandle
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new RilsRawValue(RilsValueTag.HostHandle, 0UL, 0UL);
+        }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static RilsRawValue From(RilsInlineValue value) =>
             new RilsRawValue(RilsValueTag.InlineValue, value.Low, value.High);

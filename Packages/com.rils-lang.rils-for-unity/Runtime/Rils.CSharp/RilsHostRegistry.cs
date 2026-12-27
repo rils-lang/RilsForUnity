@@ -24,7 +24,7 @@ namespace Rils.CSharp
         {
             Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
-            _parameterTags = CreateTags(descriptor.Parameters);
+            _parameterTags = CreateTags(descriptor);
         }
 
         private RilsHostFunction(
@@ -33,7 +33,7 @@ namespace Rils.CSharp
         {
             Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             SpanHandler = spanHandler ?? throw new ArgumentNullException(nameof(spanHandler));
-            _parameterTags = CreateTags(descriptor.Parameters);
+            _parameterTags = CreateTags(descriptor);
         }
 
         private RilsHostFunction(
@@ -42,7 +42,7 @@ namespace Rils.CSharp
         {
             Descriptor = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
             RawHandler = rawHandler ?? throw new ArgumentNullException(nameof(rawHandler));
-            _parameterTags = CreateTags(descriptor.Parameters);
+            _parameterTags = CreateTags(descriptor);
         }
 
         /// Creates a zero-GC host function whose arguments are passed on the stack as `ReadOnlySpan<RilsValue>`.
@@ -75,7 +75,7 @@ namespace Rils.CSharp
                 capability,
                 new RilsHostParameter(returnTag),
                 parameters);
-            _parameterTags = CreateTags(Descriptor.Parameters);
+            _parameterTags = CreateTags(Descriptor);
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
@@ -98,7 +98,7 @@ namespace Rils.CSharp
                 parameters,
                 threadPolicy,
                 receiver);
-            _parameterTags = CreateTags(Descriptor.Parameters);
+            _parameterTags = CreateTags(Descriptor);
             Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
@@ -127,10 +127,13 @@ namespace Rils.CSharp
             return parameters;
         }
 
-        private static RilsValueTag[] CreateTags(IReadOnlyList<RilsHostParameter> parameters)
+        private static RilsValueTag[] CreateTags(RilsHostFunctionDescriptor descriptor)
         {
-            var tags = new RilsValueTag[parameters.Count];
-            for (int index = 0; index < tags.Length; index++) tags[index] = parameters[index].Tag;
+            int regularCount = descriptor.Parameters.Count;
+            int typeParamCount = descriptor.TypeParameters.Count;
+            var tags = new RilsValueTag[regularCount + typeParamCount];
+            for (int index = 0; index < regularCount; index++) tags[index] = descriptor.Parameters[index].Tag;
+            for (int index = 0; index < typeParamCount; index++) tags[regularCount + index] = RilsValueTag.U64;
             return tags;
         }
     }
@@ -753,12 +756,15 @@ namespace Rils.CSharp
         {
             byte[] name = Encoding.UTF8.GetBytes(function.Name);
             byte[] capability = Encoding.UTF8.GetBytes(function.Capability);
-            var logicalTypes = new byte[function.Parameters.Count][];
-            var pins = new GCHandle[function.Parameters.Count];
-            NativeHostParameter* parameters = stackalloc NativeHostParameter[function.Parameters.Count];
+            int paramCount = function.Parameters.Count;
+            int tpCount = function.TypeParameters.Count;
+            var logicalTypes = new byte[paramCount][];
+            var pins = new GCHandle[paramCount + tpCount * 2];
+            NativeHostParameter* parameters = stackalloc NativeHostParameter[Math.Max(paramCount, 1)];
+            NativeHostTypeParameter* typeParameters = stackalloc NativeHostTypeParameter[Math.Max(tpCount, 1)];
             try
             {
-                for (int index = 0; index < function.Parameters.Count; index++)
+                for (int index = 0; index < paramCount; index++)
                 {
                     string? logicalType = function.Parameters[index].LogicalTypeName;
                     logicalTypes[index] = logicalType == null
@@ -777,6 +783,29 @@ namespace Rils.CSharp
                     };
                 }
 
+                for (int index = 0; index < tpCount; index++)
+                {
+                    RilsHostTypeParameter tp = function.TypeParameters[index];
+                    byte[] tpNameBytes = Encoding.UTF8.GetBytes(tp.Name);
+                    byte[] tpBaseBytes = tp.BaseTypeName == null
+                        ? Array.Empty<byte>()
+                        : Encoding.UTF8.GetBytes(tp.BaseTypeName);
+                    int pinSlot = paramCount + index * 2;
+                    pins[pinSlot] = GCHandle.Alloc(tpNameBytes, GCHandleType.Pinned);
+                    byte* tpNamePtr = (byte*)pins[pinSlot].AddrOfPinnedObject();
+                    byte* tpBasePtr = null;
+                    if (tpBaseBytes.Length != 0)
+                    {
+                        pins[pinSlot + 1] = GCHandle.Alloc(tpBaseBytes, GCHandleType.Pinned);
+                        tpBasePtr = (byte*)pins[pinSlot + 1].AddrOfPinnedObject();
+                    }
+                    typeParameters[index] = new NativeHostTypeParameter
+                    {
+                        Name = NativeInterop.Slice(tpNamePtr, tpNameBytes.Length),
+                        BaseType = NativeInterop.Slice(tpBasePtr, tpBaseBytes.Length),
+                    };
+                }
+
                 byte[] returnLogicalType = function.ReturnParameter.LogicalTypeName == null
                     ? Array.Empty<byte>()
                     : Encoding.UTF8.GetBytes(function.ReturnParameter.LogicalTypeName);
@@ -785,24 +814,50 @@ namespace Rils.CSharp
                 fixed (byte* capabilityPointer = capability)
                 fixed (byte* returnLogicalPointer = returnLogicalType)
                 {
-                    var native = new NativeHostFunctionV2
+                    if (tpCount > 0)
                     {
-                        FunctionId = function.FunctionId,
-                        Name = NativeInterop.Slice(namePointer, name.Length),
-                        Capability = NativeInterop.Slice(capabilityPointer, capability.Length),
-                        Parameters = parameters,
-                        ParameterCount = new UIntPtr(checked((uint)function.Parameters.Count)),
-                        ReturnParameter = new NativeHostParameter
+                        var nativeV3 = new NativeHostFunctionV3
                         {
-                            LogicalType = NativeInterop.Slice(returnLogicalPointer, returnLogicalType.Length),
-                            TransportTag = function.ReturnParameter.Tag,
-                        },
-                        Receiver = (uint)function.Receiver,
-                    };
-                    NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV2(
-                        runtime.Handle,
-                        &native,
-                        new UIntPtr(1)));
+                            FunctionId = function.FunctionId,
+                            Name = NativeInterop.Slice(namePointer, name.Length),
+                            Capability = NativeInterop.Slice(capabilityPointer, capability.Length),
+                            TypeParameters = typeParameters,
+                            TypeParameterCount = new UIntPtr(checked((uint)tpCount)),
+                            Parameters = paramCount == 0 ? null : parameters,
+                            ParameterCount = new UIntPtr(checked((uint)paramCount)),
+                            ReturnParameter = new NativeHostParameter
+                            {
+                                LogicalType = NativeInterop.Slice(returnLogicalPointer, returnLogicalType.Length),
+                                TransportTag = function.ReturnParameter.Tag,
+                            },
+                            Receiver = (uint)function.Receiver,
+                        };
+                        NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV3(
+                            runtime.Handle,
+                            &nativeV3,
+                            new UIntPtr(1)));
+                    }
+                    else
+                    {
+                        var native = new NativeHostFunctionV2
+                        {
+                            FunctionId = function.FunctionId,
+                            Name = NativeInterop.Slice(namePointer, name.Length),
+                            Capability = NativeInterop.Slice(capabilityPointer, capability.Length),
+                            Parameters = paramCount == 0 ? null : parameters,
+                            ParameterCount = new UIntPtr(checked((uint)paramCount)),
+                            ReturnParameter = new NativeHostParameter
+                            {
+                                LogicalType = NativeInterop.Slice(returnLogicalPointer, returnLogicalType.Length),
+                                TransportTag = function.ReturnParameter.Tag,
+                            },
+                            Receiver = (uint)function.Receiver,
+                        };
+                        NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV2(
+                            runtime.Handle,
+                            &native,
+                            new UIntPtr(1)));
+                    }
                 }
             }
             finally

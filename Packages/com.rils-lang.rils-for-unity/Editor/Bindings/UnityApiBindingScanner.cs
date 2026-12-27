@@ -54,6 +54,19 @@ namespace Rils.Unity.Editor
                 }
             }
 
+            foreach (Assembly assembly in scannedAssemblies)
+            {
+                string assemblyName = assembly.GetName().Name;
+                foreach (Type type in ExportedTypes(assembly).OrderBy(TypeIdentity, StringComparer.Ordinal))
+                {
+                    if (!supportedTypes.TryGetValue(type, out UnityBindingTypeReport? owner)) continue;
+                    if (owner.transport == "HostHandle" && !string.IsNullOrEmpty(owner.baseRilsType))
+                    {
+                        owner.baseRilsType = ResolveNearestSupportedBaseType(type, supportedTypes);
+                    }
+                }
+            }
+
             var candidates = new List<UnityBindingMember>();
             foreach (Assembly assembly in scannedAssemblies)
             {
@@ -71,6 +84,37 @@ namespace Rils.Unity.Editor
             IReadOnlyList<UnityBindingMember> members = ResolveOverloads(candidates, report);
             SortReport(report);
             return new UnityBindingScan(report, supportedTypes, members);
+        }
+
+        internal static int CountSupportedTypes(Assembly assembly)
+        {
+            if (assembly == null) return 0;
+            string assemblyName = assembly.GetName().Name ?? string.Empty;
+            int count = 0;
+            foreach (Type type in ExportedTypes(assembly))
+            {
+                if (TryDescribeType(assemblyName, type, out _, out _))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static string ResolveNearestSupportedBaseType(
+            Type type,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> supportedTypes)
+        {
+            Type? current = type.BaseType;
+            while (current != null && typeof(UnityObject).IsAssignableFrom(current))
+            {
+                if (supportedTypes.TryGetValue(current, out UnityBindingTypeReport? ancestor))
+                {
+                    return ancestor.rilsType;
+                }
+                current = current.BaseType;
+            }
+            return string.Empty;
         }
 
         private static IEnumerable<Type> ExportedTypes(Assembly assembly)
@@ -464,6 +508,11 @@ namespace Rils.Unity.Editor
             string identity = MemberIdentity(method);
             if (method.ContainsGenericParameters)
             {
+                if (method is MethodInfo genericMethod &&
+                    TryAddGenericCallable(assembly, genericMethod, identity, rilsName, types, candidates))
+                {
+                    return;
+                }
                 report.skippedMembers.Add(Skip(assembly, identity, "generic callables are not supported"));
                 return;
             }
@@ -501,6 +550,142 @@ namespace Rils.Unity.Editor
                 method is ConstructorInfo ? UnityBindingAccessor.Constructor : UnityBindingAccessor.Method,
                 types[method.DeclaringType!]));
         }
+
+        private static bool TryAddGenericCallable(
+            string assembly,
+            MethodInfo method,
+            string identity,
+            string rilsName,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            List<UnityBindingMember> candidates)
+        {
+            if (!method.IsGenericMethodDefinition) return false;
+            Type[] genericArgs = method.GetGenericArguments();
+            if (genericArgs.Length != 1) return false;
+            Type tp = genericArgs[0];
+            if (method.ReturnType != tp) return false;
+
+            ParameterInfo[] parameters = method.GetParameters();
+            foreach (ParameterInfo parameter in parameters)
+            {
+                if (parameter.ParameterType.IsByRef || parameter.IsOut || parameter.IsRetval)
+                    return false;
+                if (parameter.ParameterType == typeof(string) || parameter.ParameterType.IsEnum)
+                    return false;
+                if (!IsTransportable(parameter.ParameterType, types, allowVoid: false, out _))
+                    return false;
+            }
+
+            if (!TryFindCompanionTypeMethod(method, parameters, out MethodInfo? companion, out int typeArgIndex))
+                return false;
+
+            Type? baseConstraint = ResolveGenericHostBaseType(tp, companion!, types);
+            if (baseConstraint == null || !types.TryGetValue(baseConstraint, out UnityBindingTypeReport? baseReport) ||
+                baseReport.transport != "HostHandle")
+            {
+                return false;
+            }
+
+            bool returnOptional = IsOptionalGenericLookup(method.Name);
+            string tpName = string.IsNullOrWhiteSpace(tp.Name) ? "T" : tp.Name;
+            var mappedParameters = new List<string>();
+            if (!method.IsStatic)
+                mappedParameters.Add(RilsTypeName(method.DeclaringType!));
+            mappedParameters.AddRange(parameters.Select(p => RilsTransportType(p.ParameterType, types)));
+            string mappedReturn = returnOptional ? $"Option<{tpName}>" : tpName;
+
+            candidates.Add(new UnityBindingMember(
+                new UnityBindingMemberReport
+                {
+                    assembly = assembly,
+                    managedMember = identity,
+                    rilsMember = rilsName,
+                    genericTypeParamName = tpName,
+                    genericTypeParamBase = baseReport.rilsType,
+                    mappedParameters = string.Join(",", mappedParameters),
+                    mappedReturn = mappedReturn,
+                },
+                method,
+                UnityBindingAccessor.Method,
+                types[method.DeclaringType!],
+                companionTypeMethod: companion,
+                companionTypeArgIndex: typeArgIndex,
+                returnOptional: returnOptional));
+            return true;
+        }
+
+        private static bool TryFindCompanionTypeMethod(
+            MethodInfo genericMethod,
+            ParameterInfo[] genericParams,
+            out MethodInfo? companion,
+            out int typeArgIndex)
+        {
+            companion = null;
+            typeArgIndex = -1;
+            Type declaring = genericMethod.DeclaringType!;
+            BindingFlags flags = BindingFlags.Public | BindingFlags.DeclaredOnly |
+                                 (genericMethod.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
+            foreach (MethodInfo candidate in declaring.GetMethods(flags))
+            {
+                if (candidate.ContainsGenericParameters || candidate.Name != genericMethod.Name) continue;
+                if (!typeof(UnityObject).IsAssignableFrom(candidate.ReturnType)) continue;
+                if (candidate.GetCustomAttribute<ObsoleteAttribute>() != null) continue;
+                ParameterInfo[] candParams = candidate.GetParameters();
+                if (candParams.Length != genericParams.Length + 1) continue;
+
+                // Match `Type` at index 0 (e.g. `GetComponent(Type)`, `GetComponentInChildren(Type, bool)`).
+                if (candParams[0].ParameterType == typeof(Type) &&
+                    ParametersMatch(candParams, 1, genericParams))
+                {
+                    companion = candidate;
+                    typeArgIndex = 0;
+                    return true;
+                }
+                // Match `Type` at the end (e.g. `Resources.Load(string, Type)`).
+                if (candParams[candParams.Length - 1].ParameterType == typeof(Type) &&
+                    ParametersMatch(candParams, 0, genericParams))
+                {
+                    companion = candidate;
+                    typeArgIndex = candParams.Length - 1;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool ParametersMatch(
+            ParameterInfo[] candidateParams,
+            int offset,
+            ParameterInfo[] genericParams)
+        {
+            for (int index = 0; index < genericParams.Length; index++)
+            {
+                if (candidateParams[offset + index].ParameterType != genericParams[index].ParameterType)
+                    return false;
+            }
+            return true;
+        }
+
+        private static Type? ResolveGenericHostBaseType(
+            Type typeParam,
+            MethodInfo companion,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            foreach (Type constraint in typeParam.GetGenericParameterConstraints())
+            {
+                if (typeof(UnityObject).IsAssignableFrom(constraint) && types.ContainsKey(constraint))
+                    return constraint;
+            }
+            if (typeof(UnityObject).IsAssignableFrom(companion.ReturnType) && types.ContainsKey(companion.ReturnType))
+                return companion.ReturnType;
+            return null;
+        }
+
+        private static bool IsOptionalGenericLookup(string methodName) =>
+            methodName.StartsWith("Get", StringComparison.Ordinal) ||
+            methodName.StartsWith("Find", StringComparison.Ordinal) ||
+            methodName.StartsWith("Load", StringComparison.Ordinal) ||
+            methodName.StartsWith("Try", StringComparison.Ordinal);
 
         private static bool IsTransportable(
             Type type,
@@ -561,7 +746,7 @@ namespace Rils.Unity.Editor
                      candidates.GroupBy(candidate => candidate.Report.rilsMember, StringComparer.Ordinal))
             {
                 foreach (IGrouping<string, UnityBindingMember> signatureGroup in group
-                             .GroupBy(candidate => candidate.Report.mappedParameters, StringComparer.Ordinal))
+                             .GroupBy(candidate => OverloadGroupKey(candidate.Report), StringComparer.Ordinal))
                 {
                     List<UnityBindingMember> members = signatureGroup
                         .OrderBy(candidate => candidate.Report.managedMember, StringComparer.Ordinal)
@@ -598,10 +783,15 @@ namespace Rils.Unity.Editor
             {
                 int name = string.CompareOrdinal(left.Report.rilsMember, right.Report.rilsMember);
                 return name != 0 ? name : string.CompareOrdinal(
-                    left.Report.mappedParameters, right.Report.mappedParameters);
+                    OverloadGroupKey(left.Report), OverloadGroupKey(right.Report));
             });
             return selected.AsReadOnly();
         }
+
+        private static string OverloadGroupKey(UnityBindingMemberReport report) =>
+            string.IsNullOrEmpty(report.genericTypeParamName)
+                ? report.mappedParameters
+                : "<1>\0" + report.mappedParameters;
 
         private static UnityBindingMember? PreferredEquivalentMember(
             IReadOnlyList<UnityBindingMember> members)
@@ -736,7 +926,10 @@ namespace Rils.Unity.Editor
         {
             if (member is MethodBase method)
             {
-                return $"{TypeIdentity(method.DeclaringType!)}.{method.Name}(" +
+                string genericSuffix = method.IsGenericMethodDefinition
+                    ? "<" + string.Join(",", method.GetGenericArguments().Select(arg => arg.Name)) + ">"
+                    : string.Empty;
+                return $"{TypeIdentity(method.DeclaringType!)}.{method.Name}{genericSuffix}(" +
                        string.Join(",", method.GetParameters().Select(parameter =>
                            TypeIdentity(parameter.ParameterType))) + ")";
             }
@@ -773,7 +966,7 @@ namespace Rils.Unity.Editor
                 int name = string.CompareOrdinal(left.rilsMember, right.rilsMember);
                 return name != 0
                     ? name
-                    : string.CompareOrdinal(left.mappedParameters, right.mappedParameters);
+                    : string.CompareOrdinal(OverloadGroupKey(left), OverloadGroupKey(right));
             });
             report.skippedMembers.Sort((left, right) =>
                 string.CompareOrdinal(left.managedName, right.managedName));

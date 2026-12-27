@@ -61,23 +61,47 @@ namespace Rils.Unity.Editor
             UnityBindingMember member,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
-            string canonicalName = member.Report.assembly + ":" + member.Report.managedMember;
+            string canonical = member.Report.assembly + ":" + member.Report.managedMember;
+            string? typeParamName = string.IsNullOrEmpty(member.Report.genericTypeParamName)
+                ? null
+                : member.Report.genericTypeParamName;
+            RilsHostTypeParameter[]? typeParameters = typeParamName == null
+                ? null
+                : new[]
+                {
+                    new RilsHostTypeParameter(
+                        typeParamName,
+                        string.IsNullOrEmpty(member.Report.genericTypeParamBase)
+                            ? null
+                            : member.Report.genericTypeParamBase)
+                };
             return new RilsHostFunctionDescriptor(
-                RilsHostStableId.FromCanonicalName(canonicalName),
+                RilsHostStableId.FromCanonicalName(canonical),
                 member.Report.rilsMember,
                 "unity.generated." + SafeFileName(member.Report.assembly).ToLowerInvariant(),
-                Parameter(member.Report.mappedReturn, types),
+                Parameter(member.Report.mappedReturn, types, typeParamName),
                 SplitParameters(member.Report.mappedParameters)
-                    .Select(type => Parameter(type, types))
+                    .Select(type => Parameter(type, types, typeParamName))
                     .ToArray(),
                 receiver: Receiver(member),
-                managedMemberName: canonicalName);
+                managedMemberName: canonical,
+                typeParameters: typeParameters);
         }
 
         internal static RilsHostParameter Parameter(
             string name,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            string? typeParamName = null)
         {
+            if (name.StartsWith("Option<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal))
+            {
+                string inner = name.Substring("Option<".Length, name.Length - "Option<".Length - 1).Trim();
+                if (typeParamName != null && string.Equals(inner, typeParamName, StringComparison.Ordinal))
+                    return RilsHostParameter.OptionalTypeParameter(typeParamName);
+                return RilsHostParameter.OptionalNamedHandle(inner);
+            }
+            if (typeParamName != null && string.Equals(name, typeParamName, StringComparison.Ordinal))
+                return RilsHostParameter.TypeParameter(typeParamName);
             switch (name)
             {
                 case "()": return new RilsHostParameter(RilsValueTag.Unit);

@@ -13,7 +13,7 @@ namespace Rils.Unity.Editor
         {
             var output = new SortedDictionary<string, string>(StringComparer.Ordinal)
             {
-                ["RilsGeneratedBindings.asmdef"] = Asmdef(),
+                ["RilsGeneratedBindings.asmdef"] = Asmdef(scan),
                 ["RilsGeneratedBindingCatalog.g.cs"] = Catalog(scan),
             };
             Dictionary<Type, UnityBindingMember[]> membersByType = scan.Members
@@ -35,14 +35,32 @@ namespace Rils.Unity.Editor
             return output;
         }
 
-        private static string Asmdef() =>
-            "{\n" +
-            "    \"name\": \"RilsGeneratedBindings\",\n" +
-            "    \"rootNamespace\": \"RilsForUnity.Generated\",\n" +
-            "    \"references\": [\"Rils.CSharp\", \"RilsForUnity.Runtime\"],\n" +
-            "    \"autoReferenced\": true,\n" +
-            "    \"noEngineReferences\": false\n" +
-            "}\n";
+        private static string Asmdef(UnityBindingScan scan)
+        {
+            var references = new List<string> { "Rils.CSharp", "RilsForUnity.Runtime" };
+            var seen = new HashSet<string>(references, StringComparer.Ordinal);
+            foreach (string assemblyName in scan.Report.assemblies.OrderBy(name => name, StringComparer.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(assemblyName) || !seen.Add(assemblyName))
+                {
+                    continue;
+                }
+                if (UnityBindingAssemblyCatalog.IsAsmdefAssembly(assemblyName))
+                {
+                    references.Add(assemblyName);
+                }
+            }
+
+            string refList = string.Join(", ", references.Select(name => "\"" + Escape(name) + "\""));
+            return
+                "{\n" +
+                "    \"name\": \"RilsGeneratedBindings\",\n" +
+                "    \"rootNamespace\": \"RilsForUnity.Generated\",\n" +
+                "    \"references\": [" + refList + "],\n" +
+                "    \"autoReferenced\": true,\n" +
+                "    \"noEngineReferences\": false\n" +
+                "}\n";
+        }
 
         private static string Catalog(UnityBindingScan scan)
         {
@@ -134,6 +152,34 @@ namespace Rils.Unity.Editor
             source.AppendLine("            if (ReferenceEquals(value, null)) throw new InvalidOperationException(\"Unity API returned null where a host handle was required.\");");
             source.AppendLine("            return RilsRawValue.From(handles.Acquire(value));");
             source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        internal static RilsRawValue BoxOptionalRaw(UnityObjectHandleTable handles, UnityEngine.Object? value)");
+            source.AppendLine("        {");
+            source.AppendLine("            if (value == null) return RilsRawValue.NullHandle;");
+            source.AppendLine("            return RilsRawValue.From(handles.Acquire(value));");
+            source.AppendLine("        }");
+            source.AppendLine();
+            source.AppendLine("        private static readonly System.Collections.Generic.Dictionary<ulong, Type> s_hostTypes =");
+            source.AppendLine("            new System.Collections.Generic.Dictionary<ulong, Type>");
+            source.AppendLine("            {");
+            foreach (KeyValuePair<Type, UnityBindingTypeReport> pair in scan.Types
+                         .Where(pair => pair.Value.transport == "HostHandle")
+                         .OrderBy(pair => pair.Value.rilsType, StringComparer.Ordinal))
+            {
+                source.Append("                { RilsHostStableId.FromCanonicalName(\"")
+                    .Append(Escape(pair.Value.rilsType))
+                    .Append("\"), typeof(")
+                    .Append(ManagedTypeName(pair.Key))
+                    .AppendLine(") },");
+            }
+            source.AppendLine("            };");
+            source.AppendLine();
+            source.AppendLine("        internal static Type ResolveHostType(ulong typeId)");
+            source.AppendLine("        {");
+            source.AppendLine("            if (!s_hostTypes.TryGetValue(typeId, out Type? type))");
+            source.AppendLine("                throw new InvalidOperationException($\"Unknown Rils host type id 0x{typeId:X16}.\");");
+            source.AppendLine("            return type;");
+            source.AppendLine("        }");
             source.AppendLine("    }");
             source.AppendLine("}");
             return source.ToString();
@@ -196,6 +242,25 @@ namespace Rils.Unity.Editor
                 case UnityBindingAccessor.Method:
                     var method = (MethodInfo)binding.Member;
                     string target = method.IsStatic ? ManagedTypeName(method.DeclaringType!) : receiver!;
+                    if (binding.CompanionTypeMethod != null)
+                    {
+                        ParameterInfo[] genericParams = method.GetParameters();
+                        int typeIdArgIndex = argumentIndex + genericParams.Length;
+                        source.Append("                    Type targetType = RilsGeneratedBindingSupport.ResolveHostType(arguments[")
+                            .Append(typeIdArgIndex).AppendLine("].AsU64());");
+                        var callArgs = new List<string>(genericParams.Length + 1);
+                        for (int i = 0; i < genericParams.Length; i++)
+                        {
+                            callArgs.Add(ReadValue(genericParams[i].ParameterType, argumentIndex++, types));
+                        }
+                        callArgs.Insert(binding.CompanionTypeArgIndex, "targetType");
+                        string genericInvocation = target + ".@" + binding.CompanionTypeMethod.Name +
+                                                   "(" + string.Join(", ", callArgs) + ")";
+                        string boxMethod = binding.ReturnOptional ? "BoxOptionalRaw" : "BoxRaw";
+                        source.Append("                    return RilsGeneratedBindingSupport.")
+                            .Append(boxMethod).Append("(handles, ").Append(genericInvocation).AppendLine(");");
+                        return;
+                    }
                     invocation = target + ".@" + method.Name + "(" +
                                  Arguments(method.GetParameters(), ref argumentIndex, types) + ")";
                     returnType = method.ReturnType;
@@ -421,17 +486,29 @@ namespace Rils.Unity.Editor
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
             string canonical = member.Report.assembly + ":" + member.Report.managedMember;
+            string? typeParamName = string.IsNullOrEmpty(member.Report.genericTypeParamName)
+                ? null
+                : member.Report.genericTypeParamName;
             string parameters = string.Join(", ",
                 UnityBindingManifestEmitter.SplitParameters(member.Report.mappedParameters)
-                    .Select(type => ParameterExpression(type, types)));
+                    .Select(type => ParameterExpression(type, types, typeParamName)));
+            string typeParamsArg = typeParamName == null
+                ? string.Empty
+                : ", typeParameters: new RilsHostTypeParameter[] { new RilsHostTypeParameter(\"" +
+                  Escape(typeParamName) + "\"" +
+                  (string.IsNullOrEmpty(member.Report.genericTypeParamBase)
+                      ? ")"
+                      : ", \"" + Escape(member.Report.genericTypeParamBase) + "\")") +
+                  " }";
             return "new RilsHostFunctionDescriptor(" +
                    "RilsHostStableId.FromCanonicalName(\"" + Escape(canonical) + "\"), " +
                    "\"" + Escape(member.Report.rilsMember) + "\", " +
                    "\"" + Escape(Capability(member)) + "\", " +
-                   ParameterExpression(member.Report.mappedReturn, types) + ", " +
+                   ParameterExpression(member.Report.mappedReturn, types, typeParamName) + ", " +
                    "new RilsHostParameter[] { " + parameters + " }, " +
                    "receiver: RilsHostReceiver." + UnityBindingManifestEmitter.Receiver(member) + ", " +
-                   "managedMemberName: \"" + Escape(canonical) + "\")";
+                   "managedMemberName: \"" + Escape(canonical) + "\"" +
+                   typeParamsArg + ")";
         }
 
         private static string TypeDescriptorExpression(UnityBindingTypeReport type)
@@ -463,8 +540,18 @@ namespace Rils.Unity.Editor
 
         private static string ParameterExpression(
             string name,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            string? typeParamName = null)
         {
+            if (name.StartsWith("Option<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal))
+            {
+                string inner = name.Substring("Option<".Length, name.Length - "Option<".Length - 1).Trim();
+                if (typeParamName != null && string.Equals(inner, typeParamName, StringComparison.Ordinal))
+                    return "RilsHostParameter.OptionalTypeParameter(\"" + Escape(typeParamName) + "\")";
+                return "RilsHostParameter.OptionalNamedHandle(\"" + Escape(inner) + "\")";
+            }
+            if (typeParamName != null && string.Equals(name, typeParamName, StringComparison.Ordinal))
+                return "RilsHostParameter.TypeParameter(\"" + Escape(typeParamName) + "\")";
             var tags = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",
@@ -486,7 +573,7 @@ namespace Rils.Unity.Editor
 
         private static string ReadEnumValue(Type enumType, string value) =>
             "((" + ManagedTypeName(enumType) + ")" + value + ".As" +
-            TagName(UnityApiBindingScanner.RilsScalarType(Enum.GetUnderlyingType(enumType))) + "())";
+            TagName(UnityApiBindingScanner.RilsScalarType(Enum.GetUnderlyingType(enumType))!) + "())";
 
         private static string TagName(string name) => char.ToUpperInvariant(name[0]) + name.Substring(1);
 

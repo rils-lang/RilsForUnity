@@ -14,11 +14,17 @@ namespace Rils.Unity.Editor
         private bool _buildOnPlayMode = true;
         private RilsBytecodePruneSetting _editorPruneMode = RilsBytecodePruneSetting.Library;
         private RilsBytecodePruneSetting _playerPruneMode = RilsBytecodePruneSetting.Library;
-        private List<string> _assemblies = new List<string>();
+        private readonly HashSet<string> _selectedAssemblies = new HashSet<string>(StringComparer.Ordinal);
         private string _manifestDirectory = RilsProjectSettings.DefaultManifestDirectory;
         private string _csharpOutputDirectory = RilsProjectSettings.DefaultCSharpOutputDirectory;
-        private string _newAssemblyName = string.Empty;
+        private string _assemblySearch = string.Empty;
+        private bool _showSelectedOnly;
+        private bool _showEngineModules = true;
+        private bool _showPackageAssemblies = true;
+        private Vector2 _assemblyScrollPosition;
         private bool _loaded;
+
+        private static GUIStyle? _countLabelStyle;
 
         private RilsSettingsProvider(string path, SettingsScope scope)
             : base(path, scope)
@@ -48,7 +54,14 @@ namespace Rils.Unity.Editor
             _playerPruneMode = settings.PlayerPruneMode;
             _manifestDirectory = settings.ManifestDirectory;
             _csharpOutputDirectory = settings.CSharpOutputDirectory;
-            _assemblies = new List<string>(settings.BindingAssemblies);
+            _selectedAssemblies.Clear();
+            foreach (string assembly in settings.BindingAssemblies)
+            {
+                if (!string.IsNullOrWhiteSpace(assembly))
+                {
+                    _selectedAssemblies.Add(assembly.Trim());
+                }
+            }
         }
 
         public override void OnGUI(string searchContext)
@@ -96,66 +109,222 @@ namespace Rils.Unity.Editor
             }
 
             EditorGUILayout.Space(10);
+            DrawBindingSection();
+
+            if (!RilsProjectSettings.ExistsOnDisk())
+            {
+                EditorGUILayout.Space(6);
+                EditorGUILayout.HelpBox(
+                    $"'{RilsProjectSettings.RelativeSettingsPath}' has not been saved yet. Click 'Save Settings' or 'Save & Regenerate Bindings' to persist it.",
+                    MessageType.None);
+            }
+        }
+
+        private void DrawBindingSection()
+        {
             EditorGUILayout.LabelField("Unity API Binding Generation", EditorStyles.boldLabel);
             using (new EditorGUI.IndentLevelScope())
             {
                 _manifestDirectory = EditorGUILayout.TextField("Host Manifest Directory", _manifestDirectory);
                 _csharpOutputDirectory = EditorGUILayout.TextField("C# Binding Output", _csharpOutputDirectory);
 
-                EditorGUILayout.Space(4);
-                EditorGUILayout.LabelField("Bound Unity Assemblies", EditorStyles.miniBoldLabel);
-                for (int index = 0; index < _assemblies.Count; index++)
-                {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        _assemblies[index] = EditorGUILayout.TextField(_assemblies[index]);
-                        GUI.enabled = _assemblies.Count > 1;
-                        if (GUILayout.Button("Remove", GUILayout.Width(68)))
-                        {
-                            _assemblies.RemoveAt(index);
-                            GUI.enabled = true;
-                            break;
-                        }
-                        GUI.enabled = true;
-                    }
-                }
+                IReadOnlyList<UnityBindingAssemblyEntry> available = UnityBindingAssemblyCatalog.GetAvailableAssemblies();
+                var availableNames = new HashSet<string>(available.Select(e => e.Name), StringComparer.Ordinal);
+                int selectedTypes = available
+                    .Where(e => _selectedAssemblies.Contains(e.Name))
+                    .Sum(e => e.SupportedTypeCount);
 
+                EditorGUILayout.Space(6);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    _newAssemblyName = EditorGUILayout.TextField("Add Assembly", _newAssemblyName);
-                    if (GUILayout.Button("Add", GUILayout.Width(68)) && !string.IsNullOrWhiteSpace(_newAssemblyName))
+                    EditorGUILayout.LabelField(
+                        $"Supported Project Assemblies ({_selectedAssemblies.Count} selected / {available.Count} available, ~{selectedTypes:N0} types)",
+                        EditorStyles.miniBoldLabel);
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button("Refresh", EditorStyles.miniButton, GUILayout.Width(64)))
                     {
-                        string trimmed = _newAssemblyName.Trim();
-                        if (!_assemblies.Contains(trimmed))
+                        UnityBindingAssemblyCatalog.GetAvailableAssemblies(forceRefresh: true);
+                    }
+                }
+
+                // Filter & quick-action toolbar
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    _assemblySearch = EditorGUILayout.TextField(_assemblySearch, EditorStyles.toolbarSearchField);
+                    if (!string.IsNullOrEmpty(_assemblySearch)
+                        && GUILayout.Button("×", EditorStyles.toolbarButton, GUILayout.Width(20)))
+                    {
+                        _assemblySearch = string.Empty;
+                        GUI.FocusControl(null);
+                    }
+                    _showSelectedOnly = GUILayout.Toggle(
+                        _showSelectedOnly,
+                        "Selected Only",
+                        EditorStyles.toolbarButton,
+                        GUILayout.Width(94));
+                    if (GUILayout.Button("Core Only", EditorStyles.toolbarButton, GUILayout.Width(72)))
+                    {
+                        _selectedAssemblies.Clear();
+                        _selectedAssemblies.Add("UnityEngine.CoreModule");
+                    }
+                }
+
+                if (_selectedAssemblies.Count == 0)
+                {
+                    EditorGUILayout.HelpBox(
+                        "Select at least one assembly before regenerating Unity bindings.",
+                        MessageType.Error);
+                }
+                else if (!_selectedAssemblies.Contains("UnityEngine.CoreModule"))
+                {
+                    EditorGUILayout.HelpBox(
+                        "UnityEngine.CoreModule is unchecked. RilsBehaviour scripts require unity_engine::GameObject from CoreModule.",
+                        MessageType.Warning);
+                }
+
+                // Scrollable grouped checkbox list
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                using (var scroll = new EditorGUILayout.ScrollViewScope(_assemblyScrollPosition, GUILayout.Height(260)))
+                {
+                    _assemblyScrollPosition = scroll.scrollPosition;
+
+                    List<UnityBindingAssemblyEntry> engineModules = FilterEntries(
+                        available, UnityBindingAssemblyCategory.UnityEngineModule);
+                    List<UnityBindingAssemblyEntry> packageAssemblies = FilterEntries(
+                        available, UnityBindingAssemblyCategory.PackageOrProject);
+                    List<string> missingAssemblies = _selectedAssemblies
+                        .Where(name => !availableNames.Contains(name))
+                        .Where(MatchesSearch)
+                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    DrawCategoryGroup(
+                        "Unity Engine Modules",
+                        ref _showEngineModules,
+                        engineModules,
+                        available.Count(e => e.Category == UnityBindingAssemblyCategory.UnityEngineModule));
+
+                    if (packageAssemblies.Count > 0 || available.Any(e => e.Category == UnityBindingAssemblyCategory.PackageOrProject))
+                    {
+                        EditorGUILayout.Space(4);
+                        DrawCategoryGroup(
+                            "Packages & Project Assemblies (.asmdef)",
+                            ref _showPackageAssemblies,
+                            packageAssemblies,
+                            available.Count(e => e.Category == UnityBindingAssemblyCategory.PackageOrProject));
+                    }
+
+                    if (missingAssemblies.Count > 0)
+                    {
+                        EditorGUILayout.Space(6);
+                        EditorGUILayout.LabelField("Unavailable / Unloaded Configured Assemblies", EditorStyles.miniBoldLabel);
+                        foreach (string missing in missingAssemblies)
                         {
-                            _assemblies.Add(trimmed);
+                            using (new EditorGUILayout.HorizontalScope())
+                            {
+                                EditorGUILayout.LabelField($"{missing}  (not loaded)");
+                                if (GUILayout.Button("Remove", EditorStyles.miniButton, GUILayout.Width(64)))
+                                {
+                                    _selectedAssemblies.Remove(missing);
+                                    break;
+                                }
+                            }
                         }
-                        _newAssemblyName = string.Empty;
+                    }
+
+                    if (engineModules.Count == 0 && packageAssemblies.Count == 0 && missingAssemblies.Count == 0)
+                    {
+                        EditorGUILayout.LabelField("No matching assemblies.", EditorStyles.centeredGreyMiniLabel);
+                    }
+                }
+
+                EditorGUILayout.Space(8);
+                bool canSave = _selectedAssemblies.Count > 0;
+                using (new EditorGUI.DisabledScope(!canSave))
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("Save Settings", GUILayout.Height(26)))
+                    {
+                        SaveChanges();
+                    }
+                    if (GUILayout.Button("Save & Regenerate Bindings", GUILayout.Height(26)))
+                    {
+                        SaveChanges();
+                        EditorApplication.ExecuteMenuItem("Rils/Generate Unity Bindings");
                     }
                 }
             }
+        }
 
-            EditorGUILayout.Space(10);
-            using (new EditorGUILayout.HorizontalScope())
+        private List<UnityBindingAssemblyEntry> FilterEntries(
+            IReadOnlyList<UnityBindingAssemblyEntry> all,
+            UnityBindingAssemblyCategory category)
+        {
+            var filtered = new List<UnityBindingAssemblyEntry>();
+            for (int index = 0; index < all.Count; index++)
             {
-                if (GUILayout.Button("Save Settings", GUILayout.Height(26)))
+                UnityBindingAssemblyEntry entry = all[index];
+                if (entry.Category != category) continue;
+                if (_showSelectedOnly && !_selectedAssemblies.Contains(entry.Name)) continue;
+                if (!MatchesSearch(entry.Name)) continue;
+                filtered.Add(entry);
+            }
+            return filtered;
+        }
+
+        private bool MatchesSearch(string name) =>
+            string.IsNullOrWhiteSpace(_assemblySearch)
+            || name.IndexOf(_assemblySearch.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private void DrawCategoryGroup(
+            string title,
+            ref bool expanded,
+            List<UnityBindingAssemblyEntry> visibleEntries,
+            int totalInCategory)
+        {
+            int selectedInVisible = visibleEntries.Count(e => _selectedAssemblies.Contains(e.Name));
+            string header = $"{title}  ({selectedInVisible} selected / {visibleEntries.Count}" +
+                            (visibleEntries.Count != totalInCategory ? $" of {totalInCategory}" : string.Empty) +
+                            ")";
+            expanded = EditorGUILayout.Foldout(expanded, header, toggleOnLabelClick: true, EditorStyles.foldoutHeader);
+            if (!expanded) return;
+
+            GUIStyle countStyle = GetCountLabelStyle();
+            using (new EditorGUI.IndentLevelScope())
+            {
+                foreach (UnityBindingAssemblyEntry entry in visibleEntries)
                 {
-                    SaveChanges();
-                }
-                if (GUILayout.Button("Generate Unity Bindings", GUILayout.Height(26)))
-                {
-                    SaveChanges();
-                    EditorApplication.ExecuteMenuItem("Rils/Generate Unity Bindings");
+                    bool isSelected = _selectedAssemblies.Contains(entry.Name);
+                    string label = string.Equals(entry.Name, "UnityEngine.CoreModule", StringComparison.Ordinal)
+                        ? $"{entry.Name}  (Core)"
+                        : entry.Name;
+                    var content = new GUIContent(label, $"{entry.Name}\n{entry.SourceHint}\n{entry.SupportedTypeCount} bindable types");
+
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        bool next = EditorGUILayout.ToggleLeft(content, isSelected);
+                        if (next != isSelected)
+                        {
+                            if (next) _selectedAssemblies.Add(entry.Name);
+                            else _selectedAssemblies.Remove(entry.Name);
+                        }
+                        GUILayout.Label($"{entry.SupportedTypeCount} types", countStyle, GUILayout.Width(76));
+                    }
                 }
             }
+        }
 
-            if (!RilsProjectSettings.ExistsOnDisk())
+        private static GUIStyle GetCountLabelStyle()
+        {
+            if (_countLabelStyle == null)
             {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    $"'{RilsProjectSettings.RelativeSettingsPath}' has not been saved yet. Click 'Save Settings' to persist it.",
-                    MessageType.None);
+                _countLabelStyle = new GUIStyle(EditorStyles.miniLabel)
+                {
+                    alignment = TextAnchor.MiddleRight,
+                    normal = { textColor = new Color(0.6f, 0.6f, 0.6f, 1f) },
+                };
             }
+            return _countLabelStyle;
         }
 
         private void SaveChanges()
@@ -164,7 +333,13 @@ namespace Rils.Unity.Editor
             settings.BuildOnPlayMode = _buildOnPlayMode;
             settings.EditorPruneMode = _editorPruneMode;
             settings.PlayerPruneMode = _playerPruneMode;
-            settings.SetBindingConfiguration(_assemblies, _manifestDirectory, _csharpOutputDirectory);
+
+            // Keep deterministic ordering: CoreModule first, then alphabetical.
+            List<string> ordered = _selectedAssemblies
+                .OrderBy(name => string.Equals(name, "UnityEngine.CoreModule", StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(name => name, StringComparer.Ordinal)
+                .ToList();
+            settings.SetBindingConfiguration(ordered, _manifestDirectory, _csharpOutputDirectory);
             ReloadFromSettings();
         }
     }

@@ -100,6 +100,30 @@ namespace Rils.CSharp
         public static bool operator !=(RilsObjectHandle left, RilsObjectHandle right) => !left.Equals(right);
     }
 
+    /// One bounded generic type parameter on a host function declaration (e.g. `T: unity_engine::Component`).
+    public readonly struct RilsHostTypeParameter : IEquatable<RilsHostTypeParameter>
+    {
+        public RilsHostTypeParameter(string name, string? baseTypeName = null)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ArgumentException("Host type parameter name cannot be empty.", nameof(name));
+            if (baseTypeName != null && string.IsNullOrWhiteSpace(baseTypeName))
+                throw new ArgumentException("Host type parameter base type cannot be empty.", nameof(baseTypeName));
+            Name = name;
+            BaseTypeName = baseTypeName;
+        }
+
+        public string Name { get; }
+        public string? BaseTypeName { get; }
+
+        public bool Equals(RilsHostTypeParameter other) =>
+            string.Equals(Name, other.Name, StringComparison.Ordinal) &&
+            string.Equals(BaseTypeName, other.BaseTypeName, StringComparison.Ordinal);
+
+        public override bool Equals(object? obj) => obj is RilsHostTypeParameter other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(Name, BaseTypeName);
+    }
+
     /// One parameter in a host function signature.
     public readonly struct RilsHostParameter
     {
@@ -138,6 +162,42 @@ namespace Rils.CSharp
                 RilsValueTag.HostHandle,
                 RilsHostTransferMode.Handle,
                 logicalTypeName);
+        }
+
+        public static RilsHostParameter OptionalNamedHandle(string logicalTypeName)
+        {
+            if (string.IsNullOrWhiteSpace(logicalTypeName))
+            {
+                throw new ArgumentException("Logical host type name cannot be empty.", nameof(logicalTypeName));
+            }
+            return new RilsHostParameter(
+                RilsValueTag.HostHandle,
+                RilsHostTransferMode.Handle,
+                $"Option<{logicalTypeName}>");
+        }
+
+        public static RilsHostParameter TypeParameter(string typeParameterName)
+        {
+            if (string.IsNullOrWhiteSpace(typeParameterName))
+            {
+                throw new ArgumentException("Host type parameter name cannot be empty.", nameof(typeParameterName));
+            }
+            return new RilsHostParameter(
+                RilsValueTag.HostHandle,
+                RilsHostTransferMode.Handle,
+                typeParameterName);
+        }
+
+        public static RilsHostParameter OptionalTypeParameter(string typeParameterName)
+        {
+            if (string.IsNullOrWhiteSpace(typeParameterName))
+            {
+                throw new ArgumentException("Host type parameter name cannot be empty.", nameof(typeParameterName));
+            }
+            return new RilsHostParameter(
+                RilsValueTag.HostHandle,
+                RilsHostTransferMode.Handle,
+                $"Option<{typeParameterName}>");
         }
 
         public static RilsHostParameter NamedValue(string logicalTypeName)

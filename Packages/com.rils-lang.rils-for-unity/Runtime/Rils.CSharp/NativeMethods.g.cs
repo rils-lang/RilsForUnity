@@ -285,6 +285,28 @@ internal unsafe struct NativeHostFunctionV2
     internal uint Reserved;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeHostTypeParameter
+{
+    internal NativeSlice Name;
+    internal NativeSlice BaseType;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeHostFunctionV3
+{
+    internal ulong FunctionId;
+    internal NativeSlice Name;
+    internal NativeSlice Capability;
+    internal NativeHostTypeParameter* TypeParameters;
+    internal UIntPtr TypeParameterCount;
+    internal NativeHostParameter* Parameters;
+    internal UIntPtr ParameterCount;
+    internal NativeHostParameter ReturnParameter;
+    internal uint Receiver;
+    internal uint Reserved;
+}
+
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 internal unsafe delegate int NativeHostDispatcher(
     IntPtr userData,
@@ -350,6 +372,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_functions_v2")]
     internal static extern int RuntimeRegisterHostFunctionsV2(ulong @runtime, NativeHostFunctionV2* @functions, UIntPtr @function_count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_functions_v3")]
+    internal static extern int RuntimeRegisterHostFunctionsV3(ulong @runtime, NativeHostFunctionV3* @functions, UIntPtr @function_count);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_manifest")]
     internal static extern int RuntimeRegisterHostManifest(ulong @runtime, NativeSlice @manifest);

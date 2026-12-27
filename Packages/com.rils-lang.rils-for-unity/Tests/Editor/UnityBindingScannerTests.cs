@@ -93,12 +93,31 @@ namespace RilsForUnity.Tests
 
             byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
             Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILSHM\0\0"));
-            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(5));
+            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(6));
+            UnityBindingMemberReport getComponent = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::GameObject::get_component" &&
+                    member.genericTypeParamName == "T");
+            Assert.That(getComponent.genericTypeParamBase, Is.EqualTo("unity_engine::Component"));
+            Assert.That(getComponent.mappedReturn, Is.EqualTo("Option<T>"));
+            UnityBindingMemberReport addComponent = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::GameObject::add_component" &&
+                    member.genericTypeParamName == "T");
+            Assert.That(addComponent.genericTypeParamBase, Is.EqualTo("unity_engine::Component"));
+            Assert.That(addComponent.mappedReturn, Is.EqualTo("T"));
             var sources = UnityBindingCSharpEmitter.Emit(scan);
             string catalog = sources["RilsGeneratedBindingCatalog.g.cs"];
             StringAssert.Contains(
                 "((global::UnityEngine.CameraType)value.AsI32()).ToString()",
                 catalog);
+            StringAssert.Contains("ResolveHostType(ulong typeId)", catalog);
+            StringAssert.Contains("BoxOptionalRaw(", catalog);
+            string gameObjectBindings = sources["UnityEngine_GameObjectBindings.g.cs"];
+            StringAssert.Contains("RilsGeneratedBindingSupport.ResolveHostType(arguments[1].AsU64())", gameObjectBindings);
+            StringAssert.Contains("RilsGeneratedBindingSupport.BoxOptionalRaw(handles,", gameObjectBindings);
             string vector3 = sources["UnityEngine_Vector3Bindings.g.cs"];
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32())", vector3);
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32())", vector3);
@@ -215,6 +234,119 @@ namespace RilsForUnity.Tests
             {
                 runtime.Dispose();
                 hosts.Dispose();
+            }
+        }
+
+        [Test]
+        public void GeneratedHandlersExecuteGenericGetComponentAndAddComponentFromRilsSource()
+        {
+            using var handles = new UnityObjectHandleTable();
+            var runtime = new RilsRuntime();
+            var hosts = new RilsHostRegistry(runtime);
+            var go = new UnityEngine.GameObject("RilsGenericHostTest");
+            try
+            {
+                go.transform.position = new UnityEngine.Vector3(1.5F, 2.5F, 3.5F);
+                runtime.AllowStandardLibrary();
+                InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                hosts.Freeze();
+
+                using RilsModule module = runtime.Compile(@"
+                    use unity_engine::*;
+
+                    pub fn test_components() -> i32 {
+                        let host: GameObject = GameObject::find(""RilsGenericHostTest"".to_string());
+                        let mut score: i32 = 0;
+
+                        match host.get_component::<Transform>() {
+                            Some(tf) => {
+                                if tf.position().x() > 1.0f32 {
+                                    score = score + 10;
+                                }
+                            },
+                            None => {},
+                        }
+
+                        match host.get_component::<Camera>() {
+                            Some(_) => { score = score + 1000; },
+                            None => { score = score + 20; },
+                        }
+
+                        let mut added: Light = host.add_component::<Light>();
+                        added.set_intensity(2.5f32);
+
+                        match host.get_component::<Light>() {
+                            Some(light) => {
+                                if light.intensity() > 2.0f32 {
+                                    score = score + 40;
+                                }
+                            },
+                            None => {},
+                        }
+
+                        match host.get_component_in_children::<Light>() {
+                            Some(_) => { score = score + 80; },
+                            None => {},
+                        }
+
+                        match added.get_component::<Transform>() {
+                            Some(_) => { score = score + 160; },
+                            None => {},
+                        }
+
+                        match Object::find_object_of_type::<Transform>() {
+                            Some(_) => { score = score + 320; },
+                            None => {},
+                        }
+
+                        score
+                    }
+                ", "generated-generic-components.rils");
+
+                using RilsInstance instance = module.CreateInstance();
+                RilsValue result = instance.Call("test_components");
+                Assert.That(result.AsI32(), Is.EqualTo(630));
+
+                Assert.Throws<RilsException>(() =>
+                {
+                    using RilsModule invalid = runtime.Compile(@"
+                        use unity_engine::*;
+                        pub fn invalid_component(host: GameObject) -> i32 {
+                            match host.get_component::<GameObject>() {
+                                Some(_) => 1,
+                                None => 0,
+                            }
+                        }
+                    ", "generated-generic-invalid-bound.rils");
+                });
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                runtime.Dispose();
+                hosts.Dispose();
+            }
+        }
+
+        [Test]
+        public void AssemblyCatalogDiscoversRuntimeModulesAndExcludesEditorAssemblies()
+        {
+            var available = UnityBindingAssemblyCatalog.GetAvailableAssemblies(forceRefresh: true);
+            Assert.That(available.Any(entry => entry.Name == "UnityEngine.CoreModule"), Is.True);
+            Assert.That(available.All(entry => !entry.Name.StartsWith("UnityEditor.", StringComparison.Ordinal)), Is.True);
+            Assert.That(available.All(entry => entry.Name != "Assembly-CSharp"), Is.True);
+            Assert.That(available.All(entry => entry.Name != "RilsGeneratedBindings"), Is.True);
+
+            UnityBindingAssemblyEntry? uiEntry = available.FirstOrDefault(entry => entry.Name == "UnityEngine.UI");
+            if (uiEntry != null)
+            {
+                Assert.That(uiEntry.IsAsmdef, Is.True);
+                UnityBindingConfiguration config = UnityBindingConfiguration.Create(
+                    new[] { "UnityEngine.CoreModule", "UnityEngine.UI" });
+                UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(config);
+                var sources = UnityBindingCSharpEmitter.Emit(scan);
+                StringAssert.Contains("\"UnityEngine.UI\"", sources["RilsGeneratedBindings.asmdef"]);
             }
         }
 

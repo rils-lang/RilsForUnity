@@ -36,6 +36,29 @@ namespace Rils.Unity.Editor
         internal string ManifestDirectory { get; }
         internal string CSharpOutputDirectory { get; }
 
+        internal static UnityBindingConfiguration Create(
+            IEnumerable<string> assemblies,
+            string manifestDirectory = RilsProjectSettings.DefaultManifestDirectory,
+            string csharpOutputDirectory = RilsProjectSettings.DefaultCSharpOutputDirectory)
+        {
+            var list = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string candidate in assemblies)
+            {
+                string trimmed = candidate?.Trim() ?? string.Empty;
+                if (trimmed.Length == 0 || !seen.Add(trimmed)) continue;
+                list.Add(trimmed);
+            }
+            if (list.Count == 0)
+            {
+                throw new InvalidOperationException("At least one Unity binding assembly must be specified.");
+            }
+            return new UnityBindingConfiguration(
+                list.AsReadOnly(),
+                ValidateProjectRelativePath(manifestDirectory, nameof(manifestDirectory)),
+                ValidateProjectRelativePath(csharpOutputDirectory, nameof(csharpOutputDirectory)));
+        }
+
         internal static UnityBindingConfiguration LoadProjectConfiguration()
         {
             if (RilsProjectSettings.ExistsOnDisk())

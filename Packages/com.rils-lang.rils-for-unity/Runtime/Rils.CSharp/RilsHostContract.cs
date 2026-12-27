@@ -238,7 +238,8 @@ namespace Rils.CSharp
             IReadOnlyList<RilsHostParameter> parameters,
             RilsHostThreadPolicy threadPolicy = RilsHostThreadPolicy.MainThreadOnly,
             RilsHostReceiver receiver = RilsHostReceiver.None,
-            string? managedMemberName = null)
+            string? managedMemberName = null,
+            IReadOnlyList<RilsHostTypeParameter>? typeParameters = null)
         {
             if (functionId == 0) throw new ArgumentOutOfRangeException(nameof(functionId));
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Host function name cannot be empty.", nameof(name));
@@ -254,6 +255,19 @@ namespace Rils.CSharp
                 parameterSnapshot[index] = parameters[index];
             }
             Parameters = Array.AsReadOnly(parameterSnapshot);
+            if (typeParameters == null || typeParameters.Count == 0)
+            {
+                TypeParameters = Array.Empty<RilsHostTypeParameter>();
+            }
+            else
+            {
+                var tpSnapshot = new RilsHostTypeParameter[typeParameters.Count];
+                for (int index = 0; index < typeParameters.Count; index++)
+                {
+                    tpSnapshot[index] = typeParameters[index];
+                }
+                TypeParameters = Array.AsReadOnly(tpSnapshot);
+            }
             ThreadPolicy = threadPolicy;
             Receiver = receiver;
             ManagedMemberName = managedMemberName;
@@ -264,6 +278,7 @@ namespace Rils.CSharp
         public string Capability { get; }
         public RilsHostParameter ReturnParameter { get; }
         public IReadOnlyList<RilsHostParameter> Parameters { get; }
+        public IReadOnlyList<RilsHostTypeParameter> TypeParameters { get; }
         public RilsHostThreadPolicy ThreadPolicy { get; }
         public RilsHostReceiver Receiver { get; }
         public string? ManagedMemberName { get; }
@@ -340,10 +355,10 @@ namespace Rils.CSharp
                         $"Host function '{function.Name}' has a duplicated mapped parameter signature in module '{name}'.",
                         nameof(functions));
                 }
-                ValidateLogicalType(function.ReturnParameter, typeNames, function.Name);
+                ValidateLogicalType(function.ReturnParameter, typeNames, function.TypeParameters, function.Name);
                 for (int parameterIndex = 0; parameterIndex < function.Parameters.Count; parameterIndex++)
                 {
-                    ValidateLogicalType(function.Parameters[parameterIndex], typeNames, function.Name);
+                    ValidateLogicalType(function.Parameters[parameterIndex], typeNames, function.TypeParameters, function.Name);
                 }
             }
             Functions = Array.AsReadOnly(functionSnapshot);
@@ -353,6 +368,10 @@ namespace Rils.CSharp
         {
             var key = new System.Text.StringBuilder(function.Name);
             key.Append('\0');
+            if (function.TypeParameters.Count > 0)
+            {
+                key.Append('<').Append(function.TypeParameters.Count).Append(">\0");
+            }
             for (int index = 0; index < function.Parameters.Count; index++)
             {
                 RilsHostParameter parameter = function.Parameters[index];
@@ -366,9 +385,21 @@ namespace Rils.CSharp
         private static void ValidateLogicalType(
             RilsHostParameter parameter,
             HashSet<string> typeNames,
+            IReadOnlyList<RilsHostTypeParameter> typeParameters,
             string functionName)
         {
-            if (parameter.LogicalTypeName != null && !typeNames.Contains(parameter.LogicalTypeName))
+            string? logical = parameter.LogicalTypeName;
+            if (logical == null) return;
+            if (logical.StartsWith("Option<", StringComparison.Ordinal) && logical.EndsWith(">", StringComparison.Ordinal))
+            {
+                logical = logical.Substring("Option<".Length, logical.Length - "Option<".Length - 1).Trim();
+                if (logical == "HostHandle") return;
+            }
+            for (int i = 0; i < typeParameters.Count; i++)
+            {
+                if (string.Equals(typeParameters[i].Name, logical, StringComparison.Ordinal)) return;
+            }
+            if (!typeNames.Contains(logical))
             {
                 throw new ArgumentException(
                     $"Host function '{functionName}' references undeclared logical type '{parameter.LogicalTypeName}'.",

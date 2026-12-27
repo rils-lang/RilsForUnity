@@ -152,6 +152,7 @@ namespace Rils.Unity.Editor
                 case "f64": return new RilsHostParameter(RilsValueTag.F64);
                 case "char": return new RilsHostParameter(RilsValueTag.Char);
                 case "string": return new RilsHostParameter(RilsValueTag.String);
+                case "&str": return new RilsHostParameter(RilsValueTag.StrRef);
             }
             UnityBindingTypeReport? type = types.Values.FirstOrDefault(candidate =>
                 string.Equals(candidate.rilsType, name, StringComparison.Ordinal));

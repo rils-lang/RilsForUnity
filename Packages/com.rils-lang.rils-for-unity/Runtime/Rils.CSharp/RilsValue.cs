@@ -346,7 +346,9 @@ namespace Rils.CSharp
         internal static RilsValue FromNative(NativeValue value) => value.Tag switch
         {
             RilsValueTag.String => From(NativeInterop.TakeString(value.Low)),
-            RilsValueTag.StrRef => FromStrRef(NativeInterop.TakeString(value.Low)),
+            RilsValueTag.StrRef => FromStrRef(value.Reserved == 1
+                ? NativeInterop.ReadBorrowedStrRef(value.Low, value.High)
+                : NativeInterop.TakeString(value.Low)),
             _ => new RilsValue(value.Tag, value.Low, value.High),
         };
 
@@ -522,7 +524,13 @@ namespace Rils.CSharp
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string AsString() { Require(RilsValueTag.String); return NativeInterop.TakeString(Low); }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public string AsStrRef() { Require(RilsValueTag.StrRef); return NativeInterop.TakeString(Low); }
+        public string AsStrRef()
+        {
+            Require(RilsValueTag.StrRef);
+            return _reserved == 1
+                ? NativeInterop.ReadBorrowedStrRef(Low, High)
+                : NativeInterop.TakeString(Low);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public RilsObjectHandle AsHostHandle(ulong sessionId)

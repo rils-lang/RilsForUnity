@@ -179,6 +179,7 @@ namespace Rils.Unity.Editor
                 ["f64"] = typeof(double),
                 ["char"] = typeof(char),
                 ["string"] = typeof(string),
+                ["&str"] = typeof(string),
             };
             foreach (KeyValuePair<Type, UnityBindingTypeReport> pair in scan.Types)
             {
@@ -490,18 +491,26 @@ namespace Rils.Unity.Editor
         private static string Arguments(
             IReadOnlyList<ParameterInfo> parameters,
             ref int argumentIndex,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            IReadOnlyList<string>? rilsParameters = null)
         {
             var values = new string[parameters.Count];
             for (int index = 0; index < parameters.Count; index++)
-                values[index] = ReadValue(parameters[index].ParameterType, argumentIndex++, types);
+            {
+                int currentArg = argumentIndex++;
+                bool stringAsStrRef = rilsParameters == null || currentArg >= rilsParameters.Count
+                    ? true
+                    : string.Equals(rilsParameters[currentArg], "&str", StringComparison.Ordinal);
+                values[index] = ReadValue(parameters[index].ParameterType, currentArg, types, stringAsStrRef);
+            }
             return string.Join(", ", values);
         }
 
         private static string ReadValue(
             Type type,
             int index,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            bool stringAsStrRef = true)
         {
             string value = $"arguments[{index}]";
             if (type == typeof(bool)) return value + ".AsBool()";
@@ -516,7 +525,7 @@ namespace Rils.Unity.Editor
             if (type == typeof(float)) return value + ".AsF32()";
             if (type == typeof(double)) return value + ".AsF64()";
             if (type == typeof(char)) return "checked((char)" + value + ".AsChar().Value)";
-            if (type == typeof(string)) return value + ".AsString()";
+            if (type == typeof(string)) return stringAsStrRef ? value + ".AsStrRef()" : value + ".AsString()";
             UnityBindingTypeReport mapped = types[type];
             if (mapped.transport == "Enum") return ReadEnumValue(type, value);
             return mapped.transport == "InlineValue"
@@ -694,7 +703,8 @@ namespace Rils.Unity.Editor
                 source.Append("                ").Append(descriptorExpr).AppendLine(",");
                 source.AppendLine("                arguments =>");
                 source.AppendLine("                {");
-                AppendMonomorphizedInvocation(source, closedMethod, spec.ClrTypeArguments, inst.return_type, types);
+                AppendMonomorphizedInvocation(
+                    source, closedMethod, spec.ClrTypeArguments, inst.parameters, inst.return_type, types);
                 source.AppendLine("                }));");
             }
             source.AppendLine("        }");
@@ -707,6 +717,7 @@ namespace Rils.Unity.Editor
             StringBuilder source,
             MethodInfo closedMethod,
             Type[] clrTypeArgs,
+            IReadOnlyList<string>? rilsParameters,
             string mappedReturn,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
@@ -725,7 +736,7 @@ namespace Rils.Unity.Editor
             }
 
             string typeArgsSyntax = "<" + string.Join(", ", clrTypeArgs.Select(ManagedTypeName)) + ">";
-            string argsSyntax = Arguments(closedMethod.GetParameters(), ref argumentIndex, types);
+            string argsSyntax = Arguments(closedMethod.GetParameters(), ref argumentIndex, types, rilsParameters);
             string invocation = target + ".@" + closedMethod.Name + typeArgsSyntax + "(" + argsSyntax + ")";
 
             if (closedMethod.ReturnType == typeof(void))
@@ -837,6 +848,7 @@ namespace Rils.Unity.Editor
                 ["u32"] = "U32", ["u64"] = "U64", ["f32"] = "F32", ["f64"] = "F64",
                 ["char"] = "Char",
                 ["string"] = "String",
+                ["&str"] = "StrRef",
             };
             if (tags.TryGetValue(name, out string tag))
                 return "new RilsHostParameter(RilsValueTag." + tag + ")";

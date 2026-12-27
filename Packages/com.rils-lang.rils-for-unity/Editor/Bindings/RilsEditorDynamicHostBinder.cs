@@ -49,6 +49,7 @@ namespace Rils.Unity.Editor
                     ["f64"] = typeof(double),
                     ["char"] = typeof(char),
                     ["string"] = typeof(string),
+                    ["&str"] = typeof(string),
                 };
                 HostTypeById = new Dictionary<ulong, Type>();
                 foreach (KeyValuePair<Type, UnityBindingTypeReport> pair in scan.Types)
@@ -280,7 +281,8 @@ namespace Rils.Unity.Editor
                             member: member,
                             closedMethod: closedMethod,
                             returnOptional: returnOptional,
-                            typeErased: false);
+                            typeErased: false,
+                            rilsParameters: inst.parameters);
 
                         RilsHostParameter returnParam =
                             UnityBindingManifestEmitter.Parameter(inst.return_type, index.Scan.Types);
@@ -456,7 +458,8 @@ namespace Rils.Unity.Editor
             UnityBindingMember member,
             MethodInfo? closedMethod,
             bool returnOptional,
-            bool typeErased)
+            bool typeErased,
+            IReadOnlyList<string>? rilsParameters = null)
         {
             lock (CacheLock)
             {
@@ -466,7 +469,8 @@ namespace Rils.Unity.Editor
                 }
             }
 
-            CompiledHandler compiled = CompileMember(index, member, closedMethod, returnOptional, typeErased);
+            CompiledHandler compiled = CompileMember(
+                index, member, closedMethod, returnOptional, typeErased, rilsParameters);
             lock (CacheLock)
             {
                 s_compiledCache[cacheKey] = compiled;
@@ -479,7 +483,8 @@ namespace Rils.Unity.Editor
             UnityBindingMember member,
             MethodInfo? closedMethod,
             bool returnOptional,
-            bool typeErased)
+            bool typeErased,
+            IReadOnlyList<string>? rilsParameters = null)
         {
             ParameterInfo[] clrParams = Array.Empty<ParameterInfo>();
             bool isStatic;
@@ -558,7 +563,8 @@ namespace Rils.Unity.Editor
                 case UnityBindingAccessor.Constructor:
                 {
                     var ctor = (ConstructorInfo)member.Member;
-                    Expression[] callArgs = BuildCallArgs(clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types);
+                    Expression[] callArgs = BuildCallArgs(
+                        clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types, rilsParameters);
                     Expression call = Expression.New(ctor, callArgs);
                     returnType = declaringType;
                     body = BuildWriteValueExpression(returnType, call, handlesParam, index.Scan.Types, returnOptional: false);
@@ -591,7 +597,8 @@ namespace Rils.Unity.Editor
                     else
                     {
                         MethodInfo method = closedMethod ?? (MethodInfo)member.Member;
-                        Expression[] callArgs = BuildCallArgs(clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types);
+                        Expression[] callArgs = BuildCallArgs(
+                            clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types, rilsParameters);
                         Expression call = Expression.Call(receiverExpr, method, callArgs);
                         returnType = method.ReturnType;
                         body = BuildWriteValueExpression(returnType, call, handlesParam, index.Scan.Types, returnOptional);
@@ -643,13 +650,18 @@ namespace Rils.Unity.Editor
             Expression[] argExprs,
             ref int argCursor,
             ParameterExpression handlesParam,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            IReadOnlyList<string>? rilsParameters = null)
         {
             var result = new Expression[clrParams.Length];
             for (int i = 0; i < clrParams.Length; i++)
             {
+                int currentArg = argCursor++;
+                bool stringAsStrRef = rilsParameters == null || currentArg >= rilsParameters.Count
+                    ? true
+                    : string.Equals(rilsParameters[currentArg], "&str", StringComparison.Ordinal);
                 result[i] = BuildReadValueExpression(
-                    clrParams[i].ParameterType, argExprs[argCursor++], handlesParam, types);
+                    clrParams[i].ParameterType, argExprs[currentArg], handlesParam, types, stringAsStrRef);
             }
             return result;
         }
@@ -658,7 +670,8 @@ namespace Rils.Unity.Editor
             Type targetType,
             Expression rawValueExpr,
             ParameterExpression handlesParam,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            bool stringAsStrRef = true)
         {
             if (targetType == typeof(bool)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsBool));
             if (targetType == typeof(sbyte)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsI8));
@@ -671,7 +684,8 @@ namespace Rils.Unity.Editor
             if (targetType == typeof(ulong)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsU64));
             if (targetType == typeof(float)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsF32));
             if (targetType == typeof(double)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsF64));
-            if (targetType == typeof(string)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsString));
+            if (targetType == typeof(string))
+                return CallRaw(rawValueExpr, stringAsStrRef ? nameof(RilsRawValue.AsStrRef) : nameof(RilsRawValue.AsString));
             if (targetType == typeof(char))
             {
                 Expression rilsChar = CallRaw(rawValueExpr, nameof(RilsRawValue.AsChar));

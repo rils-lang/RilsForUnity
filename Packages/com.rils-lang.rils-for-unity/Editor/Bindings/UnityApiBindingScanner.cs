@@ -178,7 +178,7 @@ namespace Rils.Unity.Editor
                     managedType = TypeIdentity(type),
                     rilsType = RilsTypeName(type),
                     transport = "Enum",
-                    enumUnderlying = RilsTransportType(underlying,
+                    enumUnderlying = RilsReturnType(underlying,
                         new Dictionary<Type, UnityBindingTypeReport>()),
                     enumFlags = type.IsDefined(typeof(FlagsAttribute), inherit: false),
                     enumVariants = type.GetFields(BindingFlags.Public | BindingFlags.Static)
@@ -472,7 +472,7 @@ namespace Rils.Unity.Editor
                 }
                 string receiver = field.IsStatic ? string.Empty : owner.rilsType;
                 candidates.Add(Member(assembly, MemberIdentity(field), member,
-                    Parameters(receiver), RilsTransportType(field.FieldType, types),
+                    Parameters(receiver), RilsReturnType(field.FieldType, types),
                     field, UnityBindingAccessor.FieldGet, owner));
                 if (!field.IsLiteral && !field.IsInitOnly)
                 {
@@ -485,7 +485,7 @@ namespace Rils.Unity.Editor
                     {
                         candidates.Add(Member(assembly, MemberIdentity(field) + " [set]",
                             owner.rilsType + "::set_" + SnakeCase(field.Name),
-                            Parameters(receiver, RilsTransportType(field.FieldType, types)), "()",
+                            Parameters(receiver, RilsParameterType(field.FieldType, types)), "()",
                             field, UnityBindingAccessor.FieldSet, owner));
                     }
                 }
@@ -520,7 +520,7 @@ namespace Rils.Unity.Editor
                     string receiver = property.GetMethod.IsStatic ? string.Empty : owner.rilsType;
                     candidates.Add(Member(assembly, MemberIdentity(property) + " [get]",
                         owner.rilsType + "::" + SnakeCase(property.Name), Parameters(receiver),
-                        RilsTransportType(property.PropertyType, types), property,
+                        RilsReturnType(property.PropertyType, types), property,
                         UnityBindingAccessor.PropertyGet, owner));
                 }
                 if (property.SetMethod?.IsPublic == true)
@@ -535,7 +535,7 @@ namespace Rils.Unity.Editor
                     {
                         candidates.Add(Member(assembly, MemberIdentity(property) + " [set]",
                             owner.rilsType + "::set_" + SnakeCase(property.Name),
-                            Parameters(receiver, RilsTransportType(property.PropertyType, types)), "()",
+                            Parameters(receiver, RilsParameterType(property.PropertyType, types)), "()",
                             property, UnityBindingAccessor.PropertySet, owner));
                     }
                 }
@@ -604,10 +604,10 @@ namespace Rils.Unity.Editor
             if (!method.IsStatic && method is MethodInfo)
                 mappedParameters.Add(RilsTypeName(method.DeclaringType!));
             mappedParameters.AddRange(method.GetParameters()
-                .Select(parameter => RilsTransportType(parameter.ParameterType, types)));
+                .Select(parameter => RilsParameterType(parameter.ParameterType, types)));
             string mappedReturn = method is ConstructorInfo
                 ? RilsTypeName(method.DeclaringType!)
-                : RilsTransportType(((MethodInfo)method).ReturnType, types);
+                : RilsReturnType(((MethodInfo)method).ReturnType, types);
             candidates.Add(Member(assembly, identity, rilsName,
                 string.Join(",", mappedParameters), mappedReturn, method,
                 method is ConstructorInfo ? UnityBindingAccessor.Constructor : UnityBindingAccessor.Method,
@@ -719,7 +719,7 @@ namespace Rils.Unity.Editor
             }
             else
             {
-                mappedReturn = RilsTransportType(method.ReturnType, types);
+                mappedReturn = RilsReturnType(method.ReturnType, types);
             }
 
             var mappedParameters = new List<string>();
@@ -729,7 +729,7 @@ namespace Rils.Unity.Editor
             {
                 mappedParameters.Add(genericArgNames.TryGetValue(p.ParameterType, out string? tpName)
                     ? tpName
-                    : RilsTransportType(p.ParameterType, types));
+                    : RilsParameterType(p.ParameterType, types));
             }
 
             var memberReport = new UnityBindingMemberReport
@@ -1109,7 +1109,14 @@ namespace Rils.Unity.Editor
             return 5;
         }
 
-        private static string RilsTransportType(
+        private static string RilsParameterType(
+            Type type, IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            if (type == typeof(string)) return "&str";
+            return RilsReturnType(type, types);
+        }
+
+        private static string RilsReturnType(
             Type type, IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
             if (type == typeof(void)) return "()";

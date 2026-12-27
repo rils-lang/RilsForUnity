@@ -56,6 +56,16 @@ namespace Rils.CSharp
             }
         }
 
+        internal static string ReadBorrowedStrRef(ulong ptr, ulong byteLength)
+        {
+            if (byteLength == 0) return string.Empty;
+            if (ptr == 0 || byteLength > int.MaxValue)
+            {
+                throw new InvalidOperationException("Native Rils borrowed &str slice has an invalid pointer or length.");
+            }
+            return Encoding.UTF8.GetString((byte*)ptr, checked((int)byteLength));
+        }
+
         internal static string TakeString(ulong handle)
         {
             try

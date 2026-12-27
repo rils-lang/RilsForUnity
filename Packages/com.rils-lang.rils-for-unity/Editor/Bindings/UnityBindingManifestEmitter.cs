@@ -184,6 +184,11 @@ namespace Rils.Unity.Editor
 
         internal static RilsHostReceiver Receiver(UnityBindingMember member)
         {
+            if (member.Accessor == UnityBindingAccessor.ObjectTryCast ||
+                member.Accessor == UnityBindingAccessor.ObjectIsType)
+            {
+                return RilsHostReceiver.RefSelf;
+            }
             bool isStatic;
             switch (member.Member)
             {

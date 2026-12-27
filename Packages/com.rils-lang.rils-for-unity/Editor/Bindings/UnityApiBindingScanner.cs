@@ -80,6 +80,10 @@ namespace Rils.Unity.Editor
                     ScanFields(assemblyName, type, owner, supportedTypes, candidates, report);
                     ScanProperties(assemblyName, type, owner, supportedTypes, candidates, report);
                     ScanMethods(assemblyName, type, owner, supportedTypes, candidates, report);
+                    if (type == typeof(UnityObject))
+                    {
+                        AddSyntheticObjectCastMembers(assemblyName, type, owner, candidates);
+                    }
                 }
             }
             IReadOnlyList<UnityBindingMember> members = ResolveOverloads(candidates, report);
@@ -471,9 +475,11 @@ namespace Rils.Unity.Editor
                     continue;
                 }
                 string receiver = field.IsStatic ? string.Empty : owner.rilsType;
+                bool returnOptional = IsNullableHostHandleReturn(field, field.FieldType, types);
+                string mappedReturn = FormatReturnType(field.FieldType, types, returnOptional);
                 candidates.Add(Member(assembly, MemberIdentity(field), member,
-                    Parameters(receiver), RilsReturnType(field.FieldType, types),
-                    field, UnityBindingAccessor.FieldGet, owner));
+                    Parameters(receiver), mappedReturn,
+                    field, UnityBindingAccessor.FieldGet, owner, returnOptional));
                 if (!field.IsLiteral && !field.IsInitOnly)
                 {
                     if (owner.transport == "InlineValue" && !field.IsStatic)
@@ -518,10 +524,12 @@ namespace Rils.Unity.Editor
                 if (property.GetMethod?.IsPublic == true)
                 {
                     string receiver = property.GetMethod.IsStatic ? string.Empty : owner.rilsType;
+                    bool returnOptional = IsNullableHostHandleReturn(property, property.PropertyType, types);
+                    string mappedReturn = FormatReturnType(property.PropertyType, types, returnOptional);
                     candidates.Add(Member(assembly, MemberIdentity(property) + " [get]",
                         owner.rilsType + "::" + SnakeCase(property.Name), Parameters(receiver),
-                        RilsReturnType(property.PropertyType, types), property,
-                        UnityBindingAccessor.PropertyGet, owner));
+                        mappedReturn, property,
+                        UnityBindingAccessor.PropertyGet, owner, returnOptional));
                 }
                 if (property.SetMethod?.IsPublic == true)
                 {
@@ -558,6 +566,68 @@ namespace Rils.Unity.Editor
                 AddCallable(assembly, method, owner.rilsType + "::" + SnakeCase(method.Name),
                     types, candidates, report);
             }
+        }
+
+        private static void AddSyntheticObjectCastMembers(
+            string assembly,
+            Type objectType,
+            UnityBindingTypeReport owner,
+            List<UnityBindingMember> candidates)
+        {
+            var typeParam = new UnityBindingGenericParamReport
+            {
+                name = "T",
+                baseType = owner.rilsType,
+                constraint = "HostHandle",
+            };
+
+            var tryCastReport = new UnityBindingMemberReport
+            {
+                assembly = assembly,
+                managedMember = "UnityEngine.Object.RilsTryCast<T>()",
+                rilsMember = owner.rilsType + "::try_cast",
+                genericTypeParamName = "T",
+                genericTypeParamBase = owner.rilsType,
+                genericTypeParams = new List<UnityBindingGenericParamReport> { typeParam },
+                genericDispatchMode = "type_erased",
+                mappedParameters = owner.rilsType,
+                mappedReturn = "Option<T>",
+            };
+            candidates.Add(new UnityBindingMember(
+                tryCastReport,
+                objectType,
+                UnityBindingAccessor.ObjectTryCast,
+                owner,
+                returnOptional: true,
+                genericDispatchMode: RilsHostGenericDispatchMode.TypeErased));
+
+            var isTypeReport = new UnityBindingMemberReport
+            {
+                assembly = assembly,
+                managedMember = "UnityEngine.Object.RilsIsType<T>()",
+                rilsMember = owner.rilsType + "::is_type",
+                genericTypeParamName = "T",
+                genericTypeParamBase = owner.rilsType,
+                genericTypeParams = new List<UnityBindingGenericParamReport>
+                {
+                    new UnityBindingGenericParamReport
+                    {
+                        name = "T",
+                        baseType = owner.rilsType,
+                        constraint = "HostHandle",
+                    },
+                },
+                genericDispatchMode = "type_erased",
+                mappedParameters = owner.rilsType,
+                mappedReturn = "bool",
+            };
+            candidates.Add(new UnityBindingMember(
+                isTypeReport,
+                objectType,
+                UnityBindingAccessor.ObjectIsType,
+                owner,
+                returnOptional: false,
+                genericDispatchMode: RilsHostGenericDispatchMode.TypeErased));
         }
 
         private static void AddCallable(
@@ -605,13 +675,15 @@ namespace Rils.Unity.Editor
                 mappedParameters.Add(RilsTypeName(method.DeclaringType!));
             mappedParameters.AddRange(method.GetParameters()
                 .Select(parameter => RilsParameterType(parameter.ParameterType, types)));
+            bool returnOptional = method is MethodInfo nonGenericMethod &&
+                IsNullableHostHandleReturn(nonGenericMethod, nonGenericMethod.ReturnType, types);
             string mappedReturn = method is ConstructorInfo
                 ? RilsTypeName(method.DeclaringType!)
-                : RilsReturnType(((MethodInfo)method).ReturnType, types);
+                : FormatReturnType(((MethodInfo)method).ReturnType, types, returnOptional);
             candidates.Add(Member(assembly, identity, rilsName,
                 string.Join(",", mappedParameters), mappedReturn, method,
                 method is ConstructorInfo ? UnityBindingAccessor.Constructor : UnityBindingAccessor.Method,
-                types[method.DeclaringType!]));
+                types[method.DeclaringType!], returnOptional));
         }
 
         private static bool TryAddGenericCallable(
@@ -707,19 +779,20 @@ namespace Rils.Unity.Editor
                 ? RilsHostGenericDispatchMode.TypeErased
                 : RilsHostGenericDispatchMode.Monomorphized;
 
-            bool returnOptional = false;
+            bool returnOptional;
             string mappedReturn;
             if (returnIsTypeParam)
             {
                 string returnTpName = genericArgNames[method.ReturnType];
                 UnityBindingGenericParamReport returnTpReport = typeParamReports
                     .First(p => string.Equals(p.name, returnTpName, StringComparison.Ordinal));
-                returnOptional = returnTpReport.constraint == "HostHandle" && IsOptionalGenericLookup(method.Name);
+                returnOptional = returnTpReport.constraint == "HostHandle";
                 mappedReturn = returnOptional ? $"Option<{returnTpName}>" : returnTpName;
             }
             else
             {
-                mappedReturn = RilsReturnType(method.ReturnType, types);
+                returnOptional = IsNullableHostHandleReturn(method, method.ReturnType, types);
+                mappedReturn = FormatReturnType(method.ReturnType, types, returnOptional);
             }
 
             var mappedParameters = new List<string>();
@@ -918,11 +991,40 @@ namespace Rils.Unity.Editor
             return true;
         }
 
-        private static bool IsOptionalGenericLookup(string methodName) =>
-            methodName.StartsWith("Get", StringComparison.Ordinal) ||
-            methodName.StartsWith("Find", StringComparison.Ordinal) ||
-            methodName.StartsWith("Load", StringComparison.Ordinal) ||
-            methodName.StartsWith("Try", StringComparison.Ordinal);
+        private static bool IsNullableHostHandleReturn(
+            MemberInfo member,
+            Type returnType,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            if (IsGuaranteedNonNullUnityReturn(member)) return false;
+            return types.TryGetValue(returnType, out UnityBindingTypeReport? report)
+                && report.transport == "HostHandle";
+        }
+
+        private static bool IsGuaranteedNonNullUnityReturn(MemberInfo member)
+        {
+            if (member is ConstructorInfo) return true;
+            if (member is PropertyInfo property)
+            {
+                Type? declaring = property.DeclaringType;
+                if (declaring == typeof(GameObject))
+                    return property.Name == "transform" || property.Name == "gameObject";
+                if (declaring == typeof(Component))
+                    return property.Name == "transform" || property.Name == "gameObject";
+                if (declaring == typeof(Transform))
+                    return property.Name == "root";
+            }
+            return false;
+        }
+
+        private static string FormatReturnType(
+            Type returnType,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            bool returnOptional)
+        {
+            string baseName = RilsReturnType(returnType, types);
+            return returnOptional ? $"Option<{baseName}>" : baseName;
+        }
 
         private static bool IsTransportable(
             Type type,
@@ -1095,6 +1197,7 @@ namespace Rils.Unity.Editor
                 MethodBase method => method.IsStatic,
                 FieldInfo field => field.IsStatic,
                 PropertyInfo property => (property.GetMethod ?? property.SetMethod)!.IsStatic,
+                Type => false,
                 _ => true,
             };
             bool isGet = member.Accessor == UnityBindingAccessor.PropertyGet ||
@@ -1226,7 +1329,8 @@ namespace Rils.Unity.Editor
 
         private static UnityBindingMember Member(
             string assembly, string managed, string rils, string parameters, string returnType,
-            MemberInfo member, UnityBindingAccessor accessor, UnityBindingTypeReport owner) =>
+            MemberInfo member, UnityBindingAccessor accessor, UnityBindingTypeReport owner,
+            bool returnOptional = false) =>
             new UnityBindingMember(
                 new UnityBindingMemberReport
                 {
@@ -1238,7 +1342,8 @@ namespace Rils.Unity.Editor
                 },
                 member,
                 accessor,
-                owner);
+                owner,
+                returnOptional: returnOptional);
 
         private static void SortReport(UnityBindingReport report)
         {

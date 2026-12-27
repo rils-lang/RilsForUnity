@@ -234,12 +234,14 @@ namespace Rils.Unity.Editor
                     UnityBindingMember? member = ResolveGenericMember(index, inst);
                     if (member == null) continue;
 
+                    bool isSyntheticCast = member.Accessor == UnityBindingAccessor.ObjectTryCast
+                                           || member.Accessor == UnityBindingAccessor.ObjectIsType;
                     if (!inst.monomorphized)
                     {
                         string canonical = member.Report.assembly + ":" + member.Report.managedMember;
                         ulong id = RilsHostStableId.FromCanonicalName(canonical);
                         if (hosts.ContainsFunctionId(id)) continue;
-                        if (member.CompanionTypeMethod == null) continue;
+                        if (!isSyntheticCast && member.CompanionTypeMethod == null) continue;
 
                         CompiledHandler compiled = GetOrCompileMember(
                             cacheKey: "te:" + canonical,
@@ -271,8 +273,9 @@ namespace Rils.Unity.Editor
                             continue;
                         }
 
-                        var genericMethod = (MethodInfo)member.Member;
-                        MethodInfo closedMethod = genericMethod.MakeGenericMethod(clrTypeArgs);
+                        MethodInfo? closedMethod = isSyntheticCast
+                            ? null
+                            : ((MethodInfo)member.Member).MakeGenericMethod(clrTypeArgs);
                         bool returnOptional = inst.return_type.StartsWith("Option<", StringComparison.Ordinal);
 
                         CompiledHandler compiled = GetOrCompileMember(
@@ -282,7 +285,8 @@ namespace Rils.Unity.Editor
                             closedMethod: closedMethod,
                             returnOptional: returnOptional,
                             typeErased: false,
-                            rilsParameters: inst.parameters);
+                            rilsParameters: inst.parameters,
+                            castTargetType: isSyntheticCast ? clrTypeArgs[0] : null);
 
                         RilsHostParameter returnParam =
                             UnityBindingManifestEmitter.Parameter(inst.return_type, index.Scan.Types);
@@ -459,7 +463,8 @@ namespace Rils.Unity.Editor
             MethodInfo? closedMethod,
             bool returnOptional,
             bool typeErased,
-            IReadOnlyList<string>? rilsParameters = null)
+            IReadOnlyList<string>? rilsParameters = null,
+            Type? castTargetType = null)
         {
             lock (CacheLock)
             {
@@ -470,7 +475,7 @@ namespace Rils.Unity.Editor
             }
 
             CompiledHandler compiled = CompileMember(
-                index, member, closedMethod, returnOptional, typeErased, rilsParameters);
+                index, member, closedMethod, returnOptional, typeErased, rilsParameters, castTargetType);
             lock (CacheLock)
             {
                 s_compiledCache[cacheKey] = compiled;
@@ -484,11 +489,12 @@ namespace Rils.Unity.Editor
             MethodInfo? closedMethod,
             bool returnOptional,
             bool typeErased,
-            IReadOnlyList<string>? rilsParameters = null)
+            IReadOnlyList<string>? rilsParameters = null,
+            Type? castTargetType = null)
         {
             ParameterInfo[] clrParams = Array.Empty<ParameterInfo>();
             bool isStatic;
-            Type declaringType = member.Member.DeclaringType!;
+            Type declaringType = member.DeclaringType;
             int extraSetterParam = 0;
 
             switch (member.Accessor)
@@ -516,6 +522,10 @@ namespace Rils.Unity.Editor
                 case UnityBindingAccessor.PropertySet:
                     isStatic = ((PropertyInfo)member.Member).SetMethod!.IsStatic;
                     extraSetterParam = 1;
+                    break;
+                case UnityBindingAccessor.ObjectTryCast:
+                case UnityBindingAccessor.ObjectIsType:
+                    isStatic = false;
                     break;
                 default:
                     throw new InvalidOperationException($"Unsupported accessor '{member.Accessor}'.");
@@ -609,7 +619,7 @@ namespace Rils.Unity.Editor
                 {
                     var field = (FieldInfo)member.Member;
                     Expression access = Expression.Field(receiverExpr, field);
-                    body = BuildWriteValueExpression(field.FieldType, access, handlesParam, index.Scan.Types, returnOptional: false);
+                    body = BuildWriteValueExpression(field.FieldType, access, handlesParam, index.Scan.Types, returnOptional);
                     break;
                 }
                 case UnityBindingAccessor.FieldSet:
@@ -625,7 +635,7 @@ namespace Rils.Unity.Editor
                 {
                     var prop = (PropertyInfo)member.Member;
                     Expression access = Expression.Property(receiverExpr, prop);
-                    body = BuildWriteValueExpression(prop.PropertyType, access, handlesParam, index.Scan.Types, returnOptional: false);
+                    body = BuildWriteValueExpression(prop.PropertyType, access, handlesParam, index.Scan.Types, returnOptional);
                     break;
                 }
                 case UnityBindingAccessor.PropertySet:
@@ -635,6 +645,45 @@ namespace Rils.Unity.Editor
                     body = Expression.Block(
                         Expression.Assign(Expression.Property(receiverExpr, prop), val),
                         Expression.Property(null, typeof(RilsRawValue).GetProperty(nameof(RilsRawValue.Unit))!));
+                    break;
+                }
+                case UnityBindingAccessor.ObjectTryCast:
+                case UnityBindingAccessor.ObjectIsType:
+                {
+                    Expression isMatchExpr;
+                    if (typeErased)
+                    {
+                        Expression typeIdExpr = Expression.Call(
+                            argExprs[argCursor],
+                            typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.AsU64))!);
+                        Expression targetTypeExpr = Expression.Call(
+                            typeof(RilsEditorDynamicSupport).GetMethod(
+                                nameof(RilsEditorDynamicSupport.ResolveHostType))!,
+                            Expression.Constant(index.HostTypeById),
+                            typeIdExpr);
+                        isMatchExpr = Expression.Call(
+                            targetTypeExpr,
+                            typeof(Type).GetMethod(nameof(Type.IsInstanceOfType))!,
+                            Expression.Convert(receiverExpr!, typeof(object)));
+                    }
+                    else
+                    {
+                        isMatchExpr = Expression.TypeIs(receiverExpr!, castTargetType!);
+                    }
+
+                    if (member.Accessor == UnityBindingAccessor.ObjectTryCast)
+                    {
+                        body = Expression.Condition(
+                            isMatchExpr,
+                            argExprs[0],
+                            Expression.Property(null, typeof(RilsRawValue).GetProperty(nameof(RilsRawValue.NullHandle))!));
+                    }
+                    else
+                    {
+                        body = Expression.Call(
+                            typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.From), new[] { typeof(bool) })!,
+                            isMatchExpr);
+                    }
                     break;
                 }
                 default:
@@ -725,11 +774,18 @@ namespace Rils.Unity.Editor
                     valueExpr,
                     Expression.Property(null, typeof(RilsRawValue).GetProperty(nameof(RilsRawValue.Unit))!));
             }
+            if (returnType == typeof(string))
+            {
+                MethodInfo fromMethod = typeof(RilsRawValue).GetMethod(
+                    nameof(RilsRawValue.From),
+                    new[] { typeof(string) })!;
+                Expression nonNull = Expression.Coalesce(valueExpr, Expression.Constant(string.Empty));
+                return Expression.Call(fromMethod, nonNull);
+            }
             if (returnType == typeof(bool) || returnType == typeof(sbyte) || returnType == typeof(short) ||
                 returnType == typeof(int) || returnType == typeof(long) || returnType == typeof(byte) ||
                 returnType == typeof(ushort) || returnType == typeof(uint) || returnType == typeof(ulong) ||
-                returnType == typeof(float) || returnType == typeof(double) || returnType == typeof(char) ||
-                returnType == typeof(string))
+                returnType == typeof(float) || returnType == typeof(double) || returnType == typeof(char))
             {
                 MethodInfo fromMethod = typeof(RilsRawValue).GetMethod(
                     nameof(RilsRawValue.From),

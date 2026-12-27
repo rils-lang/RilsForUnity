@@ -108,7 +108,7 @@ namespace RilsForUnity.Tests
                     member.rilsMember == "unity_engine::GameObject::add_component" &&
                     member.genericTypeParamName == "T");
             Assert.That(addComponent.genericTypeParamBase, Is.EqualTo("unity_engine::Component"));
-            Assert.That(addComponent.mappedReturn, Is.EqualTo("T"));
+            Assert.That(addComponent.mappedReturn, Is.EqualTo("Option<T>"));
 
             // Manifest v7 loose generic scan unlocks monomorphized Unity generics without System.Type companions.
             UnityBindingMemberReport instantiate = scan.Members
@@ -119,7 +119,7 @@ namespace RilsForUnity.Tests
                     member.mappedParameters == "T");
             Assert.That(instantiate.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
             Assert.That(instantiate.genericDispatchMode, Is.EqualTo("monomorphized"));
-            Assert.That(instantiate.mappedReturn, Is.EqualTo("T"));
+            Assert.That(instantiate.mappedReturn, Is.EqualTo("Option<T>"));
 
             UnityBindingMemberReport resourcesLoad = scan.Members
                 .Select(member => member.Report)
@@ -135,7 +135,56 @@ namespace RilsForUnity.Tests
                 .Select(member => member.Report)
                 .Single(member => member.rilsMember == "unity_engine::GameObject::find");
             Assert.That(gameObjectFind.mappedParameters, Is.EqualTo("&str"));
-            Assert.That(gameObjectFind.mappedReturn, Is.EqualTo("unity_engine::GameObject"));
+            Assert.That(gameObjectFind.mappedReturn, Is.EqualTo("Option<unity_engine::GameObject>"));
+
+            UnityBindingMemberReport gameObjectGetComponentByName = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::GameObject::get_component" &&
+                    string.IsNullOrEmpty(member.genericTypeParamName) &&
+                    member.mappedParameters == "unity_engine::GameObject,&str");
+            Assert.That(gameObjectGetComponentByName.mappedReturn, Is.EqualTo("Option<unity_engine::Component>"));
+
+            UnityBindingMemberReport transformParent = scan.Members
+                .Select(member => member.Report)
+                .Single(member => member.rilsMember == "unity_engine::Transform::parent");
+            Assert.That(transformParent.mappedReturn, Is.EqualTo("Option<unity_engine::Transform>"));
+
+            // Guaranteed non-null invariants stay non-Option<T>.
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::GameObject::transform").mappedReturn,
+                Is.EqualTo("unity_engine::Transform"));
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::GameObject::game_object").mappedReturn,
+                Is.EqualTo("unity_engine::GameObject"));
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::Component::transform").mappedReturn,
+                Is.EqualTo("unity_engine::Transform"));
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::Component::game_object").mappedReturn,
+                Is.EqualTo("unity_engine::GameObject"));
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::Transform::root").mappedReturn,
+                Is.EqualTo("unity_engine::Transform"));
+            Assert.That(scan.Members.Select(m => m.Report)
+                .Single(m => m.rilsMember == "unity_engine::GameObject::new" && m.mappedParameters == "&str").mappedReturn,
+                Is.EqualTo("unity_engine::GameObject"));
+
+            UnityBindingMemberReport objectTryCast = scan.Members
+                .Select(member => member.Report)
+                .Single(member => member.rilsMember == "unity_engine::Object::try_cast");
+            Assert.That(objectTryCast.genericTypeParamName, Is.EqualTo("T"));
+            Assert.That(objectTryCast.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
+            Assert.That(objectTryCast.genericDispatchMode, Is.EqualTo("type_erased"));
+            Assert.That(objectTryCast.mappedReturn, Is.EqualTo("Option<T>"));
+
+            UnityBindingMemberReport objectIsType = scan.Members
+                .Select(member => member.Report)
+                .Single(member => member.rilsMember == "unity_engine::Object::is_type");
+            Assert.That(objectIsType.genericTypeParamName, Is.EqualTo("T"));
+            Assert.That(objectIsType.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
+            Assert.That(objectIsType.genericDispatchMode, Is.EqualTo("type_erased"));
+            Assert.That(objectIsType.mappedReturn, Is.EqualTo("bool"));
 
             UnityBindingMemberReport findFirst = scan.Members
                 .Select(member => member.Report)
@@ -158,6 +207,10 @@ namespace RilsForUnity.Tests
             StringAssert.Contains("RilsGeneratedBindingSupport.BoxOptionalRaw(handles,", gameObjectBindings);
             StringAssert.Contains("new RilsHostParameter(RilsValueTag.StrRef)", gameObjectBindings);
             StringAssert.Contains("arguments[0].AsStrRef()", gameObjectBindings);
+            string objectBindings = sources["UnityEngine_ObjectBindings.g.cs"];
+            StringAssert.Contains("targetType.IsInstanceOfType(receiver) ? arguments[0] : RilsRawValue.NullHandle", objectBindings);
+            StringAssert.Contains("RilsRawValue.From(targetType.IsInstanceOfType(receiver))", objectBindings);
+            StringAssert.Contains("RilsRawValue.From((receiver.@name) ?? string.Empty)", objectBindings);
             string vector3 = sources["UnityEngine_Vector3Bindings.g.cs"];
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32())", vector3);
             StringAssert.Contains("new global::UnityEngine.Vector3(arguments[0].AsF32(), arguments[1].AsF32(), arguments[2].AsF32())", vector3);
@@ -296,7 +349,7 @@ namespace RilsForUnity.Tests
                     use unity_engine::*;
 
                     pub fn test_components() -> i32 {
-                        let mut host: GameObject = GameObject::find(""RilsGenericHostTest"");
+                        let mut host: GameObject = GameObject::find(""RilsGenericHostTest"").unwrap();
                         let mut score: i32 = 0;
 
                         match host.get_component::<Transform>() {
@@ -313,7 +366,7 @@ namespace RilsForUnity.Tests
                             None => { score = score + 20; },
                         }
 
-                        let mut added: Light = host.add_component::<Light>();
+                        let mut added: Light = host.add_component::<Light>().unwrap();
                         added.set_intensity(2.5f32);
 
                         match host.get_component::<Light>() {
@@ -340,7 +393,7 @@ namespace RilsForUnity.Tests
                             None => {},
                         }
 
-                        let by_name: Component = host.get_component(""Transform"");
+                        let by_name: Component = host.get_component(""Transform"").unwrap();
                         if by_name.name().len() > 0usize {
                             score = score + 640;
                         }
@@ -348,8 +401,8 @@ namespace RilsForUnity.Tests
                         // Verify &string -> &str deref coercion and explicit .as_str() on overloaded host APIs,
                         // plus Unicode round-trip via borrowed &str setter and owned string getter.
                         let owned_type = ""Transform"".to_string();
-                        let by_ref: Component = host.get_component(&owned_type);
-                        let by_slice: Component = host.get_component(owned_type.as_str());
+                        let by_ref: Component = host.get_component(&owned_type).unwrap();
+                        let by_slice: Component = host.get_component(owned_type.as_str()).unwrap();
                         if by_ref.name().len() > 0usize && by_slice.name().len() > 0usize {
                             score = score + 1280;
                         }
@@ -359,13 +412,50 @@ namespace RilsForUnity.Tests
                             score = score + 2560;
                         }
 
+                        // Verify Object::try_cast::<T>() and Object::is_type::<T>() inherited on Component.
+                        if by_name.is_type::<Transform>() && by_name.is_type::<Component>() && !by_name.is_type::<Camera>() {
+                            score = score + 5120;
+                        }
+                        match by_name.try_cast::<Transform>() {
+                            Some(tf) => {
+                                if tf.position().x() > 1.0f32 {
+                                    score = score + 10240;
+                                }
+                            },
+                            None => {},
+                        }
+                        match by_name.try_cast::<Camera>() {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 20480; },
+                        }
+
+                        // Verify non-generic nullable Unity APIs safely return None instead of throwing.
+                        match GameObject::find(""__rils_nonexistent_go__"") {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 40960; },
+                        }
+                        match host.get_component(""NonExistentComponent"") {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 81920; },
+                        }
+                        // Guaranteed non-null transform()/root() return T directly; parent() returns Option<Transform>.
+                        let host_tf: Transform = host.transform();
+                        match host_tf.parent() {
+                            Some(_) => { score = score + 100000; },
+                            None => {
+                                if host_tf.root().name().len() > 0usize {
+                                    score = score + 163840;
+                                }
+                            },
+                        }
+
                         score
                     }
                 ", "generated-generic-components.rils");
 
                 using RilsInstance instance = module.CreateInstance();
                 RilsValue result = instance.Call("test_components");
-                Assert.That(result.AsI32(), Is.EqualTo(5110));
+                Assert.That(result.AsI32(), Is.EqualTo(327670));
 
                 Assert.Throws<RilsException>(() =>
                 {
@@ -378,6 +468,19 @@ namespace RilsForUnity.Tests
                             }
                         }
                     ", "generated-generic-invalid-bound.rils");
+                });
+
+                Assert.Throws<RilsException>(() =>
+                {
+                    using RilsModule invalidCast = runtime.Compile(@"
+                        use unity_engine::*;
+                        pub fn invalid_cast(host: GameObject) -> i32 {
+                            match host.try_cast::<Vector3>() {
+                                Some(_) => 1,
+                                None => 0,
+                            }
+                        }
+                    ", "generated-generic-invalid-cast-bound.rils");
                 });
             }
             finally
@@ -415,8 +518,8 @@ namespace RilsForUnity.Tests
                     use unity_engine::*;
 
                     pub fn run_dynamic_generics() -> i32 {
-                        let go: GameObject = GameObject::find(""RilsDynamicGenericSource"");
-                        let clone: GameObject = Object::instantiate::<GameObject>(go);
+                        let go: GameObject = GameObject::find(""RilsDynamicGenericSource"").unwrap();
+                        let clone: GameObject = Object::instantiate::<GameObject>(go).unwrap();
                         let mut score: i32 = 0;
 
                         if clone.name().len() > 0usize {
@@ -443,6 +546,36 @@ namespace RilsForUnity.Tests
                         let b: Vector3 = Vector3::new(3.0f32, 4.0f32, 0.0f32);
                         if Vector3::distance(a, b) > 4.9f32 {
                             score = score + 80;
+                        }
+
+                        let comp: Component = clone.get_component(""Transform"").unwrap();
+                        if comp.is_type::<Transform>() && !comp.is_type::<Camera>() {
+                            score = score + 320;
+                        }
+                        match comp.try_cast::<Transform>() {
+                            Some(tf) => {
+                                if tf.name().len() > 0usize {
+                                    score = score + 640;
+                                }
+                            },
+                            None => {},
+                        }
+                        match comp.try_cast::<Camera>() {
+                            Some(_) => { score = score + 10000; },
+                            None => { score = score + 1280; },
+                        }
+
+                        match GameObject::find(""__rils_missing_dynamic__"") {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 2560; },
+                        }
+                        match clone.get_component(""Camera"") {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 5120; },
+                        }
+                        match clone.transform().parent() {
+                            Some(_) => { score = score + 100000; },
+                            None => { score = score + 10240; },
                         }
 
                         Object::destroy_immediate(clone);
@@ -482,7 +615,7 @@ namespace RilsForUnity.Tests
                 using RilsModule loaded = execRt.LoadBytecode(bytecode);
                 loaded.ValidateHost();
                 using RilsInstance instance = loaded.CreateInstance();
-                Assert.That(instance.Call("run_dynamic_generics").AsI32(), Is.EqualTo(310));
+                Assert.That(instance.Call("run_dynamic_generics").AsI32(), Is.EqualTo(20470));
             }
             finally
             {
@@ -518,9 +651,15 @@ namespace RilsForUnity.Tests
                     use unity_engine::*;
 
                     pub fn player_hot_path(host: GameObject) -> f32 {
-                        let clone: GameObject = Object::instantiate::<GameObject>(host);
+                        let clone: GameObject = Object::instantiate::<GameObject>(host).unwrap();
                         let _ = resources::load::<TextAsset>(""cfg"");
                         let mut dist: f32 = 0.0f32;
+                        if clone.is_type::<GameObject>() {
+                            match clone.try_cast::<GameObject>() {
+                                Some(_) => { dist = dist + 1.0f32; },
+                                None => {},
+                            }
+                        }
                         match clone.get_component::<Transform>() {
                             Some(tf) => {
                                 dist = Vector3::distance(tf.position(), Vector3::new(1.0f32, 2.0f32, 3.0f32));
@@ -551,6 +690,8 @@ namespace RilsForUnity.Tests
             StringAssert.Contains("global::UnityEngine.Object.@Instantiate<global::UnityEngine.GameObject>(", specs);
             StringAssert.Contains("global::UnityEngine.Resources.@Load<global::UnityEngine.TextAsset>(arguments[0].AsStrRef())", specs);
             StringAssert.Contains("new RilsHostParameter(RilsValueTag.StrRef)", specs);
+            StringAssert.Contains("return receiver is global::UnityEngine.GameObject ? arguments[0] : RilsRawValue.NullHandle;", specs);
+            StringAssert.Contains("return RilsRawValue.From(receiver is global::UnityEngine.GameObject);", specs);
             StringAssert.Contains("RilsGenericSpecializationsBindings.Register(registry, handles);",
                 shakenSources["RilsGeneratedBindingCatalog.g.cs"]);
 

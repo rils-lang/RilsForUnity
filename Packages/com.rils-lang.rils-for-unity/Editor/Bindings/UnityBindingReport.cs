@@ -49,6 +49,8 @@ namespace Rils.Unity.Editor
         FieldSet,
         PropertyGet,
         PropertySet,
+        ObjectTryCast,
+        ObjectIsType,
     }
 
     internal sealed class UnityBindingMember
@@ -75,6 +77,7 @@ namespace Rils.Unity.Editor
 
         internal UnityBindingMemberReport Report { get; }
         internal MemberInfo Member { get; }
+        internal Type DeclaringType => Member is Type type ? type : Member.DeclaringType!;
         internal UnityBindingAccessor Accessor { get; }
         internal UnityBindingTypeReport Owner { get; }
         /// For type-erased generic Unity methods (e.g. `GetComponent<T>()`), the non-generic `System.Type`

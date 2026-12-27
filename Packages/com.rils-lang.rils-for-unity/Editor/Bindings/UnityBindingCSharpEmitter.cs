@@ -60,7 +60,7 @@ namespace Rils.Unity.Editor
                 ["RilsGeneratedBindingCatalog.g.cs"] = Catalog(scan, emittedMembers, specializations),
             };
             Dictionary<Type, UnityBindingMember[]> membersByType = emittedMembers
-                .GroupBy(member => member.Member.DeclaringType!)
+                .GroupBy(member => member.DeclaringType)
                 .ToDictionary(group => group.Key, group => group.ToArray());
             foreach (Type type in scan.Types
                          .Where(pair => pair.Value.transport == "InlineValue" || membersByType.ContainsKey(pair.Key))
@@ -241,7 +241,7 @@ namespace Rils.Unity.Editor
                 source.Append("            registry.Register(")
                     .Append(TypeDescriptorExpression(type)).AppendLine(");");
             }
-            foreach (Type type in emittedMembers.Select(member => member.Member.DeclaringType!)
+            foreach (Type type in emittedMembers.Select(member => member.DeclaringType)
                          .Distinct().OrderBy(ManagedTypeName, StringComparer.Ordinal))
             {
                 source.Append("            ").Append(ClassName(type))
@@ -403,8 +403,8 @@ namespace Rils.Unity.Editor
             bool isStatic = IsStatic(binding);
             if (!isStatic && binding.Accessor != UnityBindingAccessor.Constructor)
             {
-                receiver = ReadValue(binding.Member.DeclaringType!, argumentIndex++, types);
-                source.Append("                    ").Append(ManagedTypeName(binding.Member.DeclaringType!))
+                receiver = ReadValue(binding.DeclaringType, argumentIndex++, types);
+                source.Append("                    ").Append(ManagedTypeName(binding.DeclaringType))
                     .Append(" receiver = ").Append(receiver).AppendLine(";");
                 receiver = "receiver";
             }
@@ -473,6 +473,16 @@ namespace Rils.Unity.Editor
                                  ReadValue(setProperty.PropertyType, argumentIndex, types);
                     returnType = typeof(void);
                     break;
+                case UnityBindingAccessor.ObjectTryCast:
+                    source.Append("                    Type targetType = RilsGeneratedBindingSupport.ResolveHostType(arguments[")
+                        .Append(argumentIndex).AppendLine("].AsU64());");
+                    source.AppendLine("                    return targetType.IsInstanceOfType(receiver) ? arguments[0] : RilsRawValue.NullHandle;");
+                    return;
+                case UnityBindingAccessor.ObjectIsType:
+                    source.Append("                    Type targetType = RilsGeneratedBindingSupport.ResolveHostType(arguments[")
+                        .Append(argumentIndex).AppendLine("].AsU64());");
+                    source.AppendLine("                    return RilsRawValue.From(targetType.IsInstanceOfType(receiver));");
+                    return;
                 default: throw new InvalidOperationException("Unsupported binding accessor.");
             }
 
@@ -483,7 +493,7 @@ namespace Rils.Unity.Editor
             }
             else
             {
-                source.Append("                    return ").Append(WriteValue(returnType, invocation, types))
+                source.Append("                    return ").Append(WriteValue(returnType, invocation, types, binding.ReturnOptional))
                     .AppendLine(";");
             }
         }
@@ -536,20 +546,24 @@ namespace Rils.Unity.Editor
         private static string WriteValue(
             Type type,
             string expression,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            bool returnOptional = false)
         {
+            if (type == typeof(string))
+                return "RilsRawValue.From((" + expression + ") ?? string.Empty)";
             if (type == typeof(bool) || type == typeof(sbyte) || type == typeof(short) ||
                 type == typeof(int) || type == typeof(long) || type == typeof(byte) ||
                 type == typeof(ushort) || type == typeof(uint) || type == typeof(ulong) ||
-                type == typeof(float) || type == typeof(double) || type == typeof(char) ||
-                type == typeof(string))
+                type == typeof(float) || type == typeof(double) || type == typeof(char))
                 return "RilsRawValue.From(" + expression + ")";
             UnityBindingTypeReport mapped = types[type];
             if (mapped.transport == "Enum")
                 return "RilsRawValue.From((" + ManagedTypeName(Enum.GetUnderlyingType(type)) + ")(" +
                        expression + "))";
-            return mapped.transport == "InlineValue"
-                ? ClassName(type) + ".WriteRaw(" + expression + ")"
+            if (mapped.transport == "InlineValue")
+                return ClassName(type) + ".WriteRaw(" + expression + ")";
+            return returnOptional
+                ? "RilsGeneratedBindingSupport.BoxOptionalRaw(handles, " + expression + ")"
                 : "RilsGeneratedBindingSupport.BoxRaw(handles, " + expression + ")";
         }
 
@@ -681,8 +695,6 @@ namespace Rils.Unity.Editor
             foreach (ResolvedSpecialization spec in specializations)
             {
                 RilsHostGenericInstantiation inst = spec.Instantiation;
-                var genericMethod = (MethodInfo)spec.Member.Member;
-                MethodInfo closedMethod = genericMethod.MakeGenericMethod(spec.ClrTypeArguments);
                 string canonicalKey = RilsHostUsageStore.SpecializedCanonicalKey(inst);
                 string capability = string.IsNullOrWhiteSpace(inst.capability)
                     ? Capability(spec.Member)
@@ -703,8 +715,27 @@ namespace Rils.Unity.Editor
                 source.Append("                ").Append(descriptorExpr).AppendLine(",");
                 source.AppendLine("                arguments =>");
                 source.AppendLine("                {");
-                AppendMonomorphizedInvocation(
-                    source, closedMethod, spec.ClrTypeArguments, inst.parameters, inst.return_type, types);
+                if (spec.Member.Accessor == UnityBindingAccessor.ObjectTryCast)
+                {
+                    source.AppendLine("                    global::UnityEngine.Object receiver = RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Object>(handles, arguments[0]);");
+                    source.Append("                    return receiver is ")
+                        .Append(ManagedTypeName(spec.ClrTypeArguments[0]))
+                        .AppendLine(" ? arguments[0] : RilsRawValue.NullHandle;");
+                }
+                else if (spec.Member.Accessor == UnityBindingAccessor.ObjectIsType)
+                {
+                    source.AppendLine("                    global::UnityEngine.Object receiver = RilsGeneratedBindingSupport.Resolve<global::UnityEngine.Object>(handles, arguments[0]);");
+                    source.Append("                    return RilsRawValue.From(receiver is ")
+                        .Append(ManagedTypeName(spec.ClrTypeArguments[0]))
+                        .AppendLine(");");
+                }
+                else
+                {
+                    var genericMethod = (MethodInfo)spec.Member.Member;
+                    MethodInfo closedMethod = genericMethod.MakeGenericMethod(spec.ClrTypeArguments);
+                    AppendMonomorphizedInvocation(
+                        source, closedMethod, spec.ClrTypeArguments, inst.parameters, inst.return_type, types);
+                }
                 source.AppendLine("                }));");
             }
             source.AppendLine("        }");
@@ -869,6 +900,9 @@ namespace Rils.Unity.Editor
 
         private static bool IsStatic(UnityBindingMember member)
         {
+            if (member.Accessor == UnityBindingAccessor.ObjectTryCast ||
+                member.Accessor == UnityBindingAccessor.ObjectIsType)
+                return false;
             if (member.Member is MethodBase method) return method.IsStatic;
             if (member.Member is FieldInfo field) return field.IsStatic;
             if (member.Member is PropertyInfo property)

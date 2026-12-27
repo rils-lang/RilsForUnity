@@ -180,15 +180,22 @@ namespace Rils.CSharp
             RilsHostTransferMode transferMode = RilsHostTransferMode.Copy,
             string? logicalTypeName = null)
         {
-            if (logicalTypeName != null && !(
-                tag == RilsValueTag.HostHandle && transferMode == RilsHostTransferMode.Handle ||
-                tag == RilsValueTag.InlineValue && transferMode == RilsHostTransferMode.Copy ||
-                tag == RilsValueTag.Unit && transferMode == RilsHostTransferMode.Copy ||
-                IsIntegerTag(tag) && transferMode == RilsHostTransferMode.Copy))
+            if (logicalTypeName != null)
             {
-                throw new ArgumentException(
-                    "Named host types must use handle or inline-value transport.",
-                    nameof(logicalTypeName));
+                bool isOption = logicalTypeName.StartsWith("Option<", StringComparison.Ordinal) &&
+                    logicalTypeName.EndsWith(">", StringComparison.Ordinal);
+                bool valid =
+                    tag == RilsValueTag.HostHandle && transferMode == RilsHostTransferMode.Handle ||
+                    tag == RilsValueTag.InlineValue && transferMode == RilsHostTransferMode.Copy ||
+                    tag == RilsValueTag.Unit && transferMode == RilsHostTransferMode.Copy ||
+                    IsIntegerTag(tag) && transferMode == RilsHostTransferMode.Copy ||
+                    isOption && IsPortableOptionalTag(tag) && transferMode == RilsHostTransferMode.Copy;
+                if (!valid)
+                {
+                    throw new ArgumentException(
+                        "Named host types must use handle, inline-value, enum, or portable Option transport.",
+                        nameof(logicalTypeName));
+                }
             }
             Tag = tag;
             TransferMode = transferMode;
@@ -222,6 +229,67 @@ namespace Rils.CSharp
             return new RilsHostParameter(
                 RilsValueTag.HostHandle,
                 RilsHostTransferMode.Handle,
+                $"Option<{logicalTypeName}>");
+        }
+
+        public static RilsHostParameter Optional(RilsValueTag innerTag)
+        {
+            string rilsTypeName = innerTag switch
+            {
+                RilsValueTag.Bool => "bool",
+                RilsValueTag.I8 => "i8",
+                RilsValueTag.I16 => "i16",
+                RilsValueTag.I32 => "i32",
+                RilsValueTag.I64 => "i64",
+                RilsValueTag.I128 => "i128",
+                RilsValueTag.Isize => "isize",
+                RilsValueTag.U8 => "u8",
+                RilsValueTag.U16 => "u16",
+                RilsValueTag.U32 => "u32",
+                RilsValueTag.U64 => "u64",
+                RilsValueTag.U128 => "u128",
+                RilsValueTag.Usize => "usize",
+                RilsValueTag.F32 => "f32",
+                RilsValueTag.F64 => "f64",
+                RilsValueTag.Char => "char",
+                RilsValueTag.String => "string",
+                _ => throw new ArgumentException(
+                    $"Tag {innerTag} is not a supported primitive Option payload.",
+                    nameof(innerTag)),
+            };
+            return new RilsHostParameter(
+                innerTag,
+                RilsHostTransferMode.Copy,
+                $"Option<{rilsTypeName}>");
+        }
+
+        public static RilsHostParameter OptionalNamedValue(string logicalTypeName)
+        {
+            if (string.IsNullOrWhiteSpace(logicalTypeName))
+            {
+                throw new ArgumentException("Logical host type name cannot be empty.", nameof(logicalTypeName));
+            }
+            return new RilsHostParameter(
+                RilsValueTag.InlineValue,
+                RilsHostTransferMode.Copy,
+                $"Option<{logicalTypeName}>");
+        }
+
+        public static RilsHostParameter OptionalNamedEnum(
+            string logicalTypeName,
+            RilsValueTag underlyingTag)
+        {
+            if (string.IsNullOrWhiteSpace(logicalTypeName))
+            {
+                throw new ArgumentException("Logical host enum type name cannot be empty.", nameof(logicalTypeName));
+            }
+            if (!IsIntegerTag(underlyingTag))
+            {
+                throw new ArgumentException("Host enum transport must use an integer tag.", nameof(underlyingTag));
+            }
+            return new RilsHostParameter(
+                underlyingTag,
+                RilsHostTransferMode.Copy,
                 $"Option<{logicalTypeName}>");
         }
 
@@ -292,6 +360,15 @@ namespace Rils.CSharp
                 RilsHostTransferMode.Copy,
                 logicalTypeName);
         }
+
+        private static bool IsPortableOptionalTag(RilsValueTag tag) =>
+            IsIntegerTag(tag) || tag is
+                RilsValueTag.Bool or
+                RilsValueTag.F32 or
+                RilsValueTag.F64 or
+                RilsValueTag.Char or
+                RilsValueTag.String or
+                RilsValueTag.InlineValue;
 
         private static bool IsIntegerTag(RilsValueTag tag) => tag switch
         {

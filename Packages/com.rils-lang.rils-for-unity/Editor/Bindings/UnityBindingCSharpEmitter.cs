@@ -425,25 +425,67 @@ namespace Rils.Unity.Editor
                     if (binding.CompanionTypeMethod != null)
                     {
                         ParameterInfo[] genericParams = method.GetParameters();
-                        int typeIdArgIndex = argumentIndex + genericParams.Length;
+                        int inputCount = binding.OutParamIndex >= 0 ? genericParams.Length - 1 : genericParams.Length;
+                        int typeIdArgIndex = argumentIndex + inputCount;
                         source.Append("                    Type targetType = RilsGeneratedBindingSupport.ResolveHostType(arguments[")
                             .Append(typeIdArgIndex).AppendLine("].AsU64());");
-                        var callArgs = new List<string>(genericParams.Length + 1);
-                        for (int i = 0; i < genericParams.Length; i++)
+                        if (binding.OutParamIndex >= 0)
                         {
-                            callArgs.Add(ReadValue(genericParams[i].ParameterType, argumentIndex++, types));
+                            ParameterInfo[] compParams = binding.CompanionTypeMethod.GetParameters();
+                            int compOutIdx = Array.FindIndex(compParams, p => p.IsOut && p.ParameterType.IsByRef);
+                            var callArgs = new List<string>(compParams.Length);
+                            for (int i = 0; i < compParams.Length; i++)
+                            {
+                                if (i == binding.CompanionTypeArgIndex)
+                                    callArgs.Add("targetType");
+                                else if (i == compOutIdx)
+                                    callArgs.Add("out var __rilsOut");
+                                else
+                                    callArgs.Add(ReadValue(compParams[i].ParameterType, argumentIndex++, types));
+                            }
+                            string genericInvocation = target + ".@" + binding.CompanionTypeMethod.Name +
+                                                       "(" + string.Join(", ", callArgs) + ")";
+                            source.Append("                    return ").Append(genericInvocation)
+                                .AppendLine(" ? RilsGeneratedBindingSupport.BoxOptionalRaw(handles, __rilsOut) : RilsRawValue.NullHandle;");
+                            return;
                         }
-                        callArgs.Insert(binding.CompanionTypeArgIndex, "targetType");
-                        string genericInvocation = target + ".@" + binding.CompanionTypeMethod.Name +
-                                                   "(" + string.Join(", ", callArgs) + ")";
-                        string boxMethod = binding.ReturnOptional ? "BoxOptionalRaw" : "BoxRaw";
-                        source.Append("                    return RilsGeneratedBindingSupport.")
-                            .Append(boxMethod).Append("(handles, ").Append(genericInvocation).AppendLine(");");
+                        else
+                        {
+                            var callArgs = new List<string>(genericParams.Length + 1);
+                            for (int i = 0; i < genericParams.Length; i++)
+                            {
+                                callArgs.Add(ReadValue(genericParams[i].ParameterType, argumentIndex++, types));
+                            }
+                            callArgs.Insert(binding.CompanionTypeArgIndex, "targetType");
+                            string genericInvocation = target + ".@" + binding.CompanionTypeMethod.Name +
+                                                       "(" + string.Join(", ", callArgs) + ")";
+                            string boxMethod = binding.ReturnOptional ? "BoxOptionalRaw" : "BoxRaw";
+                            source.Append("                    return RilsGeneratedBindingSupport.")
+                                .Append(boxMethod).Append("(handles, ").Append(genericInvocation).AppendLine(");");
+                            return;
+                        }
+                    }
+                    if (binding.OutParamIndex >= 0)
+                    {
+                        ParameterInfo[] methodParams = method.GetParameters();
+                        Type outElemType = methodParams[binding.OutParamIndex].ParameterType.GetElementType()!;
+                        string argsSyntax = ArgumentsWithOut(methodParams, binding.OutParamIndex, ref argumentIndex, types);
+                        string outCall = target + ".@" + method.Name + "(" + argsSyntax + ")";
+                        bool isHandleOut = typeof(UnityEngine.Object).IsAssignableFrom(outElemType);
+                        string someExpr = WriteValue(outElemType, "__rilsOut", types, returnOptional: isHandleOut);
+                        string noneExpr = isHandleOut ? "RilsRawValue.NullHandle" : "RilsRawValue.None";
+                        source.Append("                    return ").Append(outCall)
+                            .Append(" ? ").Append(someExpr).Append(" : ").Append(noneExpr).AppendLine(";");
                         return;
                     }
                     invocation = target + ".@" + method.Name + "(" +
                                  Arguments(method.GetParameters(), ref argumentIndex, types) + ")";
                     returnType = method.ReturnType;
+                    break;
+                case UnityBindingAccessor.Operator:
+                    var opMethod = (MethodInfo)binding.Member;
+                    invocation = FormatOperatorExpression(opMethod.Name, opMethod.GetParameters(), ref argumentIndex, types);
+                    returnType = opMethod.ReturnType;
                     break;
                 case UnityBindingAccessor.FieldGet:
                     var getField = (FieldInfo)binding.Member;
@@ -514,6 +556,56 @@ namespace Rils.Unity.Editor
                 values[index] = ReadValue(parameters[index].ParameterType, currentArg, types, stringAsStrRef);
             }
             return string.Join(", ", values);
+        }
+
+        private static string ArgumentsWithOut(
+            IReadOnlyList<ParameterInfo> parameters,
+            int outParamIndex,
+            ref int argumentIndex,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            IReadOnlyList<string>? rilsParameters = null)
+        {
+            var values = new string[parameters.Count];
+            for (int index = 0; index < parameters.Count; index++)
+            {
+                if (index == outParamIndex)
+                {
+                    values[index] = "out var __rilsOut";
+                    continue;
+                }
+                int currentArg = argumentIndex++;
+                bool stringAsStrRef = rilsParameters == null || currentArg >= rilsParameters.Count
+                    ? true
+                    : string.Equals(rilsParameters[currentArg], "&str", StringComparison.Ordinal);
+                values[index] = ReadValue(parameters[index].ParameterType, currentArg, types, stringAsStrRef);
+            }
+            return string.Join(", ", values);
+        }
+
+        private static string FormatOperatorExpression(
+            string opMethodName,
+            ParameterInfo[] parameters,
+            ref int argumentIndex,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            if (opMethodName == "op_UnaryNegation")
+            {
+                string operand = ReadValue(parameters[0].ParameterType, argumentIndex++, types);
+                return "(-(" + operand + "))";
+            }
+            string left = ReadValue(parameters[0].ParameterType, argumentIndex++, types);
+            string right = ReadValue(parameters[1].ParameterType, argumentIndex++, types);
+            string op = opMethodName switch
+            {
+                "op_Addition" => "+",
+                "op_Subtraction" => "-",
+                "op_Multiply" => "*",
+                "op_Division" => "/",
+                "op_Equality" => "==",
+                "op_Inequality" => "!=",
+                _ => throw new InvalidOperationException($"Unsupported operator '{opMethodName}'."),
+            };
+            return "((" + left + ") " + op + " (" + right + "))";
         }
 
         private static string ReadValue(
@@ -734,7 +826,8 @@ namespace Rils.Unity.Editor
                     var genericMethod = (MethodInfo)spec.Member.Member;
                     MethodInfo closedMethod = genericMethod.MakeGenericMethod(spec.ClrTypeArguments);
                     AppendMonomorphizedInvocation(
-                        source, closedMethod, spec.ClrTypeArguments, inst.parameters, inst.return_type, types);
+                        source, closedMethod, spec.ClrTypeArguments, inst.parameters, inst.return_type, types,
+                        spec.Member.OutParamIndex);
                 }
                 source.AppendLine("                }));");
             }
@@ -750,7 +843,8 @@ namespace Rils.Unity.Editor
             Type[] clrTypeArgs,
             IReadOnlyList<string>? rilsParameters,
             string mappedReturn,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            int outParamIndex = -1)
         {
             int argumentIndex = 0;
             string target;
@@ -767,6 +861,19 @@ namespace Rils.Unity.Editor
             }
 
             string typeArgsSyntax = "<" + string.Join(", ", clrTypeArgs.Select(ManagedTypeName)) + ">";
+            if (outParamIndex >= 0)
+            {
+                ParameterInfo[] closedParams = closedMethod.GetParameters();
+                Type outElemType = closedParams[outParamIndex].ParameterType.GetElementType()!;
+                string outArgsSyntax = ArgumentsWithOut(closedParams, outParamIndex, ref argumentIndex, types, rilsParameters);
+                string outCall = target + ".@" + closedMethod.Name + typeArgsSyntax + "(" + outArgsSyntax + ")";
+                bool isHandleOut = typeof(UnityEngine.Object).IsAssignableFrom(outElemType);
+                string someExpr = WriteValue(outElemType, "__rilsOut", types, returnOptional: isHandleOut);
+                string noneExpr = isHandleOut ? "RilsRawValue.NullHandle" : "RilsRawValue.None";
+                source.Append("                    return ").Append(outCall)
+                    .Append(" ? ").Append(someExpr).Append(" : ").Append(noneExpr).AppendLine(";");
+                return;
+            }
             string argsSyntax = Arguments(closedMethod.GetParameters(), ref argumentIndex, types, rilsParameters);
             string invocation = target + ".@" + closedMethod.Name + typeArgsSyntax + "(" + argsSyntax + ")";
 
@@ -852,11 +959,43 @@ namespace Rils.Unity.Editor
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
             IReadOnlyList<UnityBindingGenericParamReport>? typeParams = null)
         {
+            var tags = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",
+                ["i32"] = "I32", ["i64"] = "I64", ["u8"] = "U8", ["u16"] = "U16",
+                ["u32"] = "U32", ["u64"] = "U64", ["f32"] = "F32", ["f64"] = "F64",
+                ["char"] = "Char",
+                ["string"] = "String",
+                ["&str"] = "StrRef",
+            };
             if (name.StartsWith("Option<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal))
             {
                 string inner = name.Substring("Option<".Length, name.Length - "Option<".Length - 1).Trim();
-                if (typeParams != null && typeParams.Any(tp => string.Equals(tp.name, inner, StringComparison.Ordinal)))
-                    return "RilsHostParameter.OptionalTypeParameter(\"" + Escape(inner) + "\")";
+                if (typeParams != null)
+                {
+                    for (int i = 0; i < typeParams.Count; i++)
+                    {
+                        if (string.Equals(typeParams[i].name, inner, StringComparison.Ordinal))
+                        {
+                            RilsHostTypeConstraint constraint =
+                                UnityBindingManifestEmitter.ParseTypeConstraint(typeParams[i].constraint);
+                            return constraint == RilsHostTypeConstraint.InlineValue
+                                ? "new RilsHostParameter(RilsValueTag.InlineValue, RilsHostTransferMode.Copy, \"Option<" + Escape(inner) + ">\")"
+                                : "RilsHostParameter.OptionalTypeParameter(\"" + Escape(inner) + "\")";
+                        }
+                    }
+                }
+                if (tags.TryGetValue(inner, out string? primTag) && primTag != "Unit" && primTag != "StrRef")
+                    return "RilsHostParameter.Optional(RilsValueTag." + primTag + ")";
+                UnityBindingTypeReport? innerType = types.Values.FirstOrDefault(candidate => candidate.rilsType == inner);
+                if (innerType != null)
+                {
+                    if (innerType.transport == "InlineValue")
+                        return "RilsHostParameter.OptionalNamedValue(\"" + Escape(inner) + "\")";
+                    if (innerType.transport == "Enum")
+                        return "RilsHostParameter.OptionalNamedEnum(\"" + Escape(inner) + "\", RilsValueTag." +
+                               TagName(innerType.enumUnderlying) + ")";
+                }
                 return "RilsHostParameter.OptionalNamedHandle(\"" + Escape(inner) + "\")";
             }
             if (typeParams != null)
@@ -872,15 +1011,6 @@ namespace Rils.Unity.Editor
                     }
                 }
             }
-            var tags = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",
-                ["i32"] = "I32", ["i64"] = "I64", ["u8"] = "U8", ["u16"] = "U16",
-                ["u32"] = "U32", ["u64"] = "U64", ["f32"] = "F32", ["f64"] = "F64",
-                ["char"] = "Char",
-                ["string"] = "String",
-                ["&str"] = "StrRef",
-            };
             if (tags.TryGetValue(name, out string tag))
                 return "new RilsHostParameter(RilsValueTag." + tag + ")";
             UnityBindingTypeReport type = types.Values.Single(candidate => candidate.rilsType == name);

@@ -120,8 +120,30 @@ namespace Rils.Unity.Editor
             if (name.StartsWith("Option<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal))
             {
                 string inner = name.Substring("Option<".Length, name.Length - "Option<".Length - 1).Trim();
-                if (typeParams != null && typeParams.Any(tp => string.Equals(tp.name, inner, StringComparison.Ordinal)))
-                    return RilsHostParameter.OptionalTypeParameter(inner);
+                if (typeParams != null)
+                {
+                    for (int i = 0; i < typeParams.Count; i++)
+                    {
+                        if (string.Equals(typeParams[i].name, inner, StringComparison.Ordinal))
+                        {
+                            RilsHostTypeConstraint constraint = ParseTypeConstraint(typeParams[i].constraint);
+                            return constraint == RilsHostTypeConstraint.InlineValue
+                                ? new RilsHostParameter(RilsValueTag.InlineValue, RilsHostTransferMode.Copy, $"Option<{inner}>")
+                                : RilsHostParameter.OptionalTypeParameter(inner);
+                        }
+                    }
+                }
+                if (TryPrimitiveTag(inner, out RilsValueTag primTag))
+                    return RilsHostParameter.Optional(primTag);
+                UnityBindingTypeReport? innerType = types.Values.FirstOrDefault(candidate =>
+                    string.Equals(candidate.rilsType, inner, StringComparison.Ordinal));
+                if (innerType != null)
+                {
+                    if (innerType.transport == "InlineValue")
+                        return RilsHostParameter.OptionalNamedValue(inner);
+                    if (innerType.transport == "Enum")
+                        return RilsHostParameter.OptionalNamedEnum(inner, ValueTag(innerType.enumUnderlying));
+                }
                 return RilsHostParameter.OptionalNamedHandle(inner);
             }
             if (typeParams != null)
@@ -176,6 +198,27 @@ namespace Rils.Unity.Editor
             "u64" => RilsValueTag.U64,
             _ => throw new InvalidOperationException($"Unsupported integer transport '{name}'."),
         };
+
+        private static bool TryPrimitiveTag(string name, out RilsValueTag tag)
+        {
+            switch (name)
+            {
+                case "bool": tag = RilsValueTag.Bool; return true;
+                case "i8": tag = RilsValueTag.I8; return true;
+                case "i16": tag = RilsValueTag.I16; return true;
+                case "i32": tag = RilsValueTag.I32; return true;
+                case "i64": tag = RilsValueTag.I64; return true;
+                case "u8": tag = RilsValueTag.U8; return true;
+                case "u16": tag = RilsValueTag.U16; return true;
+                case "u32": tag = RilsValueTag.U32; return true;
+                case "u64": tag = RilsValueTag.U64; return true;
+                case "f32": tag = RilsValueTag.F32; return true;
+                case "f64": tag = RilsValueTag.F64; return true;
+                case "char": tag = RilsValueTag.Char; return true;
+                case "string": tag = RilsValueTag.String; return true;
+                default: tag = default; return false;
+            }
+        }
 
         internal static string[] SplitParameters(string parameters) =>
             string.IsNullOrEmpty(parameters)

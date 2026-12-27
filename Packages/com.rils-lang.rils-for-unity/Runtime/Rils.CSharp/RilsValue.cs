@@ -458,6 +458,13 @@ namespace Rils.CSharp
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => new RilsRawValue(RilsValueTag.HostHandle, 0UL, 0UL);
         }
+
+        /// Encodes `Option<T>::None` for non-handle portable host types (scalars, enums, strings, inline values).
+        public static RilsRawValue None
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => new RilsRawValue(RilsValueTag.Unit, 0UL, 0UL);
+        }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static RilsRawValue From(RilsInlineValue value) =>
             new RilsRawValue(RilsValueTag.InlineValue, value.Low, value.High);

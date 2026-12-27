@@ -560,12 +560,41 @@ namespace Rils.Unity.Editor
         {
             foreach (MethodInfo method in type.GetMethods(DeclaredPublic))
             {
-                if (method.IsSpecialName) continue;
+                if (method.IsSpecialName)
+                {
+                    if (TryMapOperatorName(method, out string? operatorName))
+                    {
+                        if (SkipObsolete(assembly, method, report)) continue;
+                        if (SkipSyntheticMember(assembly, method, checkIdentifier: false, report)) continue;
+                        AddCallable(assembly, method, owner.rilsType + "::" + operatorName,
+                            types, candidates, report, isOperator: true);
+                    }
+                    continue;
+                }
                 if (SkipObsolete(assembly, method, report)) continue;
                 if (SkipSyntheticMember(assembly, method, checkIdentifier: true, report)) continue;
                 AddCallable(assembly, method, owner.rilsType + "::" + SnakeCase(method.Name),
                     types, candidates, report);
             }
+        }
+
+        private static bool TryMapOperatorName(MethodInfo method, out string? operatorName)
+        {
+            operatorName = null;
+            if (!method.IsStatic || method.ContainsGenericParameters) return false;
+            int arity = method.GetParameters().Length;
+            operatorName = method.Name switch
+            {
+                "op_Addition" when arity == 2 => "add",
+                "op_Subtraction" when arity == 2 => "sub",
+                "op_Multiply" when arity == 2 => "mul",
+                "op_Division" when arity == 2 => "div",
+                "op_UnaryNegation" when arity == 1 => "neg",
+                "op_Equality" when arity == 2 => "eq",
+                "op_Inequality" when arity == 2 => "ne",
+                _ => null,
+            };
+            return operatorName != null;
         }
 
         private static void AddSyntheticObjectCastMembers(
@@ -636,7 +665,8 @@ namespace Rils.Unity.Editor
             string rilsName,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
             List<UnityBindingMember> candidates,
-            UnityBindingReport report)
+            UnityBindingReport report,
+            bool isOperator = false)
         {
             string identity = MemberIdentity(method);
             if (method.ContainsGenericParameters)
@@ -655,10 +685,27 @@ namespace Rils.Unity.Editor
                 report.skippedMembers.Add(Skip(assembly, identity, "return type: " + returnReason));
                 return;
             }
-            foreach (ParameterInfo parameter in method.GetParameters())
+
+            ParameterInfo[] clrParameters = method.GetParameters();
+            int outParamIndex = -1;
+            Type? outElementType = null;
+            bool canTryOutOption = !isOperator && method is MethodInfo mi && mi.ReturnType == typeof(bool);
+
+            for (int i = 0; i < clrParameters.Length; i++)
             {
+                ParameterInfo parameter = clrParameters[i];
                 if (parameter.ParameterType.IsByRef || parameter.IsOut || parameter.IsRetval)
                 {
+                    if (canTryOutOption && outParamIndex < 0 && parameter.IsOut && parameter.ParameterType.IsByRef)
+                    {
+                        Type? elem = parameter.ParameterType.GetElementType();
+                        if (elem != null && IsTransportable(elem, types, allowVoid: false, out _))
+                        {
+                            outParamIndex = i;
+                            outElementType = elem;
+                            continue;
+                        }
+                    }
                     report.skippedMembers.Add(Skip(
                         assembly, identity, $"parameter '{parameter.Name}' uses ref, out, or in transport"));
                     return;
@@ -670,20 +717,42 @@ namespace Rils.Unity.Editor
                     return;
                 }
             }
+
             var mappedParameters = new List<string>();
             if (!method.IsStatic && method is MethodInfo)
                 mappedParameters.Add(RilsTypeName(method.DeclaringType!));
-            mappedParameters.AddRange(method.GetParameters()
-                .Select(parameter => RilsParameterType(parameter.ParameterType, types)));
-            bool returnOptional = method is MethodInfo nonGenericMethod &&
-                IsNullableHostHandleReturn(nonGenericMethod, nonGenericMethod.ReturnType, types);
-            string mappedReturn = method is ConstructorInfo
-                ? RilsTypeName(method.DeclaringType!)
-                : FormatReturnType(((MethodInfo)method).ReturnType, types, returnOptional);
+            for (int i = 0; i < clrParameters.Length; i++)
+            {
+                if (i == outParamIndex) continue;
+                mappedParameters.Add(RilsParameterType(clrParameters[i].ParameterType, types));
+            }
+
+            bool returnOptional;
+            string mappedReturn;
+            if (outParamIndex >= 0 && outElementType != null)
+            {
+                returnOptional = true;
+                mappedReturn = FormatReturnType(outElementType, types, returnOptional: true);
+            }
+            else if (method is ConstructorInfo)
+            {
+                returnOptional = false;
+                mappedReturn = RilsTypeName(method.DeclaringType!);
+            }
+            else
+            {
+                var nonGenericMethod = (MethodInfo)method;
+                returnOptional = !isOperator &&
+                    IsNullableHostHandleReturn(nonGenericMethod, nonGenericMethod.ReturnType, types);
+                mappedReturn = FormatReturnType(nonGenericMethod.ReturnType, types, returnOptional);
+            }
+
+            UnityBindingAccessor accessor = isOperator
+                ? UnityBindingAccessor.Operator
+                : (method is ConstructorInfo ? UnityBindingAccessor.Constructor : UnityBindingAccessor.Method);
             candidates.Add(Member(assembly, identity, rilsName,
                 string.Join(",", mappedParameters), mappedReturn, method,
-                method is ConstructorInfo ? UnityBindingAccessor.Constructor : UnityBindingAccessor.Method,
-                types[method.DeclaringType!], returnOptional));
+                accessor, types[method.DeclaringType!], returnOptional, outParamIndex));
         }
 
         private static bool TryAddGenericCallable(
@@ -712,10 +781,28 @@ namespace Rils.Unity.Editor
             ParameterInfo[] parameters = method.GetParameters();
             bool hasTypeParamInArgs = false;
             bool hasNonRawTypeErasedParam = false;
-            foreach (ParameterInfo parameter in parameters)
+            int outParamIndex = -1;
+            Type? outElementType = null;
+            bool canTryOutOption = method.ReturnType == typeof(bool);
+
+            for (int i = 0; i < parameters.Length; i++)
             {
+                ParameterInfo parameter = parameters[i];
                 if (parameter.ParameterType.IsByRef || parameter.IsOut || parameter.IsRetval)
+                {
+                    if (canTryOutOption && outParamIndex < 0 && parameter.IsOut && parameter.ParameterType.IsByRef)
+                    {
+                        Type? elem = parameter.ParameterType.GetElementType();
+                        if (elem != null && (genericArgNames.ContainsKey(elem) ||
+                            (!elem.ContainsGenericParameters && IsTransportable(elem, types, allowVoid: false, out _))))
+                        {
+                            outParamIndex = i;
+                            outElementType = elem;
+                            continue;
+                        }
+                    }
                     return false;
+                }
                 if (genericArgNames.ContainsKey(parameter.ParameterType))
                 {
                     hasTypeParamInArgs = true;
@@ -729,31 +816,61 @@ namespace Rils.Unity.Editor
                     hasNonRawTypeErasedParam = true;
             }
 
-            bool returnIsTypeParam = genericArgNames.ContainsKey(method.ReturnType);
-            if (!returnIsTypeParam)
+            bool returnIsTypeParam;
+            Type effectiveReturnType;
+            if (outParamIndex >= 0 && outElementType != null)
             {
-                if (method.ReturnType.ContainsGenericParameters)
-                    return false;
-                if (!IsTransportable(method.ReturnType, types, allowVoid: true, out _))
-                    return false;
+                effectiveReturnType = outElementType;
+                returnIsTypeParam = genericArgNames.ContainsKey(outElementType);
+            }
+            else
+            {
+                effectiveReturnType = method.ReturnType;
+                returnIsTypeParam = genericArgNames.ContainsKey(method.ReturnType);
+                if (!returnIsTypeParam)
+                {
+                    if (method.ReturnType.ContainsGenericParameters)
+                        return false;
+                    if (!IsTransportable(method.ReturnType, types, allowVoid: true, out _))
+                        return false;
+                }
             }
 
             // Check if a raw-safe System.Type companion overload exists (for TypeErased fast path).
             MethodInfo? companion = null;
             int typeArgIndex = -1;
-            bool hasCompanion = genericArgs.Length == 1
-                                && returnIsTypeParam
-                                && !hasTypeParamInArgs
-                                && !hasNonRawTypeErasedParam
-                                && TryFindCompanionTypeMethod(method, parameters, out companion, out typeArgIndex);
-
-            // Also check for a System.Type companion even when params have string/Enum so we can
-            // infer UnityEngine.Object / Component base bounds for unconstrained Unity methods
-            // (e.g. FindFirstObjectByType<T>(FindObjectsInactive)).
-            MethodInfo? boundHintCompanion = companion;
-            if (boundHintCompanion == null && genericArgs.Length == 1 && returnIsTypeParam && !hasTypeParamInArgs)
+            Type? companionBoundHintType = null;
+            bool hasCompanion;
+            if (outParamIndex >= 0)
             {
-                TryFindCompanionTypeMethod(method, parameters, out boundHintCompanion, out _);
+                ParameterInfo[] inputParams = parameters.Where((_, idx) => idx != outParamIndex).ToArray();
+                hasCompanion = genericArgs.Length == 1
+                               && returnIsTypeParam
+                               && !hasTypeParamInArgs
+                               && !hasNonRawTypeErasedParam
+                               && TryFindOutCompanionTypeMethod(
+                                   method, inputParams, out companion, out typeArgIndex, out companionBoundHintType);
+                if (!hasCompanion && genericArgs.Length == 1 && returnIsTypeParam && !hasTypeParamInArgs)
+                {
+                    TryFindOutCompanionTypeMethod(method, inputParams, out _, out _, out companionBoundHintType);
+                }
+            }
+            else
+            {
+                hasCompanion = genericArgs.Length == 1
+                               && returnIsTypeParam
+                               && !hasTypeParamInArgs
+                               && !hasNonRawTypeErasedParam
+                               && TryFindCompanionTypeMethod(method, parameters, out companion, out typeArgIndex);
+                if (companion != null)
+                {
+                    companionBoundHintType = companion.ReturnType;
+                }
+                else if (genericArgs.Length == 1 && returnIsTypeParam && !hasTypeParamInArgs &&
+                         TryFindCompanionTypeMethod(method, parameters, out MethodInfo? hintMethod, out _))
+                {
+                    companionBoundHintType = hintMethod!.ReturnType;
+                }
             }
 
             var typeParamReports = new List<UnityBindingGenericParamReport>(genericArgs.Length);
@@ -763,7 +880,7 @@ namespace Rils.Unity.Editor
                 if (!TryClassifyGenericTypeParam(
                         tp,
                         genericArgNames[tp],
-                        i == 0 ? boundHintCompanion : null,
+                        i == 0 ? companionBoundHintType : null,
                         types,
                         out UnityBindingGenericParamReport? tpReport))
                 {
@@ -781,7 +898,26 @@ namespace Rils.Unity.Editor
 
             bool returnOptional;
             string mappedReturn;
-            if (returnIsTypeParam)
+            if (outParamIndex >= 0)
+            {
+                returnOptional = true;
+                if (returnIsTypeParam)
+                {
+                    string outTpName = genericArgNames[effectiveReturnType];
+                    UnityBindingGenericParamReport outTpReport = typeParamReports
+                        .First(p => string.Equals(p.name, outTpName, StringComparison.Ordinal));
+                    if (outTpReport.constraint != "HostHandle" && outTpReport.constraint != "InlineValue")
+                    {
+                        return false;
+                    }
+                    mappedReturn = $"Option<{outTpName}>";
+                }
+                else
+                {
+                    mappedReturn = FormatReturnType(effectiveReturnType, types, returnOptional: true);
+                }
+            }
+            else if (returnIsTypeParam)
             {
                 string returnTpName = genericArgNames[method.ReturnType];
                 UnityBindingGenericParamReport returnTpReport = typeParamReports
@@ -798,8 +934,10 @@ namespace Rils.Unity.Editor
             var mappedParameters = new List<string>();
             if (!method.IsStatic)
                 mappedParameters.Add(RilsTypeName(method.DeclaringType!));
-            foreach (ParameterInfo p in parameters)
+            for (int i = 0; i < parameters.Length; i++)
             {
+                if (i == outParamIndex) continue;
+                ParameterInfo p = parameters[i];
                 mappedParameters.Add(genericArgNames.TryGetValue(p.ParameterType, out string? tpName)
                     ? tpName
                     : RilsParameterType(p.ParameterType, types));
@@ -828,14 +966,15 @@ namespace Rils.Unity.Editor
                 companionTypeMethod: canTypeErase ? companion : null,
                 companionTypeArgIndex: canTypeErase ? typeArgIndex : -1,
                 returnOptional: returnOptional,
-                genericDispatchMode: dispatchMode));
+                genericDispatchMode: dispatchMode,
+                outParamIndex: outParamIndex));
             return true;
         }
 
         private static bool TryClassifyGenericTypeParam(
             Type typeParam,
             string rilsParamName,
-            MethodInfo? boundHintCompanion,
+            Type? companionBoundHintType,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
             out UnityBindingGenericParamReport? report)
         {
@@ -899,9 +1038,9 @@ namespace Rils.Unity.Editor
                 return false;
             }
 
-            if (boundHintCompanion != null
-                && typeof(UnityObject).IsAssignableFrom(boundHintCompanion.ReturnType)
-                && types.TryGetValue(boundHintCompanion.ReturnType, out UnityBindingTypeReport? companionBase)
+            if (companionBoundHintType != null
+                && typeof(UnityObject).IsAssignableFrom(companionBoundHintType)
+                && types.TryGetValue(companionBoundHintType, out UnityBindingTypeReport? companionBase)
                 && companionBase.transport == "HostHandle")
             {
                 report = new UnityBindingGenericParamReport
@@ -937,6 +1076,76 @@ namespace Rils.Unity.Editor
                 constraint = "Portable",
             };
             return true;
+        }
+
+        private static bool TryFindOutCompanionTypeMethod(
+            MethodInfo genericMethod,
+            ParameterInfo[] genericInputParams,
+            out MethodInfo? companion,
+            out int typeArgIndex,
+            out Type? outUnityBaseType)
+        {
+            companion = null;
+            typeArgIndex = -1;
+            outUnityBaseType = null;
+            Type declaring = genericMethod.DeclaringType!;
+            BindingFlags flags = BindingFlags.Public | BindingFlags.DeclaredOnly |
+                                 (genericMethod.IsStatic ? BindingFlags.Static : BindingFlags.Instance);
+            foreach (MethodInfo candidate in declaring.GetMethods(flags))
+            {
+                if (candidate.ContainsGenericParameters || candidate.Name != genericMethod.Name) continue;
+                if (candidate.ReturnType != typeof(bool)) continue;
+                if (candidate.GetCustomAttribute<ObsoleteAttribute>() != null) continue;
+                ParameterInfo[] candParams = candidate.GetParameters();
+                if (candParams.Length != genericInputParams.Length + 2) continue;
+
+                int candOutIdx = -1;
+                bool validOutShape = true;
+                for (int i = 0; i < candParams.Length; i++)
+                {
+                    if (candParams[i].IsOut && candParams[i].ParameterType.IsByRef)
+                    {
+                        if (candOutIdx >= 0) { validOutShape = false; break; }
+                        candOutIdx = i;
+                    }
+                    else if (candParams[i].ParameterType.IsByRef)
+                    {
+                        validOutShape = false;
+                        break;
+                    }
+                }
+                if (!validOutShape || candOutIdx < 0) continue;
+                Type? elemType = candParams[candOutIdx].ParameterType.GetElementType();
+                if (elemType == null || !typeof(UnityObject).IsAssignableFrom(elemType)) continue;
+
+                // Collect non-out companion parameters and check for `System.Type` at start or end.
+                var nonOutParams = new List<ParameterInfo>(candParams.Length - 1);
+                var nonOutOrigIndices = new List<int>(candParams.Length - 1);
+                for (int i = 0; i < candParams.Length; i++)
+                {
+                    if (i == candOutIdx) continue;
+                    nonOutParams.Add(candParams[i]);
+                    nonOutOrigIndices.Add(i);
+                }
+
+                if (nonOutParams[0].ParameterType == typeof(Type) &&
+                    ParametersMatch(nonOutParams.ToArray(), 1, genericInputParams))
+                {
+                    companion = candidate;
+                    typeArgIndex = nonOutOrigIndices[0];
+                    outUnityBaseType = elemType;
+                    return true;
+                }
+                if (nonOutParams[nonOutParams.Count - 1].ParameterType == typeof(Type) &&
+                    ParametersMatch(nonOutParams.ToArray(), 0, genericInputParams))
+                {
+                    companion = candidate;
+                    typeArgIndex = nonOutOrigIndices[nonOutParams.Count - 1];
+                    outUnityBaseType = elemType;
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool TryFindCompanionTypeMethod(
@@ -1180,6 +1389,13 @@ namespace Rils.Unity.Editor
                 .Where(member => member.Report.mappedReturn != "()")
                 .ToArray();
             if (nonUnit.Length == 1) return nonUnit[0];
+            if (members.Count == 2)
+            {
+                UnityBindingMember? outMember = members.FirstOrDefault(m => m.OutParamIndex >= 0);
+                UnityBindingMember? plainBool = members.FirstOrDefault(
+                    m => m.OutParamIndex < 0 && m.Report.mappedReturn == "bool");
+                if (outMember != null && plainBool != null) return outMember;
+            }
             if (members.Select(member => member.Report.mappedReturn)
                 .Distinct(StringComparer.Ordinal).Count() != 1) return null;
 
@@ -1330,7 +1546,7 @@ namespace Rils.Unity.Editor
         private static UnityBindingMember Member(
             string assembly, string managed, string rils, string parameters, string returnType,
             MemberInfo member, UnityBindingAccessor accessor, UnityBindingTypeReport owner,
-            bool returnOptional = false) =>
+            bool returnOptional = false, int outParamIndex = -1) =>
             new UnityBindingMember(
                 new UnityBindingMemberReport
                 {
@@ -1343,7 +1559,8 @@ namespace Rils.Unity.Editor
                 member,
                 accessor,
                 owner,
-                returnOptional: returnOptional);
+                returnOptional: returnOptional,
+                outParamIndex: outParamIndex);
 
         private static void SortReport(UnityBindingReport report)
         {

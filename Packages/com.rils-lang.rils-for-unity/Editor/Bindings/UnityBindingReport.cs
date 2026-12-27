@@ -45,6 +45,7 @@ namespace Rils.Unity.Editor
     {
         Constructor,
         Method,
+        Operator,
         FieldGet,
         FieldSet,
         PropertyGet,
@@ -63,7 +64,8 @@ namespace Rils.Unity.Editor
             MethodInfo? companionTypeMethod = null,
             int companionTypeArgIndex = -1,
             bool returnOptional = false,
-            RilsHostGenericDispatchMode genericDispatchMode = RilsHostGenericDispatchMode.TypeErased)
+            RilsHostGenericDispatchMode genericDispatchMode = RilsHostGenericDispatchMode.TypeErased,
+            int outParamIndex = -1)
         {
             Report = report;
             Member = member;
@@ -73,6 +75,7 @@ namespace Rils.Unity.Editor
             CompanionTypeArgIndex = companionTypeArgIndex;
             ReturnOptional = returnOptional;
             GenericDispatchMode = genericDispatchMode;
+            OutParamIndex = outParamIndex;
         }
 
         internal UnityBindingMemberReport Report { get; }
@@ -85,10 +88,13 @@ namespace Rils.Unity.Editor
         internal MethodInfo? CompanionTypeMethod { get; }
         /// Parameter index of `System.Type` in `CompanionTypeMethod`.
         internal int CompanionTypeArgIndex { get; }
-        /// True when a `UnityEngine.Object` return maps to `Option<T>` / `Option<NamedHandle>`.
+        /// True when the Rils return type is `Option<T>`.
         internal bool ReturnOptional { get; }
         /// Dispatch strategy for generic host methods (`TypeErased` or `Monomorphized`).
         internal RilsHostGenericDispatchMode GenericDispatchMode { get; }
+        /// When >= 0, this `bool`-returning method has a single `out` parameter at this CLR parameter
+        /// index that is mapped to an `Option<OutType>` return in Rils.
+        internal int OutParamIndex { get; }
         internal bool IsGeneric => Report.genericTypeParams.Count > 0 || !string.IsNullOrEmpty(Report.genericTypeParamName);
     }
 

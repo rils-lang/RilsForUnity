@@ -750,6 +750,183 @@ namespace RilsForUnity.Tests
             Assert.That(UnityApiBindingScanner.IsValidIdentifier("List`1"), Is.False);
         }
 
+        [Test]
+        public void MathOperatorsAndOutParameterOptionsExecuteInUnity()
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
+            Assert.That(scan.Report.conflicts, Is.Empty);
+
+            Assert.That(scan.Report.generatedMembers.Any(m =>
+                m.rilsMember == "unity_engine::Vector3::add" &&
+                m.mappedParameters == "unity_engine::Vector3,unity_engine::Vector3" &&
+                m.mappedReturn == "unity_engine::Vector3"), Is.True);
+            Assert.That(scan.Report.generatedMembers.Any(m =>
+                m.rilsMember == "unity_engine::Quaternion::mul" &&
+                m.mappedParameters == "unity_engine::Quaternion,unity_engine::Vector3" &&
+                m.mappedReturn == "unity_engine::Vector3"), Is.True);
+            Assert.That(scan.Report.generatedMembers.Any(m =>
+                m.rilsMember == "unity_engine::color_utility::try_parse_html_string" &&
+                m.mappedParameters == "&str" &&
+                m.mappedReturn == "Option<unity_engine::Color>"), Is.True);
+            Assert.That(scan.Report.generatedMembers.Any(m =>
+                m.rilsMember == "unity_engine::GameObject::try_get_component" &&
+                m.genericDispatchMode == "type_erased" &&
+                m.mappedReturn == "Option<T>"), Is.True);
+
+            var go = new UnityEngine.GameObject("RilsOperatorAndOutTest");
+            try
+            {
+                var runtime = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(runtime);
+                try
+                {
+                    runtime.AllowStandardLibrary();
+                    InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                    InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                    Rils.Unity.UnityNativeIntrinsicBinder.BindAll(hosts);
+                    hosts.Freeze();
+
+                    using RilsModule module = runtime.Compile(@"
+                        use unity_engine::*;
+
+                        pub fn run() -> f32 {
+                            let go = GameObject::find(""RilsOperatorAndOutTest"").unwrap();
+                            let pos = Vector3::new(1.0, 2.0, 3.0);
+                            let dir = Vector3::new(0.0, 1.0, 0.0);
+                            let moved = pos + dir * 2.5 + 0.5 * dir - Vector3::new(1.0, 0.0, 0.0);
+                            let neg = -(moved / 2.0);
+                            let rot_y = Quaternion::euler(0.0, 90.0, 0.0);
+                            let rotated = rot_y * Vector3::forward();
+                            let col = Color::new(0.25, 0.5, 0.0, 1.0) + Color::new(0.25, 0.0, 0.0, 0.0);
+
+                            let mut score: f32 = 0.0;
+                            if moved == Vector3::new(0.0, 5.0, 3.0) && moved != dir {
+                                score = score + 1.0;
+                            }
+                            if rotated == Vector3::right() {
+                                score = score + 1.0;
+                            }
+                            if (rot_y * rot_y) == Quaternion::euler(0.0, 180.0, 0.0) {
+                                score = score + 1.0;
+                            }
+                            if col.r() == 0.5 && neg.y() == -2.5 {
+                                score = score + 1.0;
+                            }
+
+                            if let Some(parsed) = color_utility::try_parse_html_string(""#FF0000"") {
+                                if parsed.r() == 1.0 && parsed.g() == 0.0 {
+                                    score = score + 10.0;
+                                }
+                            }
+                            if let Some(_) = color_utility::try_parse_html_string(""not-a-color"") {
+                                score = score + 1000.0;
+                            }
+
+                            if let Some(tf) = go.try_get_component::<Transform>() {
+                                if tf == go.transform() {
+                                    score = score + 100.0;
+                                }
+                            }
+                            if let Some(_) = go.try_get_component::<Camera>() {
+                                score = score + 2000.0;
+                            }
+                            score
+                        }
+                    ", "operator-and-out-test.rils");
+
+                    using RilsInstance instance = module.CreateInstance();
+                    RilsValue result = instance.Call("run");
+                    Assert.That(result.AsF32(), Is.EqualTo(114.0f).Within(1e-4f));
+                }
+                finally
+                {
+                    runtime.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                }
+
+                // Also verify Editor dynamic Expression binder executes operators & single-out Option<T>
+                // without static generated handlers.
+                byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+                string dynamicSource = @"
+                    use unity_engine::*;
+
+                    pub fn run_dynamic() -> f32 {
+                        let go = GameObject::find(""RilsOperatorAndOutTest"").unwrap();
+                        let v = Vector3::new(1.0, 2.0, 3.0) + Vector3::new(3.0, 4.0, 5.0) * 2.0;
+                        let mut score: f32 = v.x();
+                        if let Some(c) = color_utility::try_parse_html_string(""#00FF00"") {
+                            score = score + c.g() * 10.0;
+                        }
+                        if let Some(tf) = go.try_get_component::<Transform>() {
+                            if tf == go.transform() {
+                                score = score + 100.0;
+                            }
+                        }
+                        score
+                    }
+                ";
+                RilsHostUsageReport usage;
+                var compileRt = new RilsRuntime();
+                var compileHosts = new RilsHostRegistry(compileRt);
+                try
+                {
+                    compileRt.AllowStandardLibrary();
+                    compileRt.RegisterHostManifest(manifest);
+                    compileRt.AllowCapability("unity.generated.unityengine_coremodule");
+                    compileRt.FreezeHostRegistry();
+                    compileRt.SetPassOptions(new RilsPassOptions(
+                        genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                        enableInline: true,
+                        deferHostLinkValidation: true));
+                    using RilsModule compiled = compileRt.Compile(dynamicSource, "dynamic-op-out.rils");
+                    usage = RilsHostUsageStore.ParseJson(compiled.ExportHostUsageJson());
+                }
+                finally
+                {
+                    compileRt.Dispose();
+                    compileHosts.Dispose();
+                }
+
+                var dynRt = new RilsRuntime();
+                var dynHandles = new UnityObjectHandleTable();
+                var dynHosts = new RilsHostRegistry(dynRt);
+                try
+                {
+                    dynRt.AllowStandardLibrary();
+                    foreach (var pair in scan.Types
+                        .Where(p => p.Value.transport != "StaticModule")
+                        .OrderBy(p => UnityBindingManifestEmitter.InheritanceDepth(p.Key))
+                        .ThenBy(p => p.Value.rilsType, StringComparer.Ordinal))
+                    {
+                        dynHosts.Register(UnityBindingManifestEmitter.TypeDescriptor(pair.Value));
+                    }
+                    int bound = RilsEditorDynamicHostBinder.RegisterMissingBindings(dynHosts, dynHandles, usage, scan);
+                    Assert.That(bound, Is.GreaterThan(0));
+                    dynHosts.Freeze();
+
+                    using RilsModule dynModule = dynRt.Compile(dynamicSource, "dynamic-op-out.rils");
+                    using RilsInstance dynInstance = dynModule.CreateInstance();
+                    RilsValue dynResult = dynInstance.Call("run_dynamic");
+                    // v.x() = 1 + 3*2 = 7, c.g()*10 = 10, tf == transform = 100 => 117
+                    Assert.That(dynResult.AsF32(), Is.EqualTo(117.0f).Within(1e-4f));
+                }
+                finally
+                {
+                    dynRt.Dispose();
+                    dynHosts.Dispose();
+                    dynHandles.Dispose();
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)
         {
             Type? catalogType = AppDomain.CurrentDomain.GetAssemblies()

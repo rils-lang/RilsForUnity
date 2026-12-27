@@ -509,6 +509,11 @@ namespace Rils.Unity.Editor
                     clrParams = method.GetParameters();
                     isStatic = method.IsStatic;
                     break;
+                case UnityBindingAccessor.Operator:
+                    var opMethodInfo = (MethodInfo)member.Member;
+                    clrParams = opMethodInfo.GetParameters();
+                    isStatic = true;
+                    break;
                 case UnityBindingAccessor.FieldGet:
                     isStatic = ((FieldInfo)member.Member).IsStatic;
                     break;
@@ -531,7 +536,8 @@ namespace Rils.Unity.Editor
                     throw new InvalidOperationException($"Unsupported accessor '{member.Accessor}'.");
             }
 
-            int arity = (isStatic ? 0 : 1) + clrParams.Length + extraSetterParam + (typeErased ? 1 : 0);
+            int inputClrParamCount = member.OutParamIndex >= 0 ? clrParams.Length - 1 : clrParams.Length;
+            int arity = (isStatic ? 0 : 1) + inputClrParamCount + extraSetterParam + (typeErased ? 1 : 0);
             ParameterExpression handlesParam = Expression.Parameter(typeof(UnityObjectHandleTable), "handles");
             ParameterExpression[] lambdaParams;
             Expression[] argExprs = new Expression[arity];
@@ -585,24 +591,93 @@ namespace Rils.Unity.Editor
                     if (typeErased)
                     {
                         MethodInfo companion = member.CompanionTypeMethod!;
-                        var callArgs = new List<Expression>(clrParams.Length + 1);
+                        if (member.OutParamIndex >= 0)
+                        {
+                            ParameterInfo[] compParams = companion.GetParameters();
+                            int compOutIdx = Array.FindIndex(compParams, p => p.IsOut && p.ParameterType.IsByRef);
+                            Type outElemType = compParams[compOutIdx].ParameterType.GetElementType()!;
+                            ParameterExpression outVar = Expression.Variable(outElemType, "rilsOut");
+                            int typeIdIdx = argCursor + inputClrParamCount;
+                            Expression typeIdExpr = Expression.Call(
+                                argExprs[typeIdIdx],
+                                typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.AsU64))!);
+                            Expression targetTypeExpr = Expression.Call(
+                                typeof(RilsEditorDynamicSupport).GetMethod(
+                                    nameof(RilsEditorDynamicSupport.ResolveHostType))!,
+                                Expression.Constant(index.HostTypeById),
+                                typeIdExpr);
+                            var callArgs = new List<Expression>(compParams.Length);
+                            for (int i = 0; i < compParams.Length; i++)
+                            {
+                                if (i == member.CompanionTypeArgIndex)
+                                    callArgs.Add(targetTypeExpr);
+                                else if (i == compOutIdx)
+                                    callArgs.Add(outVar);
+                                else
+                                    callArgs.Add(BuildReadValueExpression(
+                                        compParams[i].ParameterType, argExprs[argCursor++], handlesParam, index.Scan.Types));
+                            }
+                            Expression call = Expression.Call(receiverExpr, companion, callArgs);
+                            bool isHandleOut = typeof(UnityObject).IsAssignableFrom(outElemType);
+                            Expression someExpr = BuildWriteValueExpression(
+                                outElemType, outVar, handlesParam, index.Scan.Types, returnOptional: isHandleOut);
+                            Expression noneExpr = Expression.Property(
+                                null,
+                                typeof(RilsRawValue).GetProperty(
+                                    isHandleOut ? nameof(RilsRawValue.NullHandle) : nameof(RilsRawValue.None))!);
+                            body = Expression.Block(new[] { outVar }, Expression.Condition(call, someExpr, noneExpr));
+                        }
+                        else
+                        {
+                            var callArgs = new List<Expression>(clrParams.Length + 1);
+                            for (int i = 0; i < clrParams.Length; i++)
+                            {
+                                callArgs.Add(BuildReadValueExpression(
+                                    clrParams[i].ParameterType, argExprs[argCursor++], handlesParam, index.Scan.Types));
+                            }
+                            Expression typeIdExpr = Expression.Call(
+                                argExprs[argCursor++],
+                                typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.AsU64))!);
+                            Expression targetTypeExpr = Expression.Call(
+                                typeof(RilsEditorDynamicSupport).GetMethod(
+                                    nameof(RilsEditorDynamicSupport.ResolveHostType))!,
+                                Expression.Constant(index.HostTypeById),
+                                typeIdExpr);
+                            callArgs.Insert(member.CompanionTypeArgIndex, targetTypeExpr);
+                            Expression call = Expression.Call(receiverExpr, companion, callArgs);
+                            body = BuildWriteValueExpression(
+                                companion.ReturnType, call, handlesParam, index.Scan.Types, returnOptional);
+                        }
+                    }
+                    else if (member.OutParamIndex >= 0)
+                    {
+                        MethodInfo method = closedMethod ?? (MethodInfo)member.Member;
+                        Type outElemType = clrParams[member.OutParamIndex].ParameterType.GetElementType()!;
+                        ParameterExpression outVar = Expression.Variable(outElemType, "rilsOut");
+                        var callArgs = new Expression[clrParams.Length];
                         for (int i = 0; i < clrParams.Length; i++)
                         {
-                            callArgs.Add(BuildReadValueExpression(
-                                clrParams[i].ParameterType, argExprs[argCursor++], handlesParam, index.Scan.Types));
+                            if (i == member.OutParamIndex)
+                            {
+                                callArgs[i] = outVar;
+                                continue;
+                            }
+                            int currentArg = argCursor++;
+                            bool stringAsStrRef = rilsParameters == null || currentArg >= rilsParameters.Count
+                                ? true
+                                : string.Equals(rilsParameters[currentArg], "&str", StringComparison.Ordinal);
+                            callArgs[i] = BuildReadValueExpression(
+                                clrParams[i].ParameterType, argExprs[currentArg], handlesParam, index.Scan.Types, stringAsStrRef);
                         }
-                        Expression typeIdExpr = Expression.Call(
-                            argExprs[argCursor++],
-                            typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.AsU64))!);
-                        Expression targetTypeExpr = Expression.Call(
-                            typeof(RilsEditorDynamicSupport).GetMethod(
-                                nameof(RilsEditorDynamicSupport.ResolveHostType))!,
-                            Expression.Constant(index.HostTypeById),
-                            typeIdExpr);
-                        callArgs.Insert(member.CompanionTypeArgIndex, targetTypeExpr);
-                        Expression call = Expression.Call(receiverExpr, companion, callArgs);
-                        body = BuildWriteValueExpression(
-                            companion.ReturnType, call, handlesParam, index.Scan.Types, returnOptional);
+                        Expression call = Expression.Call(receiverExpr, method, callArgs);
+                        bool isHandleOut = typeof(UnityObject).IsAssignableFrom(outElemType);
+                        Expression someExpr = BuildWriteValueExpression(
+                            outElemType, outVar, handlesParam, index.Scan.Types, returnOptional: isHandleOut);
+                        Expression noneExpr = Expression.Property(
+                            null,
+                            typeof(RilsRawValue).GetProperty(
+                                isHandleOut ? nameof(RilsRawValue.NullHandle) : nameof(RilsRawValue.None))!);
+                        body = Expression.Block(new[] { outVar }, Expression.Condition(call, someExpr, noneExpr));
                     }
                     else
                     {
@@ -613,6 +688,15 @@ namespace Rils.Unity.Editor
                         returnType = method.ReturnType;
                         body = BuildWriteValueExpression(returnType, call, handlesParam, index.Scan.Types, returnOptional);
                     }
+                    break;
+                }
+                case UnityBindingAccessor.Operator:
+                {
+                    var opMethod = (MethodInfo)member.Member;
+                    Expression[] callArgs = BuildCallArgs(
+                        clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types, rilsParameters);
+                    Expression call = Expression.Call(null, opMethod, callArgs);
+                    body = BuildWriteValueExpression(opMethod.ReturnType, call, handlesParam, index.Scan.Types, returnOptional: false);
                     break;
                 }
                 case UnityBindingAccessor.FieldGet:

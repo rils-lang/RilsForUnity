@@ -153,7 +153,17 @@ namespace Rils.CSharp
             public RilsValueTag[]? ParameterTags;
             public int ParameterCount;
             public RilsValueTag ReturnTag;
+            public bool ReturnOptionalValue;
             public RilsHostThreadPolicy ThreadPolicy;
+        }
+
+        private static bool IsOptionalNonHandleReturn(RilsHostFunction fn)
+        {
+            string? logical = fn.Descriptor.ReturnParameter.LogicalTypeName;
+            return fn.ReturnTag != RilsValueTag.HostHandle &&
+                logical != null &&
+                logical.StartsWith("Option<", StringComparison.Ordinal) &&
+                logical.EndsWith(">", StringComparison.Ordinal);
         }
 
         private static readonly NativeHostDispatcher Dispatcher = Dispatch;
@@ -422,6 +432,7 @@ namespace Rils.CSharp
                     ParameterTags = tags,
                     ParameterCount = tags.Length,
                     ReturnTag = fn.ReturnTag,
+                    ReturnOptionalValue = IsOptionalNonHandleReturn(fn),
                     ThreadPolicy = fn.ThreadPolicy,
                 };
                 table[idx] = slot;
@@ -508,7 +519,8 @@ namespace Rils.CSharp
                     // so synchronous callbacks from Rust are guaranteed to run on `_ownerThreadId`.
                     RilsRawValue rawResult = rawHandler(
                         new ReadOnlySpan<RilsRawValue>(arguments, slot.ParameterCount));
-                    if (rawResult.Tag != slot.ReturnTag)
+                    if (rawResult.Tag != slot.ReturnTag &&
+                        !(slot.ReturnOptionalValue && rawResult.Tag == RilsValueTag.Unit && rawResult.Low == 0 && rawResult.High == 0))
                     {
                         return (int)RilsStatus.InvalidArgument;
                     }
@@ -589,6 +601,7 @@ namespace Rils.CSharp
                 ParameterTags = function.ParameterTagsArray,
                 ParameterCount = function.ParameterTagsArray.Length,
                 ReturnTag = function.ReturnTag,
+                ReturnOptionalValue = IsOptionalNonHandleReturn(function),
                 ThreadPolicy = function.ThreadPolicy,
             };
             return DispatchFast(ref slot, arguments, argumentCount, outValue, outError);
@@ -621,7 +634,8 @@ namespace Rils.CSharp
                     // Zero-copy, zero-write-barrier direct view over native `NativeValue*`.
                     var rawArgs = new ReadOnlySpan<RilsRawValue>(arguments, argCount);
                     RilsRawValue rawResult = slot.RawHandler(rawArgs);
-                    if (rawResult.Tag != slot.ReturnTag)
+                    if (rawResult.Tag != slot.ReturnTag &&
+                        !(slot.ReturnOptionalValue && rawResult.Tag == RilsValueTag.Unit && rawResult.Low == 0 && rawResult.High == 0))
                     {
                         return (int)RilsStatus.InvalidArgument;
                     }
@@ -676,7 +690,8 @@ namespace Rils.CSharp
                     result = slot.LegacyHandler!(values);
                 }
 
-                if (result.Tag != slot.ReturnTag)
+                if (result.Tag != slot.ReturnTag &&
+                    !(slot.ReturnOptionalValue && result.Tag == RilsValueTag.Unit))
                 {
                     return (int)RilsStatus.InvalidArgument;
                 }

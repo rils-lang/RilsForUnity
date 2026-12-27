@@ -81,6 +81,22 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.Vec3ConstForward;
                 case "unity_engine::Vector3::back" when arity == 0:
                     return RilsHostIntrinsic.Vec3ConstBack;
+                case "unity_engine::Vector3::add" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Add;
+                case "unity_engine::Vector3::sub" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Sub;
+                case "unity_engine::Vector3::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec3MulScalar;
+                case "unity_engine::Vector3::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.F32 && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec3ScalarMul;
+                case "unity_engine::Vector3::div" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec3DivScalar;
+                case "unity_engine::Vector3::neg" when arity == 1:
+                    return RilsHostIntrinsic.Vec3Neg;
+                case "unity_engine::Vector3::eq" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Eq;
+                case "unity_engine::Vector3::ne" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Ne;
 
                 // unity_engine::Vector2 (f32x2)
                 case "unity_engine::Vector2::x" when arity == 1:
@@ -115,6 +131,26 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.Vec2ConstLeft;
                 case "unity_engine::Vector2::right" when arity == 0:
                     return RilsHostIntrinsic.Vec2ConstRight;
+                case "unity_engine::Vector2::add" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Add;
+                case "unity_engine::Vector2::sub" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Sub;
+                case "unity_engine::Vector2::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec2MulScalar;
+                case "unity_engine::Vector2::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.F32 && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec2ScalarMul;
+                case "unity_engine::Vector2::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec2MulVec;
+                case "unity_engine::Vector2::div" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec2DivScalar;
+                case "unity_engine::Vector2::div" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec2DivVec;
+                case "unity_engine::Vector2::neg" when arity == 1:
+                    return RilsHostIntrinsic.Vec2Neg;
+                case "unity_engine::Vector2::eq" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Eq;
+                case "unity_engine::Vector2::ne" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Ne;
 
                 // unity_engine::Vector4 & Quaternion (f32x4)
                 case "unity_engine::Vector4::x" when arity == 1:
@@ -132,6 +168,39 @@ namespace Rils.Unity
                 case "unity_engine::Vector4::new" when arity == 4:
                 case "unity_engine::Quaternion::new" when arity == 4:
                     return RilsHostIntrinsic.InlineNewF32x4;
+                case "unity_engine::Vector4::add" when arity == 2:
+                case "unity_engine::Color::add" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Add;
+                case "unity_engine::Vector4::sub" when arity == 2:
+                case "unity_engine::Color::sub" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Sub;
+                case "unity_engine::Vector4::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                case "unity_engine::Color::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec4MulScalar;
+                case "unity_engine::Vector4::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.F32 && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                case "unity_engine::Color::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.F32 && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec4ScalarMul;
+                case "unity_engine::Color::mul" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec4MulVec;
+                case "unity_engine::Vector4::div" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                case "unity_engine::Color::div" when arity == 2 && function.Parameters[0].Tag == RilsValueTag.InlineValue && function.Parameters[1].Tag == RilsValueTag.F32:
+                    return RilsHostIntrinsic.Vec4DivScalar;
+                case "unity_engine::Vector4::neg" when arity == 1:
+                    return RilsHostIntrinsic.Vec4Neg;
+                case "unity_engine::Vector4::eq" when arity == 2:
+                case "unity_engine::Color::eq" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Eq;
+                case "unity_engine::Vector4::ne" when arity == 2:
+                case "unity_engine::Color::ne" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Ne;
+                case "unity_engine::Quaternion::mul" when arity == 2 && string.Equals(function.Parameters[1].LogicalTypeName, "unity_engine::Quaternion", StringComparison.Ordinal):
+                    return RilsHostIntrinsic.QuatMulQuat;
+                case "unity_engine::Quaternion::mul" when arity == 2 && string.Equals(function.Parameters[1].LogicalTypeName, "unity_engine::Vector3", StringComparison.Ordinal):
+                    return RilsHostIntrinsic.QuatMulVec3;
+                case "unity_engine::Quaternion::eq" when arity == 2:
+                    return RilsHostIntrinsic.QuatEq;
+                case "unity_engine::Quaternion::ne" when arity == 2:
+                    return RilsHostIntrinsic.QuatNe;
 
                 // unity_engine::Color (f32x4: r, g, b, a)
                 case "unity_engine::Color::r" when arity == 1:

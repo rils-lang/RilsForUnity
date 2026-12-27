@@ -93,13 +93,14 @@ namespace RilsForUnity.Tests
 
             byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
             Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILSHM\0\0"));
-            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(6));
+            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(7));
             UnityBindingMemberReport getComponent = scan.Members
                 .Select(member => member.Report)
                 .Single(member =>
                     member.rilsMember == "unity_engine::GameObject::get_component" &&
                     member.genericTypeParamName == "T");
             Assert.That(getComponent.genericTypeParamBase, Is.EqualTo("unity_engine::Component"));
+            Assert.That(getComponent.genericDispatchMode, Is.EqualTo("type_erased"));
             Assert.That(getComponent.mappedReturn, Is.EqualTo("Option<T>"));
             UnityBindingMemberReport addComponent = scan.Members
                 .Select(member => member.Report)
@@ -108,6 +109,37 @@ namespace RilsForUnity.Tests
                     member.genericTypeParamName == "T");
             Assert.That(addComponent.genericTypeParamBase, Is.EqualTo("unity_engine::Component"));
             Assert.That(addComponent.mappedReturn, Is.EqualTo("T"));
+
+            // Manifest v7 loose generic scan unlocks monomorphized Unity generics without System.Type companions.
+            UnityBindingMemberReport instantiate = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::Object::instantiate" &&
+                    member.genericTypeParamName == "T" &&
+                    member.mappedParameters == "T");
+            Assert.That(instantiate.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
+            Assert.That(instantiate.genericDispatchMode, Is.EqualTo("monomorphized"));
+            Assert.That(instantiate.mappedReturn, Is.EqualTo("T"));
+
+            UnityBindingMemberReport resourcesLoad = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::resources::load" &&
+                    member.genericTypeParamName == "T" &&
+                    member.mappedParameters == "string");
+            Assert.That(resourcesLoad.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
+            Assert.That(resourcesLoad.genericDispatchMode, Is.EqualTo("monomorphized"));
+            Assert.That(resourcesLoad.mappedReturn, Is.EqualTo("Option<T>"));
+
+            UnityBindingMemberReport findFirst = scan.Members
+                .Select(member => member.Report)
+                .Single(member =>
+                    member.rilsMember == "unity_engine::Object::find_first_object_by_type" &&
+                    member.genericTypeParamName == "T" &&
+                    member.mappedParameters == "unity_engine::FindObjectsInactive");
+            Assert.That(findFirst.genericTypeParamBase, Is.EqualTo("unity_engine::Object"));
+            Assert.That(findFirst.genericDispatchMode, Is.EqualTo("monomorphized"));
+            Assert.That(findFirst.mappedReturn, Is.EqualTo("Option<T>"));
             var sources = UnityBindingCSharpEmitter.Emit(scan);
             string catalog = sources["RilsGeneratedBindingCatalog.g.cs"];
             StringAssert.Contains(
@@ -327,6 +359,171 @@ namespace RilsForUnity.Tests
                 runtime.Dispose();
                 hosts.Dispose();
             }
+        }
+
+        [Test]
+        public void EditorDynamicBinderExecutesMonomorphizedGenericsAndTreeShakenApisWithoutRecompile()
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
+            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+
+            byte[] bytecode;
+            RilsHostUsageReport usage;
+            var compileRt = new RilsRuntime();
+            var compileHosts = new RilsHostRegistry(compileRt);
+            try
+            {
+                compileRt.AllowStandardLibrary();
+                compileRt.RegisterHostManifest(manifest);
+                compileRt.AllowCapability("unity.generated.unityengine_coremodule");
+                compileRt.FreezeHostRegistry();
+                compileRt.SetPassOptions(new RilsPassOptions(
+                    genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                    enableInline: true,
+                    deferHostLinkValidation: true));
+
+                using RilsModule compiled = compileRt.Compile(@"
+                    use unity_engine::*;
+
+                    pub fn run_dynamic_generics() -> i32 {
+                        let go: GameObject = GameObject::find(""RilsDynamicGenericSource"".to_string());
+                        let clone: GameObject = Object::instantiate::<GameObject>(go);
+                        let mut score: i32 = 0;
+
+                        if clone.name().len() > 0usize {
+                            score = score + 10;
+                        }
+
+                        match resources::load::<TextAsset>(""__rils_nonexistent_test_asset__"".to_string()) {
+                            Some(_) => { score = score + 1000; },
+                            None => { score = score + 20; },
+                        }
+
+                        match Object::find_first_object_by_type::<Transform>(FindObjectsInactive::Include) {
+                            Some(_) => { score = score + 40; },
+                            None => {},
+                        }
+
+                        let a: Vector3 = Vector3::new(0.0f32, 0.0f32, 0.0f32);
+                        let b: Vector3 = Vector3::new(3.0f32, 4.0f32, 0.0f32);
+                        if Vector3::distance(a, b) > 4.9f32 {
+                            score = score + 80;
+                        }
+
+                        Object::destroy_immediate(clone);
+                        score
+                    }
+                ", "dynamic-generics-test.rils");
+                usage = RilsHostUsageStore.ParseJson(compiled.ExportHostUsageJson());
+                bytecode = compiled.GetBytecode();
+            }
+            finally
+            {
+                compileRt.Dispose();
+                compileHosts.Dispose();
+            }
+
+            Assert.That(usage.generic_instantiations.Any(i =>
+                i.canonical_name == "unity_engine::Object::instantiate" && i.monomorphized), Is.True);
+            Assert.That(usage.generic_instantiations.Any(i =>
+                i.canonical_name == "unity_engine::resources::load" && i.monomorphized), Is.True);
+            Assert.That(usage.generic_instantiations.Any(i =>
+                i.canonical_name == "unity_engine::Object::find_first_object_by_type" && i.monomorphized), Is.True);
+
+            var go = new UnityEngine.GameObject("RilsDynamicGenericSource");
+            using var handles = new UnityObjectHandleTable();
+            var execRt = new RilsRuntime();
+            var execHosts = new RilsHostRegistry(execRt);
+            try
+            {
+                execRt.AllowStandardLibrary();
+                execRt.RegisterHostManifest(manifest);
+                // Intentionally DO NOT call static RegisterAll — bind EVERYTHING through Expression fallback!
+                int bound = RilsEditorDynamicHostBinder.RegisterMissingBindings(
+                    execHosts, handles, usage, scan);
+                Assert.That(bound, Is.GreaterThanOrEqualTo(6));
+                execHosts.Freeze();
+
+                using RilsModule loaded = execRt.LoadBytecode(bytecode);
+                loaded.ValidateHost();
+                using RilsInstance instance = loaded.CreateInstance();
+                Assert.That(instance.Call("run_dynamic_generics").AsI32(), Is.EqualTo(150));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                execRt.Dispose();
+                execHosts.Dispose();
+            }
+        }
+
+        [Test]
+        public void ForceMonomorphizedStaticSpecializationsAndDemandDrivenTreeShaking()
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
+            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+
+            RilsHostUsageReport usage;
+            var compileRt = new RilsRuntime();
+            var compileHosts = new RilsHostRegistry(compileRt);
+            try
+            {
+                compileRt.AllowStandardLibrary();
+                compileRt.RegisterHostManifest(manifest);
+                compileRt.AllowCapability("unity.generated.unityengine_coremodule");
+                compileRt.FreezeHostRegistry();
+                compileRt.SetPassOptions(new RilsPassOptions(
+                    genericPolicy: RilsGenericPolicy.ForceMonomorphized,
+                    enableInline: true,
+                    deferHostLinkValidation: true));
+
+                using RilsModule compiled = compileRt.Compile(@"
+                    use unity_engine::*;
+
+                    pub fn player_hot_path(host: GameObject) -> f32 {
+                        let clone: GameObject = Object::instantiate::<GameObject>(host);
+                        let _ = resources::load::<TextAsset>(""cfg"".to_string());
+                        let mut dist: f32 = 0.0f32;
+                        match clone.get_component::<Transform>() {
+                            Some(tf) => {
+                                dist = Vector3::distance(tf.position(), Vector3::new(1.0f32, 2.0f32, 3.0f32));
+                            },
+                            None => {},
+                        }
+                        dist
+                    }
+                ", "player-monomorphized-test.rils");
+                usage = RilsHostUsageStore.ParseJson(compiled.ExportHostUsageJson());
+            }
+            finally
+            {
+                compileRt.Dispose();
+                compileHosts.Dispose();
+            }
+
+            Assert.That(usage.generic_instantiations.All(i => i.monomorphized), Is.True);
+            Assert.That(usage.generic_instantiations.Any(i =>
+                i.canonical_name == "unity_engine::GameObject::get_component"), Is.True);
+
+            var fullSources = UnityBindingCSharpEmitter.Emit(scan, usage, treeShakeNonGeneric: false);
+            var shakenSources = UnityBindingCSharpEmitter.Emit(scan, usage, treeShakeNonGeneric: true);
+
+            Assert.That(shakenSources.ContainsKey("RilsGenericSpecializations.g.cs"), Is.True);
+            string specs = shakenSources["RilsGenericSpecializations.g.cs"];
+            StringAssert.Contains("receiver.@GetComponent<global::UnityEngine.Transform>()", specs);
+            StringAssert.Contains("global::UnityEngine.Object.@Instantiate<global::UnityEngine.GameObject>(", specs);
+            StringAssert.Contains("global::UnityEngine.Resources.@Load<global::UnityEngine.TextAsset>(", specs);
+            StringAssert.Contains("RilsGenericSpecializationsBindings.Register(registry, handles);",
+                shakenSources["RilsGeneratedBindingCatalog.g.cs"]);
+
+            // Tree-shaking dramatically reduces emitted C# binding files and omits unused Unity classes.
+            Assert.That(shakenSources.Count, Is.LessThan(fullSources.Count / 2));
+            Assert.That(shakenSources.ContainsKey("UnityEngine_CameraBindings.g.cs"), Is.False);
+            Assert.That(shakenSources.ContainsKey("UnityEngine_Vector3Bindings.g.cs"), Is.True);
         }
 
         [Test]

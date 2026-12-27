@@ -498,6 +498,7 @@ namespace Rils.Unity
 
         internal static EditorBytecodeResolver? ResolveEditorBytecode { get; set; }
         internal static EditorHostManifestResolver? ResolveEditorHostManifest { get; set; }
+        internal static Action<RilsHostRegistry, UnityObjectHandleTable>? RegisterEditorDynamicBindings { get; set; }
 #endif
 
         private readonly RilsRuntime _runtime;
@@ -554,6 +555,9 @@ namespace Rils.Unity
                     "No generated Unity binding catalog is installed. " +
                     "Run 'Rils/Generate Unity Bindings' before entering Play Mode or building the Player.");
             }
+#if UNITY_EDITOR
+            RegisterEditorDynamicBindings?.Invoke(_hosts, _handles);
+#endif
             UnityNativeIntrinsicBinder.BindAll(_hosts);
             _hosts.Freeze();
         }

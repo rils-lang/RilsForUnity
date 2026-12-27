@@ -100,25 +100,73 @@ namespace Rils.CSharp
         public static bool operator !=(RilsObjectHandle left, RilsObjectHandle right) => !left.Equals(right);
     }
 
+    /// Constraint category for a generic host type parameter in manifest v7+.
+    public enum RilsHostTypeConstraint : uint
+    {
+        HostHandle = 0,
+        InlineValue = 1,
+        Portable = 2,
+    }
+
+    /// Dispatch mode for a generic host function declaration in manifest v7+.
+    public enum RilsHostGenericDispatchMode : uint
+    {
+        TypeErased = 0,
+        Monomorphized = 1,
+    }
+
+    /// Compilation pass policy for generic host calls.
+    public enum RilsGenericPolicy : byte
+    {
+        PreferTypeErased = 0,
+        ForceMonomorphized = 1,
+    }
+
+    /// Configuration for the Rils MIR compilation pass pipeline.
+    public readonly struct RilsPassOptions
+    {
+        public RilsPassOptions(
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
+            bool enableInline = true,
+            bool deferHostLinkValidation = false)
+        {
+            GenericPolicy = genericPolicy;
+            EnableInline = enableInline;
+            DeferHostLinkValidation = deferHostLinkValidation;
+        }
+
+        public RilsGenericPolicy GenericPolicy { get; }
+        public bool EnableInline { get; }
+        public bool DeferHostLinkValidation { get; }
+    }
+
     /// One bounded generic type parameter on a host function declaration (e.g. `T: unity_engine::Component`).
     public readonly struct RilsHostTypeParameter : IEquatable<RilsHostTypeParameter>
     {
-        public RilsHostTypeParameter(string name, string? baseTypeName = null)
+        public RilsHostTypeParameter(
+            string name,
+            string? baseTypeName = null,
+            RilsHostTypeConstraint constraint = RilsHostTypeConstraint.HostHandle)
         {
             if (string.IsNullOrWhiteSpace(name))
                 throw new ArgumentException("Host type parameter name cannot be empty.", nameof(name));
             if (baseTypeName != null && string.IsNullOrWhiteSpace(baseTypeName))
                 throw new ArgumentException("Host type parameter base type cannot be empty.", nameof(baseTypeName));
+            if (baseTypeName != null && constraint != RilsHostTypeConstraint.HostHandle)
+                throw new ArgumentException("Base type constraint requires HostHandle constraint kind.", nameof(constraint));
             Name = name;
             BaseTypeName = baseTypeName;
+            Constraint = constraint;
         }
 
         public string Name { get; }
         public string? BaseTypeName { get; }
+        public RilsHostTypeConstraint Constraint { get; }
 
         public bool Equals(RilsHostTypeParameter other) =>
             string.Equals(Name, other.Name, StringComparison.Ordinal) &&
-            string.Equals(BaseTypeName, other.BaseTypeName, StringComparison.Ordinal);
+            string.Equals(BaseTypeName, other.BaseTypeName, StringComparison.Ordinal) &&
+            Constraint == other.Constraint;
 
         public override bool Equals(object? obj) => obj is RilsHostTypeParameter other && Equals(other);
         public override int GetHashCode() => HashCode.Combine(Name, BaseTypeName);
@@ -135,6 +183,7 @@ namespace Rils.CSharp
             if (logicalTypeName != null && !(
                 tag == RilsValueTag.HostHandle && transferMode == RilsHostTransferMode.Handle ||
                 tag == RilsValueTag.InlineValue && transferMode == RilsHostTransferMode.Copy ||
+                tag == RilsValueTag.Unit && transferMode == RilsHostTransferMode.Copy ||
                 IsIntegerTag(tag) && transferMode == RilsHostTransferMode.Copy))
             {
                 throw new ArgumentException(
@@ -176,16 +225,30 @@ namespace Rils.CSharp
                 $"Option<{logicalTypeName}>");
         }
 
-        public static RilsHostParameter TypeParameter(string typeParameterName)
+        public static RilsHostParameter TypeParameter(
+            string typeParameterName,
+            RilsHostTypeConstraint constraint = RilsHostTypeConstraint.HostHandle)
         {
             if (string.IsNullOrWhiteSpace(typeParameterName))
             {
                 throw new ArgumentException("Host type parameter name cannot be empty.", nameof(typeParameterName));
             }
-            return new RilsHostParameter(
-                RilsValueTag.HostHandle,
-                RilsHostTransferMode.Handle,
-                typeParameterName);
+            return constraint switch
+            {
+                RilsHostTypeConstraint.HostHandle => new RilsHostParameter(
+                    RilsValueTag.HostHandle,
+                    RilsHostTransferMode.Handle,
+                    typeParameterName),
+                RilsHostTypeConstraint.InlineValue => new RilsHostParameter(
+                    RilsValueTag.InlineValue,
+                    RilsHostTransferMode.Copy,
+                    typeParameterName),
+                RilsHostTypeConstraint.Portable => new RilsHostParameter(
+                    RilsValueTag.Unit,
+                    RilsHostTransferMode.Copy,
+                    typeParameterName),
+                _ => throw new ArgumentOutOfRangeException(nameof(constraint)),
+            };
         }
 
         public static RilsHostParameter OptionalTypeParameter(string typeParameterName)

@@ -15,6 +15,12 @@ namespace Rils.Unity.Editor
         Executable = 2,
     }
 
+    internal enum RilsBindingEmissionMode
+    {
+        Full = 0,
+        DemandDriven = 1,
+    }
+
     /// Project-wide RilsForUnity editor settings persisted in `ProjectSettings/RilsSettings.asset`.
     /// Decentralized multi-crate design: any crate with `RilsBehaviour` implementations acts as an entry;
     /// no single crate is hard-coded as a mandatory main entry.
@@ -42,6 +48,15 @@ namespace Rils.Unity.Editor
 
         [SerializeField]
         private string _csharpOutputDirectory = DefaultCSharpOutputDirectory;
+
+        [SerializeField]
+        private RilsBindingEmissionMode _bindingEmissionMode = RilsBindingEmissionMode.Full;
+
+        [SerializeField]
+        private bool _autoSyncBindingsOnCSharpRecompile = true;
+
+        [SerializeField]
+        private bool _playerBuildTreeShakeBindings = true;
 
         internal bool BuildOnPlayMode
         {
@@ -73,6 +88,24 @@ namespace Rils.Unity.Editor
         {
             get => string.IsNullOrWhiteSpace(_csharpOutputDirectory) ? DefaultCSharpOutputDirectory : _csharpOutputDirectory;
             set => _csharpOutputDirectory = string.IsNullOrWhiteSpace(value) ? DefaultCSharpOutputDirectory : value.Trim();
+        }
+
+        internal RilsBindingEmissionMode BindingEmissionMode
+        {
+            get => _bindingEmissionMode;
+            set => _bindingEmissionMode = value;
+        }
+
+        internal bool AutoSyncBindingsOnCSharpRecompile
+        {
+            get => _autoSyncBindingsOnCSharpRecompile;
+            set => _autoSyncBindingsOnCSharpRecompile = value;
+        }
+
+        internal bool PlayerBuildTreeShakeBindings
+        {
+            get => _playerBuildTreeShakeBindings;
+            set => _playerBuildTreeShakeBindings = value;
         }
 
         internal static bool ExistsOnDisk()

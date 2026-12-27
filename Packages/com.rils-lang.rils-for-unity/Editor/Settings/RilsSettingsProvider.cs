@@ -14,6 +14,9 @@ namespace Rils.Unity.Editor
         private bool _buildOnPlayMode = true;
         private RilsBytecodePruneSetting _editorPruneMode = RilsBytecodePruneSetting.Library;
         private RilsBytecodePruneSetting _playerPruneMode = RilsBytecodePruneSetting.Library;
+        private RilsBindingEmissionMode _bindingEmissionMode = RilsBindingEmissionMode.Full;
+        private bool _autoSyncBindingsOnCSharpRecompile = true;
+        private bool _playerBuildTreeShakeBindings = true;
         private readonly HashSet<string> _selectedAssemblies = new HashSet<string>(StringComparer.Ordinal);
         private string _manifestDirectory = RilsProjectSettings.DefaultManifestDirectory;
         private string _csharpOutputDirectory = RilsProjectSettings.DefaultCSharpOutputDirectory;
@@ -52,6 +55,9 @@ namespace Rils.Unity.Editor
             _buildOnPlayMode = settings.BuildOnPlayMode;
             _editorPruneMode = settings.EditorPruneMode;
             _playerPruneMode = settings.PlayerPruneMode;
+            _bindingEmissionMode = settings.BindingEmissionMode;
+            _autoSyncBindingsOnCSharpRecompile = settings.AutoSyncBindingsOnCSharpRecompile;
+            _playerBuildTreeShakeBindings = settings.PlayerBuildTreeShakeBindings;
             _manifestDirectory = settings.ManifestDirectory;
             _csharpOutputDirectory = settings.CSharpOutputDirectory;
             _selectedAssemblies.Clear();
@@ -127,6 +133,31 @@ namespace Rils.Unity.Editor
             {
                 _manifestDirectory = EditorGUILayout.TextField("Host Manifest Directory", _manifestDirectory);
                 _csharpOutputDirectory = EditorGUILayout.TextField("C# Binding Output", _csharpOutputDirectory);
+                _bindingEmissionMode = (RilsBindingEmissionMode)EditorGUILayout.EnumPopup(
+                    new GUIContent(
+                        "Editor Binding Emission",
+                        "Full: emit static C# bindings for all scanned APIs.\nDemandDriven: tree-shake C# bindings to only Unity APIs used by Rils scripts (new APIs run in Editor via compiled Expression delegates without Domain Reload)."),
+                    _bindingEmissionMode);
+                _autoSyncBindingsOnCSharpRecompile = EditorGUILayout.Toggle(
+                    new GUIContent(
+                        "Piggyback Sync On C# Edit",
+                        "Automatically flush pending static/monomorphized bindings whenever you edit a C# script, avoiding extra Domain Reloads."),
+                    _autoSyncBindingsOnCSharpRecompile);
+                _playerBuildTreeShakeBindings = EditorGUILayout.Toggle(
+                    new GUIContent(
+                        "Player Build Tree-Shaking",
+                        "Enforce demand-driven Tree-Shaking + ForceMonomorphized static bindings during Player Builds for minimum IL2CPP size and maximum speed."),
+                    _playerBuildTreeShakeBindings);
+
+                bool pendingSync = RilsHostUsageStore.HasPendingStaticSync();
+                int dynamicFallbackCount = RilsEditorDynamicHostBinder.LastDynamicFallbackCount;
+                if (pendingSync || dynamicFallbackCount > 0)
+                {
+                    EditorGUILayout.HelpBox(
+                        $"Static binding sync pending (last Play Mode dynamic Expression fallbacks: {dynamicFallbackCount}). " +
+                        "Click 'Sync Generated Bindings' or edit any C# script to flush static C# specializations.",
+                        MessageType.Info);
+                }
 
                 IReadOnlyList<UnityBindingAssemblyEntry> available = UnityBindingAssemblyCatalog.GetAvailableAssemblies();
                 var availableNames = new HashSet<string>(available.Select(e => e.Name), StringComparer.Ordinal);
@@ -252,6 +283,11 @@ namespace Rils.Unity.Editor
                         SaveChanges();
                         EditorApplication.ExecuteMenuItem("Rils/Generate Unity Bindings");
                     }
+                    if (GUILayout.Button("Sync Generated Bindings", GUILayout.Height(26)))
+                    {
+                        SaveChanges();
+                        EditorApplication.ExecuteMenuItem("Rils/Sync Generated Bindings");
+                    }
                 }
             }
         }
@@ -333,6 +369,9 @@ namespace Rils.Unity.Editor
             settings.BuildOnPlayMode = _buildOnPlayMode;
             settings.EditorPruneMode = _editorPruneMode;
             settings.PlayerPruneMode = _playerPruneMode;
+            settings.BindingEmissionMode = _bindingEmissionMode;
+            settings.AutoSyncBindingsOnCSharpRecompile = _autoSyncBindingsOnCSharpRecompile;
+            settings.PlayerBuildTreeShakeBindings = _playerBuildTreeShakeBindings;
 
             // Keep deterministic ordering: CoreModule first, then alphabetical.
             List<string> ordered = _selectedAssemblies

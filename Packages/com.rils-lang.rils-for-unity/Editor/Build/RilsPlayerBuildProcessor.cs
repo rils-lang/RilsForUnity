@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
 using System.IO;
+using Rils.CSharp;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -28,17 +29,34 @@ namespace Rils.Unity.Editor
                 Directory.Delete(stagedRoot, recursive: true);
             }
 
+            RilsProjectSettings settings = RilsProjectSettings.instance;
             RilsBuildAllSummary summary = RilsCrateBuildPipeline.BuildAllEntryArtifacts(
-                RilsProjectSettings.instance.PlayerPruneMode,
+                settings.PlayerPruneMode,
                 logSummary: true,
                 outputRoot: stagedRoot,
-                stripSymbols: true);
+                stripSymbols: true,
+                genericPolicy: RilsGenericPolicy.ForceMonomorphized);
 
             if (summary.FailedCount > 0)
             {
                 CleanupStagedOutput();
                 throw new BuildFailedException(
                     $"Player build aborted because {summary.FailedCount} Rils crate(s) failed to compile.");
+            }
+
+            // Enforce 100% static monomorphized + tree-shaken bindings for Player/IL2CPP builds
+            // (zero reflection, zero u64 type-erased lookup overhead).
+            bool bindingsChanged = UnityBindingGenerator.SyncCSharpBindingsFromUsage(
+                summary.AggregatedUsage,
+                treeShakeNonGeneric: settings.PlayerBuildTreeShakeBindings,
+                refreshAssetDatabase: true);
+            if (bindingsChanged)
+            {
+                CleanupStagedOutput();
+                throw new BuildFailedException(
+                    "RilsPlayerBuildProcessor updated static monomorphized/tree-shaken C# bindings in " +
+                    $"'{settings.CSharpOutputDirectory}'. Wait for Unity to finish compiling scripts, " +
+                    "then run the Player build again.");
             }
 
             PackStagedDirectory(stagedRoot);

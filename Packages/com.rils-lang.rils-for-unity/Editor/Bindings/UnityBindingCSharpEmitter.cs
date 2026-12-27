@@ -4,19 +4,62 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using Rils.CSharp;
 
 namespace Rils.Unity.Editor
 {
     internal static class UnityBindingCSharpEmitter
     {
-        internal static IReadOnlyDictionary<string, string> Emit(UnityBindingScan scan)
+        private sealed class ResolvedSpecialization
         {
+            internal ResolvedSpecialization(
+                RilsHostGenericInstantiation instantiation,
+                UnityBindingMember member,
+                Type[] clrTypeArguments)
+            {
+                Instantiation = instantiation;
+                Member = member;
+                ClrTypeArguments = clrTypeArguments;
+            }
+
+            internal RilsHostGenericInstantiation Instantiation { get; }
+            internal UnityBindingMember Member { get; }
+            internal Type[] ClrTypeArguments { get; }
+        }
+
+        internal static IReadOnlyDictionary<string, string> Emit(
+            UnityBindingScan scan,
+            RilsHostUsageReport? usage = null,
+            bool treeShakeNonGeneric = false)
+        {
+            // Monomorphized generic templates have no type-erased C# handler; they are realized
+            // via RilsGenericSpecializations.g.cs (static) or RilsEditorDynamicHostBinder (Editor).
+            List<UnityBindingMember> eligibleMembers = scan.Members
+                .Where(member => !member.IsGeneric || member.GenericDispatchMode == RilsHostGenericDispatchMode.TypeErased)
+                .ToList();
+
+            List<UnityBindingMember> emittedMembers;
+            if (treeShakeNonGeneric)
+            {
+                HashSet<ulong> usedIds = CollectUsedStaticMemberIds(scan, usage);
+                emittedMembers = eligibleMembers
+                    .Where(member => usedIds.Contains(
+                        RilsHostStableId.FromCanonicalName(member.Report.assembly + ":" + member.Report.managedMember)))
+                    .ToList();
+            }
+            else
+            {
+                emittedMembers = eligibleMembers;
+            }
+
+            List<ResolvedSpecialization> specializations = ResolveMonomorphizedSpecializations(scan, usage);
+
             var output = new SortedDictionary<string, string>(StringComparer.Ordinal)
             {
                 ["RilsGeneratedBindings.asmdef"] = Asmdef(scan),
-                ["RilsGeneratedBindingCatalog.g.cs"] = Catalog(scan),
+                ["RilsGeneratedBindingCatalog.g.cs"] = Catalog(scan, emittedMembers, specializations),
             };
-            Dictionary<Type, UnityBindingMember[]> membersByType = scan.Members
+            Dictionary<Type, UnityBindingMember[]> membersByType = emittedMembers
                 .GroupBy(member => member.Member.DeclaringType!)
                 .ToDictionary(group => group.Key, group => group.ToArray());
             foreach (Type type in scan.Types
@@ -32,7 +75,117 @@ namespace Rils.Unity.Editor
                         : Array.Empty<UnityBindingMember>(),
                     scan.Types);
             }
+            if (specializations.Count > 0)
+            {
+                output["RilsGenericSpecializations.g.cs"] = GenericSpecializations(specializations, scan.Types);
+            }
             return output;
+        }
+
+        private static HashSet<ulong> CollectUsedStaticMemberIds(
+            UnityBindingScan scan,
+            RilsHostUsageReport? usage)
+        {
+            var used = new HashSet<ulong>();
+            if (usage == null || usage.IsEmpty)
+            {
+                return used;
+            }
+            if (usage.functions != null)
+            {
+                foreach (RilsHostFunctionUsage fn in usage.functions)
+                {
+                    UnityBindingMember? member = RilsEditorDynamicHostBinder.ResolveNonGenericMember(scan, fn);
+                    if (member != null)
+                    {
+                        used.Add(RilsHostStableId.FromCanonicalName(
+                            member.Report.assembly + ":" + member.Report.managedMember));
+                    }
+                }
+            }
+            if (usage.generic_instantiations != null)
+            {
+                foreach (RilsHostGenericInstantiation inst in usage.generic_instantiations)
+                {
+                    if (inst.monomorphized) continue;
+                    UnityBindingMember? member = RilsEditorDynamicHostBinder.ResolveGenericMember(scan, inst);
+                    if (member != null)
+                    {
+                        used.Add(RilsHostStableId.FromCanonicalName(
+                            member.Report.assembly + ":" + member.Report.managedMember));
+                    }
+                }
+            }
+            return used;
+        }
+
+        private static List<ResolvedSpecialization> ResolveMonomorphizedSpecializations(
+            UnityBindingScan scan,
+            RilsHostUsageReport? usage)
+        {
+            var result = new List<ResolvedSpecialization>();
+            if (usage?.generic_instantiations == null || usage.generic_instantiations.Count == 0)
+            {
+                return result;
+            }
+
+            var clrTypeByRils = BuildClrTypeLookup(scan);
+            var seenIds = new HashSet<ulong>();
+
+            foreach (RilsHostGenericInstantiation inst in usage.generic_instantiations
+                         .Where(i => i != null && i.monomorphized)
+                         .OrderBy(RilsHostUsageStore.SpecializedCanonicalKey, StringComparer.Ordinal))
+            {
+                ulong id = RilsHostUsageStore.SpecializedFunctionId(inst);
+                if (!seenIds.Add(id)) continue;
+
+                UnityBindingMember? member = RilsEditorDynamicHostBinder.ResolveGenericMember(scan, inst);
+                if (member == null) continue;
+
+                if (inst.type_arguments == null || inst.type_arguments.Count == 0) continue;
+                var clrArgs = new Type[inst.type_arguments.Count];
+                bool resolvedAll = true;
+                for (int i = 0; i < inst.type_arguments.Count; i++)
+                {
+                    if (!clrTypeByRils.TryGetValue(inst.type_arguments[i], out Type? clrType))
+                    {
+                        resolvedAll = false;
+                        break;
+                    }
+                    clrArgs[i] = clrType;
+                }
+                if (!resolvedAll) continue;
+
+                result.Add(new ResolvedSpecialization(inst, member, clrArgs));
+            }
+            return result;
+        }
+
+        private static Dictionary<string, Type> BuildClrTypeLookup(UnityBindingScan scan)
+        {
+            var map = new Dictionary<string, Type>(StringComparer.Ordinal)
+            {
+                ["()"] = typeof(void),
+                ["bool"] = typeof(bool),
+                ["i8"] = typeof(sbyte),
+                ["i16"] = typeof(short),
+                ["i32"] = typeof(int),
+                ["i64"] = typeof(long),
+                ["u8"] = typeof(byte),
+                ["u16"] = typeof(ushort),
+                ["u32"] = typeof(uint),
+                ["u64"] = typeof(ulong),
+                ["f32"] = typeof(float),
+                ["f64"] = typeof(double),
+                ["char"] = typeof(char),
+                ["string"] = typeof(string),
+            };
+            foreach (KeyValuePair<Type, UnityBindingTypeReport> pair in scan.Types)
+            {
+                if (pair.Value.transport == "StaticModule") continue;
+                map[pair.Value.rilsType] = pair.Key;
+            }
+            return map;
         }
 
         private static string Asmdef(UnityBindingScan scan)
@@ -62,7 +215,10 @@ namespace Rils.Unity.Editor
                 "}\n";
         }
 
-        private static string Catalog(UnityBindingScan scan)
+        private static string Catalog(
+            UnityBindingScan scan,
+            IReadOnlyList<UnityBindingMember> emittedMembers,
+            IReadOnlyList<ResolvedSpecialization> specializations)
         {
             var source = Header();
             source.AppendLine("    public static class RilsGeneratedBindingCatalog");
@@ -84,19 +240,42 @@ namespace Rils.Unity.Editor
                 source.Append("            registry.Register(")
                     .Append(TypeDescriptorExpression(type)).AppendLine(");");
             }
-            foreach (Type type in scan.Members.Select(member => member.Member.DeclaringType!)
+            foreach (Type type in emittedMembers.Select(member => member.Member.DeclaringType!)
                          .Distinct().OrderBy(ManagedTypeName, StringComparer.Ordinal))
             {
                 source.Append("            ").Append(ClassName(type))
                     .AppendLine(".Register(registry, handles);");
             }
+            if (specializations.Count > 0)
+            {
+                source.AppendLine("            RilsGenericSpecializationsBindings.Register(registry, handles);");
+            }
             source.AppendLine("        }");
             source.AppendLine();
             source.AppendLine("        public static void AllowAllCapabilities(RilsHostRegistry registry)");
             source.AppendLine("        {");
-            foreach (string capability in scan.Members
-                         .Select(Capability).Distinct(StringComparer.Ordinal)
-                         .OrderBy(value => value, StringComparer.Ordinal))
+            var capabilities = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string assembly in scan.Report.assemblies)
+            {
+                if (!string.IsNullOrWhiteSpace(assembly))
+                {
+                    capabilities.Add(
+                        "unity.generated." +
+                        UnityBindingManifestEmitter.SafeFileName(assembly).ToLowerInvariant());
+                }
+            }
+            foreach (UnityBindingMember member in emittedMembers)
+            {
+                capabilities.Add(Capability(member));
+            }
+            foreach (ResolvedSpecialization spec in specializations)
+            {
+                if (!string.IsNullOrWhiteSpace(spec.Instantiation.capability))
+                {
+                    capabilities.Add(spec.Instantiation.capability);
+                }
+            }
+            foreach (string capability in capabilities)
             {
                 source.Append("            registry.AllowCapability(\"")
                     .Append(Escape(capability)).AppendLine("\");");
@@ -481,30 +660,118 @@ namespace Rils.Unity.Editor
             return null;
         }
 
+        private static string GenericSpecializations(
+            IReadOnlyList<ResolvedSpecialization> specializations,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            var source = Header();
+            source.AppendLine("    internal static class RilsGenericSpecializationsBindings");
+            source.AppendLine("    {");
+            source.AppendLine("        internal static void Register(RilsHostRegistry registry, UnityObjectHandleTable handles)");
+            source.AppendLine("        {");
+            foreach (ResolvedSpecialization spec in specializations)
+            {
+                RilsHostGenericInstantiation inst = spec.Instantiation;
+                var genericMethod = (MethodInfo)spec.Member.Member;
+                MethodInfo closedMethod = genericMethod.MakeGenericMethod(spec.ClrTypeArguments);
+                string canonicalKey = RilsHostUsageStore.SpecializedCanonicalKey(inst);
+                string capability = string.IsNullOrWhiteSpace(inst.capability)
+                    ? Capability(spec.Member)
+                    : inst.capability;
+                string paramExprs = string.Join(", ",
+                    (inst.parameters ?? new List<string>()).Select(p => ParameterExpression(p, types)));
+                string descriptorExpr =
+                    "new RilsHostFunctionDescriptor(" +
+                    "RilsHostStableId.FromCanonicalName(\"" + Escape(canonicalKey) + "\"), " +
+                    "\"" + Escape(inst.specialized_symbol) + "\", " +
+                    "\"" + Escape(capability) + "\", " +
+                    ParameterExpression(inst.return_type, types) + ", " +
+                    "new RilsHostParameter[] { " + paramExprs + " }, " +
+                    "receiver: RilsHostReceiver.None, " +
+                    "managedMemberName: \"" + Escape(canonicalKey) + "\")";
+
+                source.AppendLine("            registry.Register(RilsHostFunction.FromRaw(");
+                source.Append("                ").Append(descriptorExpr).AppendLine(",");
+                source.AppendLine("                arguments =>");
+                source.AppendLine("                {");
+                AppendMonomorphizedInvocation(source, closedMethod, spec.ClrTypeArguments, inst.return_type, types);
+                source.AppendLine("                }));");
+            }
+            source.AppendLine("        }");
+            source.AppendLine("    }");
+            source.AppendLine("}");
+            return source.ToString();
+        }
+
+        private static void AppendMonomorphizedInvocation(
+            StringBuilder source,
+            MethodInfo closedMethod,
+            Type[] clrTypeArgs,
+            string mappedReturn,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
+        {
+            int argumentIndex = 0;
+            string target;
+            if (closedMethod.IsStatic)
+            {
+                target = ManagedTypeName(closedMethod.DeclaringType!);
+            }
+            else
+            {
+                string receiverExpr = ReadValue(closedMethod.DeclaringType!, argumentIndex++, types);
+                source.Append("                    ").Append(ManagedTypeName(closedMethod.DeclaringType!))
+                    .Append(" receiver = ").Append(receiverExpr).AppendLine(";");
+                target = "receiver";
+            }
+
+            string typeArgsSyntax = "<" + string.Join(", ", clrTypeArgs.Select(ManagedTypeName)) + ">";
+            string argsSyntax = Arguments(closedMethod.GetParameters(), ref argumentIndex, types);
+            string invocation = target + ".@" + closedMethod.Name + typeArgsSyntax + "(" + argsSyntax + ")";
+
+            if (closedMethod.ReturnType == typeof(void))
+            {
+                source.Append("                    ").Append(invocation).AppendLine(";");
+                source.AppendLine("                    return RilsRawValue.Unit;");
+                return;
+            }
+
+            bool returnOptional = mappedReturn.StartsWith("Option<", StringComparison.Ordinal);
+            if (returnOptional)
+            {
+                source.Append("                    return RilsGeneratedBindingSupport.BoxOptionalRaw(handles, ")
+                    .Append(invocation).AppendLine(");");
+            }
+            else
+            {
+                source.Append("                    return ")
+                    .Append(WriteValue(closedMethod.ReturnType, invocation, types))
+                    .AppendLine(";");
+            }
+        }
+
         private static string DescriptorExpression(
             UnityBindingMember member,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
             string canonical = member.Report.assembly + ":" + member.Report.managedMember;
-            string? typeParamName = string.IsNullOrEmpty(member.Report.genericTypeParamName)
-                ? null
-                : member.Report.genericTypeParamName;
+            IReadOnlyList<UnityBindingGenericParamReport> genericParams =
+                UnityBindingManifestEmitter.GetGenericParams(member.Report);
             string parameters = string.Join(", ",
                 UnityBindingManifestEmitter.SplitParameters(member.Report.mappedParameters)
-                    .Select(type => ParameterExpression(type, types, typeParamName)));
-            string typeParamsArg = typeParamName == null
+                    .Select(type => ParameterExpression(type, types, genericParams)));
+            string typeParamsArg = genericParams.Count == 0
                 ? string.Empty
-                : ", typeParameters: new RilsHostTypeParameter[] { new RilsHostTypeParameter(\"" +
-                  Escape(typeParamName) + "\"" +
-                  (string.IsNullOrEmpty(member.Report.genericTypeParamBase)
-                      ? ")"
-                      : ", \"" + Escape(member.Report.genericTypeParamBase) + "\")") +
+                : ", typeParameters: new RilsHostTypeParameter[] { " +
+                  string.Join(", ", genericParams.Select(tp =>
+                      "new RilsHostTypeParameter(\"" + Escape(tp.name) + "\", " +
+                      (string.IsNullOrEmpty(tp.baseType) ? "null" : "\"" + Escape(tp.baseType) + "\"") +
+                      ", RilsHostTypeConstraint." + UnityBindingManifestEmitter.ParseTypeConstraint(tp.constraint) + ")")) +
                   " }";
             return "new RilsHostFunctionDescriptor(" +
                    "RilsHostStableId.FromCanonicalName(\"" + Escape(canonical) + "\"), " +
                    "\"" + Escape(member.Report.rilsMember) + "\", " +
                    "\"" + Escape(Capability(member)) + "\", " +
-                   ParameterExpression(member.Report.mappedReturn, types, typeParamName) + ", " +
+                   ParameterExpression(member.Report.mappedReturn, types, genericParams) + ", " +
                    "new RilsHostParameter[] { " + parameters + " }, " +
                    "receiver: RilsHostReceiver." + UnityBindingManifestEmitter.Receiver(member) + ", " +
                    "managedMemberName: \"" + Escape(canonical) + "\"" +
@@ -541,17 +808,28 @@ namespace Rils.Unity.Editor
         private static string ParameterExpression(
             string name,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
-            string? typeParamName = null)
+            IReadOnlyList<UnityBindingGenericParamReport>? typeParams = null)
         {
             if (name.StartsWith("Option<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal))
             {
                 string inner = name.Substring("Option<".Length, name.Length - "Option<".Length - 1).Trim();
-                if (typeParamName != null && string.Equals(inner, typeParamName, StringComparison.Ordinal))
-                    return "RilsHostParameter.OptionalTypeParameter(\"" + Escape(typeParamName) + "\")";
+                if (typeParams != null && typeParams.Any(tp => string.Equals(tp.name, inner, StringComparison.Ordinal)))
+                    return "RilsHostParameter.OptionalTypeParameter(\"" + Escape(inner) + "\")";
                 return "RilsHostParameter.OptionalNamedHandle(\"" + Escape(inner) + "\")";
             }
-            if (typeParamName != null && string.Equals(name, typeParamName, StringComparison.Ordinal))
-                return "RilsHostParameter.TypeParameter(\"" + Escape(typeParamName) + "\")";
+            if (typeParams != null)
+            {
+                for (int i = 0; i < typeParams.Count; i++)
+                {
+                    if (string.Equals(name, typeParams[i].name, StringComparison.Ordinal))
+                    {
+                        RilsHostTypeConstraint constraint =
+                            UnityBindingManifestEmitter.ParseTypeConstraint(typeParams[i].constraint);
+                        return "RilsHostParameter.TypeParameter(\"" + Escape(typeParams[i].name) +
+                               "\", RilsHostTypeConstraint." + constraint + ")";
+                    }
+                }
+            }
             var tags = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["()"] = "Unit", ["bool"] = "Bool", ["i8"] = "I8", ["i16"] = "I16",

@@ -19,17 +19,20 @@ namespace Rils.Unity.Editor
         internal readonly string ShardKey;
         internal readonly RilsBytecodePruneSetting PruneSetting;
         internal readonly bool StripSymbols;
+        internal readonly RilsGenericPolicy GenericPolicy;
 
         internal RilsBatchCompileRequest(
             string entryFullPath,
             string shardKey,
             RilsBytecodePruneSetting pruneSetting,
-            bool stripSymbols = false)
+            bool stripSymbols = false,
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
         {
             EntryFullPath = entryFullPath;
             ShardKey = shardKey;
             PruneSetting = pruneSetting;
             StripSymbols = stripSymbols;
+            GenericPolicy = genericPolicy;
         }
     }
 
@@ -38,6 +41,7 @@ namespace Rils.Unity.Editor
         internal readonly bool Succeeded;
         internal readonly byte[] Bytecode;
         internal readonly IReadOnlyList<string> BehaviourEntries;
+        internal readonly string HostUsageJson;
         internal readonly long ElapsedMilliseconds;
         internal readonly Exception? Error;
 
@@ -45,12 +49,14 @@ namespace Rils.Unity.Editor
             bool succeeded,
             byte[] bytecode,
             IReadOnlyList<string> behaviourEntries,
+            string hostUsageJson,
             long elapsedMilliseconds,
             Exception? error)
         {
             Succeeded = succeeded;
             Bytecode = bytecode;
             BehaviourEntries = behaviourEntries;
+            HostUsageJson = hostUsageJson;
             ElapsedMilliseconds = elapsedMilliseconds;
             Error = error;
         }
@@ -101,6 +107,7 @@ namespace Rils.Unity.Editor
             internal readonly string EntryFullPath;
             internal readonly RilsBytecodePruneSetting PruneSetting;
             internal readonly bool StripSymbols;
+            internal readonly RilsGenericPolicy GenericPolicy;
             internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
             internal RilsBatchCompileResult Result;
 
@@ -108,12 +115,14 @@ namespace Rils.Unity.Editor
                 HostSessionSnapshot snapshot,
                 string entryFullPath,
                 RilsBytecodePruneSetting pruneSetting,
-                bool stripSymbols)
+                bool stripSymbols,
+                RilsGenericPolicy genericPolicy)
             {
                 Snapshot = snapshot;
                 EntryFullPath = entryFullPath;
                 PruneSetting = pruneSetting;
                 StripSymbols = stripSymbols;
+                GenericPolicy = genericPolicy;
             }
         }
 
@@ -138,9 +147,10 @@ namespace Rils.Unity.Editor
                 HostSessionSnapshot snapshot,
                 string entryFullPath,
                 RilsBytecodePruneSetting pruneSetting,
-                bool stripSymbols = false)
+                bool stripSymbols = false,
+                RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
             {
-                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting, stripSymbols);
+                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting, stripSymbols, genericPolicy);
                 _queue.Add(item);
                 return item;
             }
@@ -177,8 +187,14 @@ namespace Rils.Unity.Editor
                                 loadedVersion = item.Snapshot.Version;
                             }
 
+                            runtime.SetPassOptions(new RilsPassOptions(
+                                genericPolicy: item.GenericPolicy,
+                                enableInline: true,
+                                deferHostLinkValidation: true));
+
                             byte[] bytecode;
                             IReadOnlyList<string> behaviourEntries;
+                            string hostUsageJson;
                             using (RilsModule module = runtime.CompileFileCached(
                                        item.EntryFullPath,
                                        item.Snapshot.CacheDirectory))
@@ -186,6 +202,7 @@ namespace Rils.Unity.Editor
                                 behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
                                 if (item.PruneSetting == RilsBytecodePruneSetting.None)
                                 {
+                                    hostUsageJson = module.ExportHostUsageJson();
                                     bytecode = item.StripSymbols
                                         ? module.GetStrippedBytecode()
                                         : module.GetBytecode();
@@ -200,6 +217,7 @@ namespace Rils.Unity.Editor
                                                keepExports: null,
                                                keepTraits: BehaviourKeepTraits))
                                     {
+                                        hostUsageJson = pruned.ExportHostUsageJson();
                                         bytecode = item.StripSymbols
                                             ? pruned.GetStrippedBytecode()
                                             : pruned.GetBytecode();
@@ -212,6 +230,7 @@ namespace Rils.Unity.Editor
                                 succeeded: true,
                                 bytecode: bytecode,
                                 behaviourEntries: behaviourEntries,
+                                hostUsageJson: hostUsageJson,
                                 elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
                                 error: null);
                         }
@@ -222,6 +241,7 @@ namespace Rils.Unity.Editor
                                 succeeded: false,
                                 bytecode: Array.Empty<byte>(),
                                 behaviourEntries: Array.Empty<string>(),
+                                hostUsageJson: string.Empty,
                                 elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
                                 error: ex);
                         }
@@ -319,11 +339,36 @@ namespace Rils.Unity.Editor
             RilsBytecodePruneSetting pruneSetting,
             out byte[] bytecode,
             out IReadOnlyList<string> behaviourEntries,
-            string? shardKey = null)
+            string? shardKey = null,
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
+        {
+            CompileEntry(
+                entryFullPath,
+                pruneSetting,
+                out bytecode,
+                out behaviourEntries,
+                out _,
+                shardKey,
+                genericPolicy);
+        }
+
+        internal static void CompileEntry(
+            string entryFullPath,
+            RilsBytecodePruneSetting pruneSetting,
+            out byte[] bytecode,
+            out IReadOnlyList<string> behaviourEntries,
+            out string hostUsageJson,
+            string? shardKey = null,
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
         {
             RilsBatchCompileResult[] results = CompileBatch(new[]
             {
-                new RilsBatchCompileRequest(entryFullPath, shardKey ?? entryFullPath, pruneSetting),
+                new RilsBatchCompileRequest(
+                    entryFullPath,
+                    shardKey ?? entryFullPath,
+                    pruneSetting,
+                    stripSymbols: false,
+                    genericPolicy: genericPolicy),
             });
             RilsBatchCompileResult result = results[0];
             if (!result.Succeeded)
@@ -332,6 +377,7 @@ namespace Rils.Unity.Editor
             }
             bytecode = result.Bytecode;
             behaviourEntries = result.BehaviourEntries;
+            hostUsageJson = result.HostUsageJson;
         }
 
         internal static RilsBatchCompileResult[] CompileBatch(
@@ -366,7 +412,9 @@ namespace Rils.Unity.Editor
                 items[i] = assignedWorkers[i].Enqueue(
                     snapshot,
                     requests[i].EntryFullPath,
-                    requests[i].PruneSetting);
+                    requests[i].PruneSetting,
+                    requests[i].StripSymbols,
+                    requests[i].GenericPolicy);
             }
 
             var results = new RilsBatchCompileResult[requests.Count];

@@ -239,7 +239,8 @@ namespace Rils.CSharp
             RilsHostThreadPolicy threadPolicy = RilsHostThreadPolicy.MainThreadOnly,
             RilsHostReceiver receiver = RilsHostReceiver.None,
             string? managedMemberName = null,
-            IReadOnlyList<RilsHostTypeParameter>? typeParameters = null)
+            IReadOnlyList<RilsHostTypeParameter>? typeParameters = null,
+            RilsHostGenericDispatchMode dispatchMode = RilsHostGenericDispatchMode.TypeErased)
         {
             if (functionId == 0) throw new ArgumentOutOfRangeException(nameof(functionId));
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Host function name cannot be empty.", nameof(name));
@@ -271,6 +272,7 @@ namespace Rils.CSharp
             ThreadPolicy = threadPolicy;
             Receiver = receiver;
             ManagedMemberName = managedMemberName;
+            DispatchMode = dispatchMode;
         }
 
         public ulong FunctionId { get; }
@@ -282,6 +284,7 @@ namespace Rils.CSharp
         public RilsHostThreadPolicy ThreadPolicy { get; }
         public RilsHostReceiver Receiver { get; }
         public string? ManagedMemberName { get; }
+        public RilsHostGenericDispatchMode DispatchMode { get; }
     }
 
     /// A deterministic manifest fragment boundary. Version 1 is the only module

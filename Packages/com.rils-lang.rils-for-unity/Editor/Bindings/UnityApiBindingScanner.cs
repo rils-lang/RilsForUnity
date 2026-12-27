@@ -561,56 +561,245 @@ namespace Rils.Unity.Editor
         {
             if (!method.IsGenericMethodDefinition) return false;
             Type[] genericArgs = method.GetGenericArguments();
-            if (genericArgs.Length != 1) return false;
-            Type tp = genericArgs[0];
-            if (method.ReturnType != tp) return false;
+            if (genericArgs.Length == 0 || genericArgs.Length > 8) return false;
+
+            var genericArgNames = new Dictionary<Type, string>(genericArgs.Length);
+            var usedNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < genericArgs.Length; i++)
+            {
+                string tpName = string.IsNullOrWhiteSpace(genericArgs[i].Name)
+                    ? (i == 0 ? "T" : $"T{i}")
+                    : genericArgs[i].Name;
+                if (!usedNames.Add(tpName)) return false;
+                genericArgNames[genericArgs[i]] = tpName;
+            }
 
             ParameterInfo[] parameters = method.GetParameters();
+            bool hasTypeParamInArgs = false;
+            bool hasNonRawTypeErasedParam = false;
             foreach (ParameterInfo parameter in parameters)
             {
                 if (parameter.ParameterType.IsByRef || parameter.IsOut || parameter.IsRetval)
                     return false;
-                if (parameter.ParameterType == typeof(string) || parameter.ParameterType.IsEnum)
+                if (genericArgNames.ContainsKey(parameter.ParameterType))
+                {
+                    hasTypeParamInArgs = true;
+                    continue;
+                }
+                if (parameter.ParameterType.ContainsGenericParameters)
                     return false;
                 if (!IsTransportable(parameter.ParameterType, types, allowVoid: false, out _))
                     return false;
+                if (parameter.ParameterType == typeof(string) || parameter.ParameterType.IsEnum)
+                    hasNonRawTypeErasedParam = true;
             }
 
-            if (!TryFindCompanionTypeMethod(method, parameters, out MethodInfo? companion, out int typeArgIndex))
-                return false;
+            bool returnIsTypeParam = genericArgNames.ContainsKey(method.ReturnType);
+            if (!returnIsTypeParam)
+            {
+                if (method.ReturnType.ContainsGenericParameters)
+                    return false;
+                if (!IsTransportable(method.ReturnType, types, allowVoid: true, out _))
+                    return false;
+            }
 
-            Type? baseConstraint = ResolveGenericHostBaseType(tp, companion!, types);
-            if (baseConstraint == null || !types.TryGetValue(baseConstraint, out UnityBindingTypeReport? baseReport) ||
-                baseReport.transport != "HostHandle")
+            // Check if a raw-safe System.Type companion overload exists (for TypeErased fast path).
+            MethodInfo? companion = null;
+            int typeArgIndex = -1;
+            bool hasCompanion = genericArgs.Length == 1
+                                && returnIsTypeParam
+                                && !hasTypeParamInArgs
+                                && !hasNonRawTypeErasedParam
+                                && TryFindCompanionTypeMethod(method, parameters, out companion, out typeArgIndex);
+
+            // Also check for a System.Type companion even when params have string/Enum so we can
+            // infer UnityEngine.Object / Component base bounds for unconstrained Unity methods
+            // (e.g. FindFirstObjectByType<T>(FindObjectsInactive)).
+            MethodInfo? boundHintCompanion = companion;
+            if (boundHintCompanion == null && genericArgs.Length == 1 && returnIsTypeParam && !hasTypeParamInArgs)
+            {
+                TryFindCompanionTypeMethod(method, parameters, out boundHintCompanion, out _);
+            }
+
+            var typeParamReports = new List<UnityBindingGenericParamReport>(genericArgs.Length);
+            for (int i = 0; i < genericArgs.Length; i++)
+            {
+                Type tp = genericArgs[i];
+                if (!TryClassifyGenericTypeParam(
+                        tp,
+                        genericArgNames[tp],
+                        i == 0 ? boundHintCompanion : null,
+                        types,
+                        out UnityBindingGenericParamReport? tpReport))
+                {
+                    return false;
+                }
+                typeParamReports.Add(tpReport!);
+            }
+
+            bool canTypeErase = hasCompanion
+                                && typeParamReports.Count == 1
+                                && typeParamReports[0].constraint == "HostHandle";
+            RilsHostGenericDispatchMode dispatchMode = canTypeErase
+                ? RilsHostGenericDispatchMode.TypeErased
+                : RilsHostGenericDispatchMode.Monomorphized;
+
+            bool returnOptional = false;
+            string mappedReturn;
+            if (returnIsTypeParam)
+            {
+                string returnTpName = genericArgNames[method.ReturnType];
+                UnityBindingGenericParamReport returnTpReport = typeParamReports
+                    .First(p => string.Equals(p.name, returnTpName, StringComparison.Ordinal));
+                returnOptional = returnTpReport.constraint == "HostHandle" && IsOptionalGenericLookup(method.Name);
+                mappedReturn = returnOptional ? $"Option<{returnTpName}>" : returnTpName;
+            }
+            else
+            {
+                mappedReturn = RilsTransportType(method.ReturnType, types);
+            }
+
+            var mappedParameters = new List<string>();
+            if (!method.IsStatic)
+                mappedParameters.Add(RilsTypeName(method.DeclaringType!));
+            foreach (ParameterInfo p in parameters)
+            {
+                mappedParameters.Add(genericArgNames.TryGetValue(p.ParameterType, out string? tpName)
+                    ? tpName
+                    : RilsTransportType(p.ParameterType, types));
+            }
+
+            var memberReport = new UnityBindingMemberReport
+            {
+                assembly = assembly,
+                managedMember = identity,
+                rilsMember = rilsName,
+                genericTypeParamName = typeParamReports.Count == 1 ? typeParamReports[0].name : string.Empty,
+                genericTypeParamBase = typeParamReports.Count == 1 ? typeParamReports[0].baseType : string.Empty,
+                genericTypeParams = typeParamReports,
+                genericDispatchMode = dispatchMode == RilsHostGenericDispatchMode.TypeErased
+                    ? "type_erased"
+                    : "monomorphized",
+                mappedParameters = string.Join(",", mappedParameters),
+                mappedReturn = mappedReturn,
+            };
+
+            candidates.Add(new UnityBindingMember(
+                memberReport,
+                method,
+                UnityBindingAccessor.Method,
+                types[method.DeclaringType!],
+                companionTypeMethod: canTypeErase ? companion : null,
+                companionTypeArgIndex: canTypeErase ? typeArgIndex : -1,
+                returnOptional: returnOptional,
+                genericDispatchMode: dispatchMode));
+            return true;
+        }
+
+        private static bool TryClassifyGenericTypeParam(
+            Type typeParam,
+            string rilsParamName,
+            MethodInfo? boundHintCompanion,
+            IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
+            out UnityBindingGenericParamReport? report)
+        {
+            report = null;
+            GenericParameterAttributes attrs = typeParam.GenericParameterAttributes;
+            Type[] constraints = typeParam.GetGenericParameterConstraints();
+            Type? unityBaseConstraint = null;
+
+            foreach (Type constraint in constraints)
+            {
+                if (constraint.IsInterface)
+                {
+                    return false;
+                }
+                if (constraint == typeof(ValueType))
+                {
+                    continue;
+                }
+                if (typeof(UnityObject).IsAssignableFrom(constraint))
+                {
+                    if (!types.TryGetValue(constraint, out UnityBindingTypeReport? baseReport)
+                        || baseReport.transport != "HostHandle")
+                    {
+                        return false;
+                    }
+                    unityBaseConstraint = constraint;
+                    continue;
+                }
+                // Unsupported managed class constraint (cannot be verified in Rils).
+                return false;
+            }
+
+            if (unityBaseConstraint != null)
+            {
+                if ((attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0)
+                {
+                    return false;
+                }
+                report = new UnityBindingGenericParamReport
+                {
+                    name = rilsParamName,
+                    baseType = types[unityBaseConstraint].rilsType,
+                    constraint = "HostHandle",
+                };
+                return true;
+            }
+
+            if ((attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0)
+            {
+                report = new UnityBindingGenericParamReport
+                {
+                    name = rilsParamName,
+                    baseType = string.Empty,
+                    constraint = "InlineValue",
+                };
+                return true;
+            }
+
+            if ((attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0)
             {
                 return false;
             }
 
-            bool returnOptional = IsOptionalGenericLookup(method.Name);
-            string tpName = string.IsNullOrWhiteSpace(tp.Name) ? "T" : tp.Name;
-            var mappedParameters = new List<string>();
-            if (!method.IsStatic)
-                mappedParameters.Add(RilsTypeName(method.DeclaringType!));
-            mappedParameters.AddRange(parameters.Select(p => RilsTransportType(p.ParameterType, types)));
-            string mappedReturn = returnOptional ? $"Option<{tpName}>" : tpName;
-
-            candidates.Add(new UnityBindingMember(
-                new UnityBindingMemberReport
+            if (boundHintCompanion != null
+                && typeof(UnityObject).IsAssignableFrom(boundHintCompanion.ReturnType)
+                && types.TryGetValue(boundHintCompanion.ReturnType, out UnityBindingTypeReport? companionBase)
+                && companionBase.transport == "HostHandle")
+            {
+                report = new UnityBindingGenericParamReport
                 {
-                    assembly = assembly,
-                    managedMember = identity,
-                    rilsMember = rilsName,
-                    genericTypeParamName = tpName,
-                    genericTypeParamBase = baseReport.rilsType,
-                    mappedParameters = string.Join(",", mappedParameters),
-                    mappedReturn = mappedReturn,
-                },
-                method,
-                UnityBindingAccessor.Method,
-                types[method.DeclaringType!],
-                companionTypeMethod: companion,
-                companionTypeArgIndex: typeArgIndex,
-                returnOptional: returnOptional));
+                    name = rilsParamName,
+                    baseType = companionBase.rilsType,
+                    constraint = "HostHandle",
+                };
+                return true;
+            }
+
+            if ((attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0)
+            {
+                if (types.TryGetValue(typeof(UnityObject), out UnityBindingTypeReport? unityObjectReport)
+                    && unityObjectReport.transport == "HostHandle")
+                {
+                    report = new UnityBindingGenericParamReport
+                    {
+                        name = rilsParamName,
+                        baseType = unityObjectReport.rilsType,
+                        constraint = "HostHandle",
+                    };
+                    return true;
+                }
+                return false;
+            }
+
+            // Unconstrained generic type parameter -> Portable constraint.
+            report = new UnityBindingGenericParamReport
+            {
+                name = rilsParamName,
+                baseType = string.Empty,
+                constraint = "Portable",
+            };
             return true;
         }
 
@@ -664,21 +853,6 @@ namespace Rils.Unity.Editor
                     return false;
             }
             return true;
-        }
-
-        private static Type? ResolveGenericHostBaseType(
-            Type typeParam,
-            MethodInfo companion,
-            IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
-        {
-            foreach (Type constraint in typeParam.GetGenericParameterConstraints())
-            {
-                if (typeof(UnityObject).IsAssignableFrom(constraint) && types.ContainsKey(constraint))
-                    return constraint;
-            }
-            if (typeof(UnityObject).IsAssignableFrom(companion.ReturnType) && types.ContainsKey(companion.ReturnType))
-                return companion.ReturnType;
-            return null;
         }
 
         private static bool IsOptionalGenericLookup(string methodName) =>
@@ -788,10 +962,29 @@ namespace Rils.Unity.Editor
             return selected.AsReadOnly();
         }
 
-        private static string OverloadGroupKey(UnityBindingMemberReport report) =>
-            string.IsNullOrEmpty(report.genericTypeParamName)
-                ? report.mappedParameters
-                : "<1>\0" + report.mappedParameters;
+        private static string OverloadGroupKey(UnityBindingMemberReport report)
+        {
+            int tpCount = report.genericTypeParams.Count > 0
+                ? report.genericTypeParams.Count
+                : (string.IsNullOrEmpty(report.genericTypeParamName) ? 0 : 1);
+            if (tpCount == 0)
+            {
+                return report.mappedParameters;
+            }
+            string[] parts = UnityBindingManifestEmitter.SplitParameters(report.mappedParameters);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                for (int tpIdx = 0; tpIdx < report.genericTypeParams.Count; tpIdx++)
+                {
+                    if (string.Equals(parts[i], report.genericTypeParams[tpIdx].name, StringComparison.Ordinal))
+                    {
+                        parts[i] = $"#{tpIdx}";
+                        break;
+                    }
+                }
+            }
+            return $"<{tpCount}>\0" + string.Join(",", parts);
+        }
 
         private static UnityBindingMember? PreferredEquivalentMember(
             IReadOnlyList<UnityBindingMember> members)

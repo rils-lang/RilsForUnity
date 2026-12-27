@@ -130,7 +130,9 @@ namespace Rils.CSharp
         private static RilsValueTag[] CreateTags(RilsHostFunctionDescriptor descriptor)
         {
             int regularCount = descriptor.Parameters.Count;
-            int typeParamCount = descriptor.TypeParameters.Count;
+            int typeParamCount = descriptor.DispatchMode == RilsHostGenericDispatchMode.TypeErased
+                ? descriptor.TypeParameters.Count
+                : 0;
             var tags = new RilsValueTag[regularCount + typeParamCount];
             for (int index = 0; index < regularCount; index++) tags[index] = descriptor.Parameters[index].Tag;
             for (int index = 0; index < typeParamCount; index++) tags[regularCount + index] = RilsValueTag.U64;
@@ -348,6 +350,8 @@ namespace Rils.CSharp
         }
 
         public IReadOnlyCollection<RilsHostFunction> RegisteredFunctions => _functions.Values;
+
+        public bool ContainsFunctionId(ulong functionId) => _functions.ContainsKey(functionId);
 
         /// Binds an already-registered host function to a zero-FFI native intrinsic.
         public void BindIntrinsic(ulong functionId, RilsHostIntrinsic intrinsic)
@@ -803,6 +807,8 @@ namespace Rils.CSharp
                     {
                         Name = NativeInterop.Slice(tpNamePtr, tpNameBytes.Length),
                         BaseType = NativeInterop.Slice(tpBasePtr, tpBaseBytes.Length),
+                        Constraint = (uint)tp.Constraint,
+                        Reserved = 0,
                     };
                 }
 
@@ -831,6 +837,7 @@ namespace Rils.CSharp
                                 TransportTag = function.ReturnParameter.Tag,
                             },
                             Receiver = (uint)function.Receiver,
+                            Reserved = (uint)function.DispatchMode,
                         };
                         NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV3(
                             runtime.Handle,
@@ -852,6 +859,7 @@ namespace Rils.CSharp
                                 TransportTag = function.ReturnParameter.Tag,
                             },
                             Receiver = (uint)function.Receiver,
+                            Reserved = (uint)function.DispatchMode,
                         };
                         NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV2(
                             runtime.Handle,

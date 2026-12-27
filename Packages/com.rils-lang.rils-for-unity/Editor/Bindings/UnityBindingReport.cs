@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Rils.CSharp;
 
 namespace Rils.Unity.Editor
 {
@@ -59,7 +60,8 @@ namespace Rils.Unity.Editor
             UnityBindingTypeReport owner,
             MethodInfo? companionTypeMethod = null,
             int companionTypeArgIndex = -1,
-            bool returnOptional = false)
+            bool returnOptional = false,
+            RilsHostGenericDispatchMode genericDispatchMode = RilsHostGenericDispatchMode.TypeErased)
         {
             Report = report;
             Member = member;
@@ -68,19 +70,23 @@ namespace Rils.Unity.Editor
             CompanionTypeMethod = companionTypeMethod;
             CompanionTypeArgIndex = companionTypeArgIndex;
             ReturnOptional = returnOptional;
+            GenericDispatchMode = genericDispatchMode;
         }
 
         internal UnityBindingMemberReport Report { get; }
         internal MemberInfo Member { get; }
         internal UnityBindingAccessor Accessor { get; }
         internal UnityBindingTypeReport Owner { get; }
-        /// For bounded-generic Unity methods (e.g. `GetComponent<T>()`), the non-generic `System.Type`
+        /// For type-erased generic Unity methods (e.g. `GetComponent<T>()`), the non-generic `System.Type`
         /// companion overload invoked at runtime (e.g. `GetComponent(Type)`).
         internal MethodInfo? CompanionTypeMethod { get; }
         /// Parameter index of `System.Type` in `CompanionTypeMethod`.
         internal int CompanionTypeArgIndex { get; }
         /// True when a `UnityEngine.Object` return maps to `Option<T>` / `Option<NamedHandle>`.
         internal bool ReturnOptional { get; }
+        /// Dispatch strategy for generic host methods (`TypeErased` or `Monomorphized`).
+        internal RilsHostGenericDispatchMode GenericDispatchMode { get; }
+        internal bool IsGeneric => Report.genericTypeParams.Count > 0 || !string.IsNullOrEmpty(Report.genericTypeParamName);
     }
 
     internal sealed class UnityBindingScan
@@ -101,6 +107,14 @@ namespace Rils.Unity.Editor
     }
 
     [Serializable]
+    internal sealed class UnityBindingGenericParamReport
+    {
+        public string name = string.Empty;
+        public string baseType = string.Empty;
+        public string constraint = "HostHandle";
+    }
+
+    [Serializable]
     internal sealed class UnityBindingMemberReport
     {
         public string assembly = string.Empty;
@@ -108,6 +122,8 @@ namespace Rils.Unity.Editor
         public string rilsMember = string.Empty;
         public string genericTypeParamName = string.Empty;
         public string genericTypeParamBase = string.Empty;
+        public List<UnityBindingGenericParamReport> genericTypeParams = new List<UnityBindingGenericParamReport>();
+        public string genericDispatchMode = string.Empty;
         public string mappedParameters = string.Empty;
         public string mappedReturn = string.Empty;
     }

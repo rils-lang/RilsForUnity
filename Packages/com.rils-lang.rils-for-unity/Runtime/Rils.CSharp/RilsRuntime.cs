@@ -298,6 +298,19 @@ namespace Rils.CSharp
             return manifest;
         }
 
+        /// Configures the MIR compilation pass pipeline for subsequent compilations on this runtime.
+        public unsafe void SetPassOptions(RilsPassOptions options)
+        {
+            EnsureUsable();
+            var native = new NativePassOptions
+            {
+                GenericPolicy = (byte)options.GenericPolicy,
+                EnableInline = options.EnableInline ? (byte)1 : (byte)0,
+                DeferHostLinkValidation = options.DeferHostLinkValidation ? (byte)1 : (byte)0,
+            };
+            NativeInterop.Check(NativeMethods.RuntimeSetPassOptions(_handle, &native));
+        }
+
         /// Freezes the host declaration contract without installing managed callbacks.
         public void FreezeHostRegistry()
         {
@@ -739,6 +752,28 @@ namespace Rils.CSharp
                     _runtime.Handle,
                     _handle,
                     NativeInterop.Slice(pathPointer, pathBytes.Length)));
+            }
+        }
+
+        /// Exports the host function and generic instantiation usage report JSON collected during compilation.
+        public unsafe string ExportHostUsageJson()
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.ModuleHostUsageJsonSize(_handle, out UIntPtr nativeSize));
+            int byteLen = checked((int)nativeSize.ToUInt64());
+            if (byteLen == 0)
+            {
+                return "{\"functions\":[],\"generic_instantiations\":[]}";
+            }
+            var buffer = new byte[byteLen];
+            fixed (byte* bufferPtr = buffer)
+            {
+                NativeInterop.Check(NativeMethods.ModuleWriteHostUsageJson(
+                    _handle,
+                    bufferPtr,
+                    new UIntPtr(checked((uint)buffer.Length)),
+                    out UIntPtr written));
+                return Encoding.UTF8.GetString(buffer, 0, checked((int)written.ToUInt64()));
             }
         }
 

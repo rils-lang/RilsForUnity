@@ -28,12 +28,40 @@ namespace Rils.Unity.Editor
                 UnityBindingGenerationResult result = Generate(check: false);
                 WriteStatus(success: true, "generated");
                 RilsEditorCompilerSession.Reset();
+                RilsEditorDynamicHostBinder.InvalidateCache();
                 AssetDatabase.Refresh();
                 Debug.Log(Summary(result));
             }
             catch (Exception exception)
             {
                 WriteStatus(success: false, exception.Message);
+                Debug.LogException(exception);
+            }
+        }
+
+        [MenuItem("Rils/Sync Generated Bindings")]
+        private static void SyncFromMenu()
+        {
+            try
+            {
+                RilsProjectSettings settings = RilsProjectSettings.instance;
+                RilsBuildAllSummary buildSummary = RilsCrateBuildPipeline.BuildAllEntryArtifacts(
+                    settings.EditorPruneMode,
+                    logSummary: false);
+                bool treeShake = settings.BindingEmissionMode == RilsBindingEmissionMode.DemandDriven;
+                bool changed = SyncCSharpBindingsFromUsage(
+                    buildSummary.AggregatedUsage,
+                    treeShakeNonGeneric: treeShake,
+                    refreshAssetDatabase: true);
+                int monoCount = buildSummary.AggregatedUsage.generic_instantiations
+                    .Count(inst => inst.monomorphized);
+                Debug.Log(
+                    $"[RilsBindings] Sync {(changed ? "updated" : "already up-to-date")} " +
+                    $"(mode={settings.BindingEmissionMode}, usedFunctions={buildSummary.AggregatedUsage.functions.Count}, " +
+                    $"monomorphizedGenerics={monoCount}).");
+            }
+            catch (Exception exception)
+            {
                 Debug.LogException(exception);
             }
         }
@@ -76,7 +104,10 @@ namespace Rils.Unity.Editor
                 projectRoot, configuration.CSharpOutputDirectory, requireAssets: true);
 
             IReadOnlyDictionary<string, byte[]> manifests = UnityBindingManifestEmitter.Emit(scan);
-            IReadOnlyDictionary<string, string> sources = UnityBindingCSharpEmitter.Emit(scan);
+            RilsHostUsageReport usage = RilsHostUsageStore.AggregateEditorUsage();
+            bool treeShake = RilsProjectSettings.instance.BindingEmissionMode == RilsBindingEmissionMode.DemandDriven;
+            IReadOnlyDictionary<string, string> sources =
+                UnityBindingCSharpEmitter.Emit(scan, usage, treeShakeNonGeneric: treeShake);
             var differences = new List<string>();
             SynchronizeBinary(unityManifestRoot, manifests, ".rilshm", check, differences);
             RemoveLegacyManifestExtension(unityManifestRoot, ".rilhm", check, differences);
@@ -94,6 +125,7 @@ namespace Rils.Unity.Editor
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
                 File.WriteAllText(reportPath, JsonUtility.ToJson(scan.Report, prettyPrint: true), Utf8);
+                RilsHostUsageStore.SaveSyncedUsageHash(usage);
             }
             if (differences.Count != 0 && check)
             {
@@ -107,6 +139,35 @@ namespace Rils.Unity.Editor
                 configuration.CSharpOutputDirectory,
                 manifests.Count,
                 sources.Count);
+        }
+
+        /// Synchronizes only the generated C# binding files against `usage` (preserving full `.rilshm`
+        /// manifests) and returns true when one or more C# files were added, modified, or removed.
+        internal static bool SyncCSharpBindingsFromUsage(
+            RilsHostUsageReport usage,
+            bool treeShakeNonGeneric,
+            bool refreshAssetDatabase)
+        {
+            UnityBindingConfiguration configuration =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(configuration);
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string csharpRoot = ResolveOutputDirectory(
+                projectRoot, configuration.CSharpOutputDirectory, requireAssets: true);
+
+            IReadOnlyDictionary<string, string> sources =
+                UnityBindingCSharpEmitter.Emit(scan, usage, treeShakeNonGeneric: treeShakeNonGeneric);
+            var differences = new List<string>();
+            SynchronizeGeneratedOutputGitIgnore(csharpRoot, check: false, differences);
+            SynchronizeText(csharpRoot, sources, check: false, differences);
+            RilsHostUsageStore.SaveSyncedUsageHash(usage);
+            RilsEditorDynamicHostBinder.InvalidateCache();
+
+            if (differences.Count > 0 && refreshAssetDatabase)
+            {
+                AssetDatabase.Refresh();
+            }
+            return differences.Count > 0;
         }
 
         private static void SynchronizeBinary(

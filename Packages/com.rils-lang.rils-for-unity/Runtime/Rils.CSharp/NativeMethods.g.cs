@@ -290,6 +290,21 @@ internal struct NativeHostTypeParameter
 {
     internal NativeSlice Name;
     internal NativeSlice BaseType;
+    internal uint Constraint;
+    internal uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativePassOptions
+{
+    internal byte GenericPolicy;
+    internal byte EnableInline;
+    internal byte DeferHostLinkValidation;
+    internal byte Reserved0;
+    internal byte Reserved1;
+    internal byte Reserved2;
+    internal byte Reserved3;
+    internal byte Reserved4;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -351,6 +366,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_create")]
     internal static extern ulong RuntimeCreate();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_set_pass_options")]
+    internal static extern int RuntimeSetPassOptions(ulong @runtime, NativePassOptions* @options);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_destroy")]
     internal static extern int RuntimeDestroy(ulong @runtime);
@@ -537,6 +555,12 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_write_declared_type_names")]
     internal static extern int RuntimeWriteDeclaredTypeNames(ulong @runtime, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_host_usage_json_size")]
+    internal static extern int ModuleHostUsageJsonSize(ulong @module, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_host_usage_json")]
+    internal static extern int ModuleWriteHostUsageJson(ulong @module, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_string_create")]
     internal static extern int StringCreate(NativeSlice @utf8, out ulong @out_string);

@@ -449,13 +449,22 @@ namespace RilsForUnity.Tests
                             },
                         }
 
+                        // Verify if-let chain combining &str find, Option<Component>, try_cast::<Transform>(), and bool guard.
+                        if let Some(found) = GameObject::find(""你好Unity"")
+                            && let Some(comp) = found.get_component(""Transform"")
+                            && let Some(tf) = comp.try_cast::<Transform>()
+                            && tf.position().x() > 1.0f32
+                        {
+                            score = score + 327680;
+                        }
+
                         score
                     }
                 ", "generated-generic-components.rils");
 
                 using RilsInstance instance = module.CreateInstance();
                 RilsValue result = instance.Call("test_components");
-                Assert.That(result.AsI32(), Is.EqualTo(327670));
+                Assert.That(result.AsI32(), Is.EqualTo(655350));
 
                 Assert.Throws<RilsException>(() =>
                 {

@@ -794,44 +794,51 @@ namespace RilsForUnity.Tests
 
                         pub fn run() -> f32 {
                             let go = GameObject::find(""RilsOperatorAndOutTest"").unwrap();
-                            let pos = Vector3::new(1.0, 2.0, 3.0);
+                            let mut pos = Vector3::new(1.0, 2.0, 3.0);
                             let dir = Vector3::new(0.0, 1.0, 0.0);
-                            let moved = pos + dir * 2.5 + 0.5 * dir - Vector3::new(1.0, 0.0, 0.0);
-                            let neg = -(moved / 2.0);
+                            pos += dir * 2.5;
+                            pos += 0.5 * dir;
+                            pos -= Vector3::new(1.0, 0.0, 0.0);
+                            let moved = pos;
+                            let mut scaled_pos = moved;
+                            scaled_pos *= 2.0;
+                            scaled_pos /= 4.0;
+                            let neg = -scaled_pos;
                             let rot_y = Quaternion::euler(0.0, 90.0, 0.0);
                             let rotated = rot_y * Vector3::forward();
-                            let col = Color::new(0.25, 0.5, 0.0, 1.0) + Color::new(0.25, 0.0, 0.0, 0.0);
+                            let mut col = Color::new(0.25, 0.5, 0.0, 1.0);
+                            col += Color::new(0.25, 0.0, 0.0, 0.0);
 
                             let mut score: f32 = 0.0;
                             if moved == Vector3::new(0.0, 5.0, 3.0) && moved != dir {
-                                score = score + 1.0;
+                                score += 1.0;
                             }
                             if rotated == Vector3::right() {
-                                score = score + 1.0;
+                                score += 1.0;
                             }
                             if (rot_y * rot_y) == Quaternion::euler(0.0, 180.0, 0.0) {
-                                score = score + 1.0;
+                                score += 1.0;
                             }
                             if col.r() == 0.5 && neg.y() == -2.5 {
-                                score = score + 1.0;
+                                score += 1.0;
                             }
 
                             if let Some(parsed) = color_utility::try_parse_html_string(""#FF0000"") {
                                 if parsed.r() == 1.0 && parsed.g() == 0.0 {
-                                    score = score + 10.0;
+                                    score += 10.0;
                                 }
                             }
                             if let Some(_) = color_utility::try_parse_html_string(""not-a-color"") {
-                                score = score + 1000.0;
+                                score += 1000.0;
                             }
 
                             if let Some(tf) = go.try_get_component::<Transform>() {
                                 if tf == go.transform() {
-                                    score = score + 100.0;
+                                    score += 100.0;
                                 }
                             }
                             if let Some(_) = go.try_get_component::<Camera>() {
-                                score = score + 2000.0;
+                                score += 2000.0;
                             }
                             score
                         }

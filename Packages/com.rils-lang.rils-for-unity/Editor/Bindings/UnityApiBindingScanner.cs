@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rils.CSharp;
 using UnityEngine;
@@ -143,6 +144,16 @@ namespace Rils.Unity.Editor
                     (string.IsNullOrWhiteSpace(obsolete.Message) ? string.Empty : ": " + obsolete.Message);
                 return false;
             }
+            if (IsCompilerGeneratedType(type))
+            {
+                reason = "compiler-generated type";
+                return false;
+            }
+            if (!HasValidTypePathIdentifiers(type))
+            {
+                reason = "type name is not a valid C#/Rils identifier";
+                return false;
+            }
             if (type.IsNested && !type.IsEnum)
             {
                 reason = "nested types are not supported";
@@ -171,6 +182,7 @@ namespace Rils.Unity.Editor
                         new Dictionary<Type, UnityBindingTypeReport>()),
                     enumFlags = type.IsDefined(typeof(FlagsAttribute), inherit: false),
                     enumVariants = type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                        .Where(field => !IsCompilerGenerated(field) && IsValidIdentifier(field.Name))
                         .OrderBy(field => field.MetadataToken)
                         .Select(field =>
                         {
@@ -269,6 +281,47 @@ namespace Rils.Unity.Editor
             return null;
         }
 
+        private static bool IsCompilerGenerated(MemberInfo member) =>
+            member.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false);
+
+        private static bool IsCompilerGeneratedType(Type type)
+        {
+            for (Type? current = type; current != null; current = current.DeclaringType)
+            {
+                if (IsCompilerGenerated(current)) return true;
+            }
+            return false;
+        }
+
+        private static bool HasValidTypePathIdentifiers(Type type)
+        {
+            for (Type? current = type; current != null; current = current.DeclaringType)
+            {
+                if (!IsValidIdentifier(current.Name)) return false;
+            }
+            if (!string.IsNullOrEmpty(type.Namespace))
+            {
+                foreach (string segment in type.Namespace.Split('.'))
+                {
+                    if (!IsValidIdentifier(segment)) return false;
+                }
+            }
+            return true;
+        }
+
+        internal static bool IsValidIdentifier(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            char first = name[0];
+            if (first != '_' && !char.IsLetter(first)) return false;
+            for (int i = 1; i < name.Length; i++)
+            {
+                char ch = name[i];
+                if (ch != '_' && !char.IsLetterOrDigit(ch)) return false;
+            }
+            return true;
+        }
+
         private static bool IsStaticApiContainer(Type type)
         {
             if (!type.IsClass) return false;
@@ -331,6 +384,12 @@ namespace Rils.Unity.Editor
             }
             foreach (FieldInfo field in fields)
             {
+                if (IsCompilerGenerated(field) || !IsValidIdentifier(field.Name))
+                {
+                    active.Remove(type);
+                    reason = $"field '{field.Name}' is compiler-generated or not a valid identifier";
+                    return false;
+                }
                 if (!field.IsPublic)
                 {
                     active.Remove(type);
@@ -388,6 +447,7 @@ namespace Rils.Unity.Editor
             foreach (ConstructorInfo constructor in type.GetConstructors(DeclaredPublic))
             {
                 if (SkipObsolete(assembly, constructor, report)) continue;
+                if (SkipSyntheticMember(assembly, constructor, checkIdentifier: false, report)) continue;
                 AddCallable(assembly, constructor, owner.rilsType + "::new", types, candidates, report);
             }
         }
@@ -403,6 +463,7 @@ namespace Rils.Unity.Editor
             foreach (FieldInfo field in type.GetFields(DeclaredPublic))
             {
                 if (SkipObsolete(assembly, field, report)) continue;
+                if (SkipSyntheticMember(assembly, field, checkIdentifier: true, report)) continue;
                 string member = owner.rilsType + "::" + SnakeCase(field.Name);
                 if (!IsTransportable(field.FieldType, types, allowVoid: false, out string reason))
                 {
@@ -442,6 +503,7 @@ namespace Rils.Unity.Editor
             foreach (PropertyInfo property in type.GetProperties(DeclaredPublic))
             {
                 if (SkipObsolete(assembly, property, report)) continue;
+                if (SkipSyntheticMember(assembly, property, checkIdentifier: true, report)) continue;
                 if (property.GetIndexParameters().Length != 0)
                 {
                     report.skippedMembers.Add(Skip(
@@ -492,6 +554,7 @@ namespace Rils.Unity.Editor
             {
                 if (method.IsSpecialName) continue;
                 if (SkipObsolete(assembly, method, report)) continue;
+                if (SkipSyntheticMember(assembly, method, checkIdentifier: true, report)) continue;
                 AddCallable(assembly, method, owner.rilsType + "::" + SnakeCase(method.Name),
                     types, candidates, report);
             }
@@ -570,7 +633,7 @@ namespace Rils.Unity.Editor
                 string tpName = string.IsNullOrWhiteSpace(genericArgs[i].Name)
                     ? (i == 0 ? "T" : $"T{i}")
                     : genericArgs[i].Name;
-                if (!usedNames.Add(tpName)) return false;
+                if (!IsValidIdentifier(tpName) || !usedNames.Add(tpName)) return false;
                 genericArgNames[genericArgs[i]] = tpName;
             }
 
@@ -909,6 +972,28 @@ namespace Rils.Unity.Editor
             if (!string.IsNullOrWhiteSpace(obsolete.Message)) reason += ": " + obsolete.Message;
             report.skippedMembers.Add(Skip(assembly, MemberIdentity(member), reason));
             return true;
+        }
+
+        private static bool SkipSyntheticMember(
+            string assembly,
+            MemberInfo member,
+            bool checkIdentifier,
+            UnityBindingReport report)
+        {
+            if (IsCompilerGenerated(member))
+            {
+                report.skippedMembers.Add(Skip(assembly, MemberIdentity(member), "compiler-generated member"));
+                return true;
+            }
+            if (checkIdentifier && !IsValidIdentifier(member.Name))
+            {
+                report.skippedMembers.Add(Skip(
+                    assembly,
+                    MemberIdentity(member),
+                    $"member name '{member.Name}' is not a valid C#/Rils identifier"));
+                return true;
+            }
+            return false;
         }
 
         private static IReadOnlyList<UnityBindingMember> ResolveOverloads(

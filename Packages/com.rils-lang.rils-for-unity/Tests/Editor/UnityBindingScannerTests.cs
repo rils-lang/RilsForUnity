@@ -332,13 +332,18 @@ namespace RilsForUnity.Tests
                             None => {},
                         }
 
+                        let by_name: Component = host.get_component(""Transform"".to_string());
+                        if by_name.name().len() > 0usize {
+                            score = score + 640;
+                        }
+
                         score
                     }
                 ", "generated-generic-components.rils");
 
                 using RilsInstance instance = module.CreateInstance();
                 RilsValue result = instance.Call("test_components");
-                Assert.That(result.AsI32(), Is.EqualTo(630));
+                Assert.That(result.AsI32(), Is.EqualTo(1270));
 
                 Assert.Throws<RilsException>(() =>
                 {
@@ -545,6 +550,14 @@ namespace RilsForUnity.Tests
                 var sources = UnityBindingCSharpEmitter.Emit(scan);
                 StringAssert.Contains("\"UnityEngine.UI\"", sources["RilsGeneratedBindings.asmdef"]);
             }
+
+            Assert.That(UnityApiBindingScanner.IsValidIdentifier("Initialize"), Is.True);
+            Assert.That(UnityApiBindingScanner.IsValidIdentifier("_helper_1"), Is.True);
+            Assert.That(
+                UnityApiBindingScanner.IsValidIdentifier("Initialize$SlabAllocator_Try_000009B0$BurstDirectCall"),
+                Is.False);
+            Assert.That(UnityApiBindingScanner.IsValidIdentifier("<Foo>k__BackingField"), Is.False);
+            Assert.That(UnityApiBindingScanner.IsValidIdentifier("List`1"), Is.False);
         }
 
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)

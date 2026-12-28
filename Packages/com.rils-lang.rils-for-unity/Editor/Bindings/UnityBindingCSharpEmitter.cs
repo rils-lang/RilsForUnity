@@ -251,6 +251,22 @@ namespace Rils.Unity.Editor
             {
                 source.AppendLine("            RilsGenericSpecializationsBindings.Register(registry, handles);");
             }
+            RilsHostConstArgRewrite[] constArgRewrites = UnityBindingManifestEmitter.DiscoverConstArgRewrites(emittedMembers);
+            if (constArgRewrites.Length > 0)
+            {
+                source.AppendLine("            registry.RegisterConstArgRewrites(new RilsHostConstArgRewrite[]");
+                source.AppendLine("            {");
+                for (int i = 0; i < constArgRewrites.Length; i++)
+                {
+                    RilsHostConstArgRewrite rule = constArgRewrites[i];
+                    source.Append("                new RilsHostConstArgRewrite(")
+                        .Append(rule.SourceFunctionId).Append("UL, ")
+                        .Append(rule.TargetFunctionId).Append("UL, ")
+                        .Append(rule.ResolverFunctionId).Append("UL, ")
+                        .Append(rule.ArgIndex).AppendLine("),");
+                }
+                source.AppendLine("            });");
+            }
             source.AppendLine("        }");
             source.AppendLine();
             source.AppendLine("        public static void AllowAllCapabilities(RilsHostRegistry registry)");

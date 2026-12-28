@@ -454,10 +454,11 @@ namespace Rils.CSharp
             return Build(module.Types, module.Functions);
         }
 
-        /// Builds one canonical .rilhm fragment from declarations that may span modules.
+        /// Builds one canonical .rilshm fragment from declarations that may span modules.
         public static byte[] Build(
             IReadOnlyList<RilsHostTypeDescriptor> types,
-            IReadOnlyList<RilsHostFunctionDescriptor> functions)
+            IReadOnlyList<RilsHostFunctionDescriptor> functions,
+            IReadOnlyList<RilsHostConstArgRewrite>? constArgRewrites = null)
         {
             if (types == null) throw new ArgumentNullException(nameof(types));
             if (functions == null) throw new ArgumentNullException(nameof(functions));
@@ -470,6 +471,10 @@ namespace Rils.CSharp
                 for (int index = 0; index < functions.Count; index++)
                 {
                     RilsHostDeclarationInterop.Register(runtime, functions[index]);
+                }
+                if (constArgRewrites != null && constArgRewrites.Count > 0)
+                {
+                    RilsHostDeclarationInterop.RegisterConstArgRewrites(runtime, constArgRewrites);
                 }
                 return runtime.GetHostManifest();
             }

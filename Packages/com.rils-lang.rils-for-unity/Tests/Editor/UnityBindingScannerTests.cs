@@ -93,7 +93,7 @@ namespace RilsForUnity.Tests
 
             byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
             Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILSHM\0\0"));
-            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(7));
+            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(8));
             UnityBindingMemberReport getComponent = scan.Members
                 .Select(member => member.Report)
                 .Single(member =>
@@ -1070,6 +1070,89 @@ namespace RilsForUnity.Tests
             {
                 UnityEngine.Object.DestroyImmediate(go);
             }
+        }
+
+        [Test]
+        public void UnityConstArgPreHashRewritesShaderAndMaterialPropertyToId()
+        {
+            UnityBindingConfiguration config =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(config);
+            var coreMembers = scan.Members
+                .Where(m => string.Equals(m.Report.assembly, "UnityEngine.CoreModule", StringComparison.Ordinal))
+                .ToList();
+            RilsHostConstArgRewrite[] rewrites =
+                UnityBindingManifestEmitter.DiscoverConstArgRewrites(coreMembers);
+            Assert.That(rewrites.Length, Is.GreaterThan(10),
+                "Expected automatic discovery of Material/Shader string->int overloads.");
+
+            string source = @"
+                use unity_engine::*;
+
+                const WEIGHT_PROP: &str = ""_RilsTestWeight"";
+
+                pub fn run_shader_globals(n: i32) -> f32 {
+                    let mut i: i32 = 0;
+                    let mut sum: f32 = 0.0;
+                    while i < n {
+                        Shader::set_global_float(""_RilsTestAlpha"", 0.75);
+                        Shader::set_global_float(WEIGHT_PROP, 1.25);
+                        sum = sum + Shader::get_global_float(""_RilsTestAlpha"") + Shader::get_global_float(WEIGHT_PROP);
+                        i = i + 1;
+                    }
+                    sum
+                }
+
+                pub fn run_direct_id(n: i32) -> i32 {
+                    let mut i: i32 = 0;
+                    let mut last: i32 = 0;
+                    while i < n {
+                        last = Shader::property_to_id(""_RilsTestAlpha"");
+                        i = i + 1;
+                    }
+                    last
+                }
+            ";
+
+            (float globalVal, int idVal) RunVariant(bool enableConstArgOpt)
+            {
+                var rt = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(rt);
+                try
+                {
+                    rt.AllowStandardLibrary();
+                    InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                    InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                    Rils.Unity.UnityNativeIntrinsicBinder.BindAll(hosts);
+                    hosts.Freeze();
+                    rt.SetPassOptions(new RilsPassOptions(
+                        genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                        enableInline: true,
+                        deferHostLinkValidation: false,
+                        enableHostReadOpt: true,
+                        enableHostConstArgOpt: enableConstArgOpt));
+
+                    using RilsModule module = rt.Compile(source, "const-arg-prehash.rils");
+                    using RilsInstance inst = module.CreateInstance();
+                    float globalVal = inst.Call("run_shader_globals", new[] { RilsValue.From(20) }).AsF32();
+                    int idVal = inst.Call("run_direct_id", new[] { RilsValue.From(20) }).AsI32();
+                    return (globalVal, idVal);
+                }
+                finally
+                {
+                    rt.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                }
+            }
+
+            var opt = RunVariant(true);
+            var unopt = RunVariant(false);
+            Assert.That(opt.globalVal, Is.EqualTo(40.0f).Within(1e-3f));
+            Assert.That(opt.globalVal, Is.EqualTo(unopt.globalVal).Within(1e-3f));
+            Assert.That(opt.idVal, Is.EqualTo(UnityEngine.Shader.PropertyToID("_RilsTestAlpha")));
+            Assert.That(opt.idVal, Is.EqualTo(unopt.idVal));
         }
 
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)

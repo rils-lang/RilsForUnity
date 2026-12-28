@@ -386,6 +386,16 @@ namespace Rils.CSharp
                 (uint)intrinsic) == (int)RilsStatus.Ok;
         }
 
+        /// Registers constant-argument string-to-ID rewrite rules before the registry is frozen.
+        public void RegisterConstArgRewrites(IReadOnlyList<RilsHostConstArgRewrite> rewrites)
+        {
+            EnsureOpen();
+            if (rewrites == null) throw new ArgumentNullException(nameof(rewrites));
+            if (_frozen) throw new InvalidOperationException("The Rils host registry is already frozen.");
+            if (rewrites.Count == 0) return;
+            RilsHostDeclarationInterop.RegisterConstArgRewrites(_runtime, rewrites);
+        }
+
         public void Freeze()
         {
             EnsureOpen();
@@ -766,6 +776,32 @@ namespace Rils.CSharp
                 {
                     if (variantPins[index].IsAllocated) variantPins[index].Free();
                 }
+            }
+        }
+
+        internal static void RegisterConstArgRewrites(
+            RilsRuntime runtime,
+            IReadOnlyList<RilsHostConstArgRewrite> rewrites)
+        {
+            if (rewrites.Count == 0) return;
+            var native = new NativeHostConstArgRewrite[rewrites.Count];
+            for (int i = 0; i < rewrites.Count; i++)
+            {
+                RilsHostConstArgRewrite rule = rewrites[i];
+                native[i] = new NativeHostConstArgRewrite
+                {
+                    SourceFunctionId = rule.SourceFunctionId,
+                    TargetFunctionId = rule.TargetFunctionId,
+                    ResolverFunctionId = rule.ResolverFunctionId,
+                    ArgIndex = rule.ArgIndex,
+                };
+            }
+            fixed (NativeHostConstArgRewrite* ptr = native)
+            {
+                NativeInterop.Check(NativeMethods.RuntimeRegisterHostConstArgRewrites(
+                    runtime.Handle,
+                    ptr,
+                    new UIntPtr(checked((uint)native.Length))));
             }
         }
 

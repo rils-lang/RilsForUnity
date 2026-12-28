@@ -22,13 +22,126 @@ namespace Rils.Unity.Editor
                          .GroupBy(member => member.Report.assembly, StringComparer.Ordinal)
                          .OrderBy(group => group.Key, StringComparer.Ordinal))
             {
-                RilsHostFunctionDescriptor[] functions = assembly
+                List<UnityBindingMember> assemblyMembers = assembly.ToList();
+                RilsHostFunctionDescriptor[] functions = assemblyMembers
                     .Select(member => FunctionDescriptor(member, scan.Types))
                     .ToArray();
+                RilsHostConstArgRewrite[] rewrites = DiscoverConstArgRewrites(assemblyMembers);
                 output[SafeFileName(assembly.Key) + ".rilshm"] =
-                    RilsHostManifestBuilder.Build(types, functions);
+                    RilsHostManifestBuilder.Build(types, functions, rewrites);
             }
             return output;
+        }
+
+        private static readonly HashSet<string> s_shaderPropertyOwnerTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "UnityEngine.Material",
+            "UnityEngine.MaterialPropertyBlock",
+            "UnityEngine.Shader",
+            "UnityEngine.ComputeShader",
+        };
+
+        /// Automatically discovers `(string/&str -> i32)` overload pairs on Unity Shader/Material/Animator
+        /// types and pairs them with `Shader.PropertyToID` or `Animator.StringToHash` for zero-GC
+        /// compile-time constant-argument pre-hashing (`HostConstArgPass`).
+        internal static RilsHostConstArgRewrite[] DiscoverConstArgRewrites(
+            IReadOnlyList<UnityBindingMember> members)
+        {
+            var memberIdByKey = new Dictionary<string, ulong>(StringComparer.Ordinal);
+            ulong shaderPropertyToId = 0;
+            ulong animatorStringToHash = 0;
+
+            for (int i = 0; i < members.Count; i++)
+            {
+                UnityBindingMember m = members[i];
+                if (m.IsGeneric) continue;
+                ulong id = RilsHostStableId.FromCanonicalName(m.Report.assembly + ":" + m.Report.managedMember);
+                string sigKey = m.Report.rilsMember + "\0" + m.Report.mappedParameters + "\0" + m.Report.mappedReturn;
+                if (!memberIdByKey.ContainsKey(sigKey))
+                {
+                    memberIdByKey[sigKey] = id;
+                }
+
+                if (string.Equals(m.Owner.managedType, "UnityEngine.Shader", StringComparison.Ordinal) &&
+                    string.Equals(m.Member.Name, "PropertyToID", StringComparison.Ordinal) &&
+                    string.Equals(m.Report.mappedReturn, "i32", StringComparison.Ordinal) &&
+                    (string.Equals(m.Report.mappedParameters, "&str", StringComparison.Ordinal) ||
+                     string.Equals(m.Report.mappedParameters, "string", StringComparison.Ordinal)))
+                {
+                    shaderPropertyToId = id;
+                }
+                else if (string.Equals(m.Owner.managedType, "UnityEngine.Animator", StringComparison.Ordinal) &&
+                    string.Equals(m.Member.Name, "StringToHash", StringComparison.Ordinal) &&
+                    string.Equals(m.Report.mappedReturn, "i32", StringComparison.Ordinal) &&
+                    (string.Equals(m.Report.mappedParameters, "&str", StringComparison.Ordinal) ||
+                     string.Equals(m.Report.mappedParameters, "string", StringComparison.Ordinal)))
+                {
+                    animatorStringToHash = id;
+                }
+            }
+
+            var rewrites = new List<RilsHostConstArgRewrite>();
+            var seenKeys = new HashSet<(ulong, byte)>();
+
+            if (shaderPropertyToId != 0 && seenKeys.Add((shaderPropertyToId, 0)))
+            {
+                rewrites.Add(new RilsHostConstArgRewrite(shaderPropertyToId, shaderPropertyToId, shaderPropertyToId, 0));
+            }
+            if (animatorStringToHash != 0 && seenKeys.Add((animatorStringToHash, 0)))
+            {
+                rewrites.Add(new RilsHostConstArgRewrite(animatorStringToHash, animatorStringToHash, animatorStringToHash, 0));
+            }
+
+            for (int i = 0; i < members.Count; i++)
+            {
+                UnityBindingMember m = members[i];
+                if (m.IsGeneric || m.Accessor != UnityBindingAccessor.Method) continue;
+
+                ulong resolverId = 0;
+                if (shaderPropertyToId != 0 && s_shaderPropertyOwnerTypes.Contains(m.Owner.managedType))
+                {
+                    resolverId = shaderPropertyToId;
+                }
+                else if (animatorStringToHash != 0 &&
+                         string.Equals(m.Owner.managedType, "UnityEngine.Animator", StringComparison.Ordinal))
+                {
+                    resolverId = animatorStringToHash;
+                }
+                if (resolverId == 0) continue;
+
+                string[] paramList = SplitParameters(m.Report.mappedParameters);
+                if (paramList.Length == 0) continue;
+
+                ulong sourceId = RilsHostStableId.FromCanonicalName(m.Report.assembly + ":" + m.Report.managedMember);
+                if (sourceId == resolverId) continue;
+
+                for (int pIdx = 0; pIdx < paramList.Length && pIdx <= byte.MaxValue; pIdx++)
+                {
+                    if (!string.Equals(paramList[pIdx], "&str", StringComparison.Ordinal) &&
+                        !string.Equals(paramList[pIdx], "string", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    string[] candidateParams = (string[])paramList.Clone();
+                    candidateParams[pIdx] = "i32";
+                    string targetKey = m.Report.rilsMember + "\0" + string.Join(",", candidateParams) + "\0" + m.Report.mappedReturn;
+                    if (memberIdByKey.TryGetValue(targetKey, out ulong targetId) && targetId != sourceId)
+                    {
+                        if (seenKeys.Add((sourceId, (byte)pIdx)))
+                        {
+                            rewrites.Add(new RilsHostConstArgRewrite(sourceId, targetId, resolverId, (byte)pIdx));
+                        }
+                        break;
+                    }
+                }
+            }
+
+            rewrites.Sort((a, b) =>
+            {
+                int cmp = a.SourceFunctionId.CompareTo(b.SourceFunctionId);
+                return cmp != 0 ? cmp : a.ArgIndex.CompareTo(b.ArgIndex);
+            });
+            return rewrites.ToArray();
         }
 
         internal static RilsHostTypeDescriptor TypeDescriptor(UnityBindingTypeReport type)
@@ -329,6 +442,14 @@ namespace Rils.Unity.Editor
                 return RilsHostFunctionPurity.Pure;
             }
 
+            if ((string.Equals(ownerType, "UnityEngine.Shader", StringComparison.Ordinal) &&
+                 string.Equals(memberName, "PropertyToID", StringComparison.Ordinal)) ||
+                (string.Equals(ownerType, "UnityEngine.Animator", StringComparison.Ordinal) &&
+                 string.Equals(memberName, "StringToHash", StringComparison.Ordinal)))
+            {
+                return RilsHostFunctionPurity.Pure;
+            }
+
             // 2. Frame-invariant Unity getters (immutable across a frame / object lifetime).
             if (string.Equals(ownerType, "UnityEngine.Time", StringComparison.Ordinal))
             {
@@ -462,6 +583,29 @@ namespace Rils.Unity.Editor
                  string.Equals(memberName, "sharedMaterial", StringComparison.Ordinal)))
             {
                 return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Material", StringComparison.Ordinal) ||
+                string.Equals(ownerType, "UnityEngine.MaterialPropertyBlock", StringComparison.Ordinal) ||
+                string.Equals(ownerType, "UnityEngine.Shader", StringComparison.Ordinal))
+            {
+                if (member.Accessor == UnityBindingAccessor.Method &&
+                    (memberName.StartsWith("Get", StringComparison.Ordinal) ||
+                     memberName.StartsWith("Has", StringComparison.Ordinal)))
+                {
+                    return RilsHostFunctionPurity.ReadOnly;
+                }
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Animator", StringComparison.Ordinal))
+            {
+                if (member.Accessor == UnityBindingAccessor.Method &&
+                    (string.Equals(memberName, "GetFloat", StringComparison.Ordinal) ||
+                     string.Equals(memberName, "GetBool", StringComparison.Ordinal) ||
+                     string.Equals(memberName, "GetInteger", StringComparison.Ordinal)))
+                {
+                    return RilsHostFunctionPurity.ReadOnly;
+                }
             }
 
             return RilsHostFunctionPurity.Impure;

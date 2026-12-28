@@ -139,18 +139,57 @@ namespace Rils.CSharp
             RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
             bool enableInline = true,
             bool deferHostLinkValidation = false,
-            bool enableHostReadOpt = true)
+            bool enableHostReadOpt = true,
+            bool enableHostConstArgOpt = true)
         {
             GenericPolicy = genericPolicy;
             EnableInline = enableInline;
             DeferHostLinkValidation = deferHostLinkValidation;
             EnableHostReadOpt = enableHostReadOpt;
+            EnableHostConstArgOpt = enableHostConstArgOpt;
         }
 
         public RilsGenericPolicy GenericPolicy { get; }
         public bool EnableInline { get; }
         public bool DeferHostLinkValidation { get; }
         public bool EnableHostReadOpt { get; }
+        public bool EnableHostConstArgOpt { get; }
+    }
+
+    /// Declarative constant-string argument rewrite rule for `HostConstArgPass`.
+    /// When `SourceFunctionId` is called with a compile-time constant string at `ArgIndex`,
+    /// `ResolverFunctionId` converts it to an `i32` ID once per VM session and routes the call
+    /// to `TargetFunctionId`.
+    public readonly struct RilsHostConstArgRewrite : IEquatable<RilsHostConstArgRewrite>
+    {
+        public RilsHostConstArgRewrite(
+            ulong sourceFunctionId,
+            ulong targetFunctionId,
+            ulong resolverFunctionId,
+            byte argIndex)
+        {
+            if (sourceFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(sourceFunctionId));
+            if (targetFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(targetFunctionId));
+            if (resolverFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(resolverFunctionId));
+            SourceFunctionId = sourceFunctionId;
+            TargetFunctionId = targetFunctionId;
+            ResolverFunctionId = resolverFunctionId;
+            ArgIndex = argIndex;
+        }
+
+        public ulong SourceFunctionId { get; }
+        public ulong TargetFunctionId { get; }
+        public ulong ResolverFunctionId { get; }
+        public byte ArgIndex { get; }
+
+        public bool Equals(RilsHostConstArgRewrite other) =>
+            SourceFunctionId == other.SourceFunctionId &&
+            TargetFunctionId == other.TargetFunctionId &&
+            ResolverFunctionId == other.ResolverFunctionId &&
+            ArgIndex == other.ArgIndex;
+
+        public override bool Equals(object? obj) => obj is RilsHostConstArgRewrite other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(SourceFunctionId, TargetFunctionId, ResolverFunctionId, ArgIndex);
     }
 
     /// One bounded generic type parameter on a host function declaration (e.g. `T: unity_engine::Component`).

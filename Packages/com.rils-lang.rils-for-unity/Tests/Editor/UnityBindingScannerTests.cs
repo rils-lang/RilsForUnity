@@ -1244,6 +1244,113 @@ namespace RilsForUnity.Tests
             Assert.That(UnityEngine.Vector3.Distance(opt.scale, unopt.scale), Is.LessThan(1e-4f));
         }
 
+        [Test]
+        public void ExtendedNativeIntrinsicsMatchUnityMathParity()
+        {
+            string source = @"
+                use unity_engine::*;
+
+                pub fn check_quat_parity() -> f32 {
+                    let id = Quaternion::identity();
+                    let q1 = Quaternion::euler(15.0, 45.0, -30.0);
+                    let q2 = Quaternion::euler(Vector3::new(-20.0, 120.0, 60.0));
+                    let q_aa = Quaternion::angle_axis(65.0, Vector3::new(0.0, 1.0, 1.0));
+                    let q_inv = Quaternion::inverse(q1);
+                    let q_norm = Quaternion::normalize(Quaternion::new(1.0, 2.0, 3.0, 4.0));
+                    let q_lerp = Quaternion::lerp(q1, q2, 0.35);
+                    let q_slerp = Quaternion::slerp(q1, q2, 0.35);
+                    let q_rt = Quaternion::rotate_towards(q1, q2, 20.0);
+                    let q_look1 = Quaternion::look_rotation(Vector3::new(1.0, 0.25, 2.0));
+                    let q_look2 = Quaternion::look_rotation(Vector3::new(-1.0, 0.5, 1.0), Vector3::new(0.1, 1.0, 0.0));
+                    let d = Quaternion::dot(q1, q2);
+                    let ang = Quaternion::angle(q1, q2);
+                    let v = Vector3::new(1.0, 2.0, 3.0);
+                    let rv: Vector3 = Quaternion::mul(q_slerp, v);
+                    let rlook: Vector3 = Quaternion::mul(q_look1, Vector3::forward());
+                    id.w() + q_aa.x() + q_inv.y() + q_norm.z() + q_lerp.w() +
+                    q_rt.x() + q_look2.y() + d + ang * 0.01 + rv.x() + rv.y() + rlook.z()
+                }
+
+                pub fn check_vec_and_color_parity() -> f32 {
+                    let v3a = Vector3::new(1.0, 2.0, 3.0);
+                    let v3b = Vector3::new(4.0, -1.0, 2.0);
+                    let v3_mt = Vector3::move_towards(v3a, v3b, 1.5);
+                    let v3_cm = Vector3::clamp_magnitude(v3a, 2.0);
+                    let v3_pr = Vector3::project(v3a, v3b);
+                    let v3_pp = Vector3::project_on_plane(v3a, Vector3::up());
+                    let v3_rf = Vector3::reflect(v3a, Vector3::up());
+                    let v3_ang = Vector3::angle(v3a, v3b);
+                    let v3_sang = Vector3::signed_angle(v3a, v3b, Vector3::up());
+
+                    let v2a = Vector2::new(3.0, 4.0);
+                    let v2b = Vector2::new(-1.0, 2.0);
+                    let v2_mt = Vector2::move_towards(v2a, v2b, 2.0);
+                    let v2_cm = Vector2::clamp_magnitude(v2a, 2.5);
+                    let v2_mn = Vector2::min(v2a, v2b);
+                    let v2_mx = Vector2::max(v2a, v2b);
+                    let v2_sc = Vector2::scale(v2a, v2b);
+                    let v2_rf = Vector2::reflect(v2a, Vector2::up());
+                    let v2_pe = Vector2::perpendicular(v2a);
+                    let v2_ang = Vector2::angle(v2a, v2b);
+                    let v2_sang = Vector2::signed_angle(v2a, v2b);
+
+                    let v4a = Vector4::new(1.0, 2.0, 3.0, 4.0);
+                    let v4b = Vector4::new(2.0, -1.0, 0.5, 1.5);
+                    let v4_lerp = Vector4::lerp(v4a, v4b, 0.4);
+                    let v4_mt = Vector4::move_towards(v4a, v4b, 1.0);
+                    let v4_proj = Vector4::project(v4a, v4b);
+                    let v4_norm = v4a.normalized();
+                    let v4_z = Vector4::zero();
+                    let v4_o = Vector4::one();
+
+                    let c = Color::lerp(Color::red(), Color::yellow(), 0.5);
+                    let c2 = Color::add(Color::cyan(), Color::gray());
+
+                    v3_mt.x() + v3_cm.y() + v3_pr.z() + v3_pp.x() + v3_rf.y() + (v3_ang + v3_sang) * 0.01 +
+                    v2_mt.x() + v2_cm.y() + v2_mn.x() + v2_mx.y() + v2_sc.x() + v2_rf.y() + v2_pe.x() + (v2_ang + v2_sang) * 0.01 +
+                    Vector4::dot(v4a, v4b) + v4a.magnitude() + Vector4::distance(v4a, v4b) +
+                    v4_lerp.w() + v4_mt.x() + v4_proj.y() + v4_norm.z() + v4_z.x() + v4_o.w() +
+                    c.grayscale() + c.max_color_component() + c2.r()
+                }
+            ";
+
+            (int boundCount, float quatVal, float vecColorVal) RunVariant(bool bindIntrinsics)
+            {
+                var rt = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(rt);
+                try
+                {
+                    rt.AllowStandardLibrary();
+                    InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                    InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                    int bound = bindIntrinsics ? Rils.Unity.UnityNativeIntrinsicBinder.BindAll(hosts) : 0;
+                    hosts.Freeze();
+
+                    using RilsModule module = rt.Compile(source, "extended-intrinsics.rils");
+                    using RilsInstance inst = module.CreateInstance();
+                    float qv = inst.Call("check_quat_parity", Array.Empty<RilsValue>()).AsF32();
+                    float vv = inst.Call("check_vec_and_color_parity", Array.Empty<RilsValue>()).AsF32();
+                    return (bound, qv, vv);
+                }
+                finally
+                {
+                    rt.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                }
+            }
+
+            var intrinsic = RunVariant(true);
+            var managed = RunVariant(false);
+            Assert.That(intrinsic.boundCount, Is.GreaterThanOrEqualTo(110),
+                "Expected expanded zero-FFI native intrinsics to bind cleanly.");
+            Assert.That(intrinsic.quatVal, Is.EqualTo(managed.quatVal).Within(1e-3f),
+                "Quaternion native intrinsics must match UnityEngine.Quaternion.");
+            Assert.That(intrinsic.vecColorVal, Is.EqualTo(managed.vecColorVal).Within(1e-3f),
+                "Vector/Color native intrinsics must match UnityEngine math.");
+        }
+
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)
         {
             Type? catalogType = AppDomain.CurrentDomain.GetAssemblies()

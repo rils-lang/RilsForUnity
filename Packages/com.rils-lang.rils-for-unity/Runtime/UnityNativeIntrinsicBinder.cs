@@ -97,6 +97,20 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.Vec3Eq;
                 case "unity_engine::Vector3::ne" when arity == 2:
                     return RilsHostIntrinsic.Vec3Ne;
+                case "unity_engine::Vector3::move_towards" when arity == 3:
+                    return RilsHostIntrinsic.Vec3MoveTowards;
+                case "unity_engine::Vector3::clamp_magnitude" when arity == 2:
+                    return RilsHostIntrinsic.Vec3ClampMagnitude;
+                case "unity_engine::Vector3::project" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Project;
+                case "unity_engine::Vector3::project_on_plane" when arity == 2:
+                    return RilsHostIntrinsic.Vec3ProjectOnPlane;
+                case "unity_engine::Vector3::reflect" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Reflect;
+                case "unity_engine::Vector3::angle" when arity == 2:
+                    return RilsHostIntrinsic.Vec3Angle;
+                case "unity_engine::Vector3::signed_angle" when arity == 3:
+                    return RilsHostIntrinsic.Vec3SignedAngle;
 
                 // unity_engine::Vector2 (f32x2)
                 case "unity_engine::Vector2::x" when arity == 1:
@@ -151,6 +165,24 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.Vec2Eq;
                 case "unity_engine::Vector2::ne" when arity == 2:
                     return RilsHostIntrinsic.Vec2Ne;
+                case "unity_engine::Vector2::move_towards" when arity == 3:
+                    return RilsHostIntrinsic.Vec2MoveTowards;
+                case "unity_engine::Vector2::clamp_magnitude" when arity == 2:
+                    return RilsHostIntrinsic.Vec2ClampMagnitude;
+                case "unity_engine::Vector2::min" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Min;
+                case "unity_engine::Vector2::max" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Max;
+                case "unity_engine::Vector2::scale" when arity == 2 && function.ReturnTag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec2MulVec;
+                case "unity_engine::Vector2::reflect" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Reflect;
+                case "unity_engine::Vector2::perpendicular" when arity == 1:
+                    return RilsHostIntrinsic.Vec2Perpendicular;
+                case "unity_engine::Vector2::angle" when arity == 2:
+                    return RilsHostIntrinsic.Vec2Angle;
+                case "unity_engine::Vector2::signed_angle" when arity == 2:
+                    return RilsHostIntrinsic.Vec2SignedAngle;
 
                 // unity_engine::Vector4 & Quaternion (f32x4)
                 case "unity_engine::Vector4::x" when arity == 1:
@@ -168,6 +200,43 @@ namespace Rils.Unity
                 case "unity_engine::Vector4::new" when arity == 4:
                 case "unity_engine::Quaternion::new" when arity == 4:
                     return RilsHostIntrinsic.InlineNewF32x4;
+                case "unity_engine::Vector4::new" when arity == 2:
+                    return RilsHostIntrinsic.InlineNewF32x2InF32x4;
+                case "unity_engine::Vector4::new" when arity == 3:
+                    return RilsHostIntrinsic.InlineNewF32x3InF32x4;
+                case "unity_engine::Vector4::dot" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Dot;
+                case "unity_engine::Vector4::sqr_magnitude" when arity == 1:
+                    return RilsHostIntrinsic.Vec4SqrMagnitude;
+                case "unity_engine::Vector4::magnitude" when arity == 1:
+                    return RilsHostIntrinsic.Vec4Magnitude;
+                case "unity_engine::Vector4::distance" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Distance;
+                case "unity_engine::Vector4::normalized" when arity == 1:
+                case "unity_engine::Vector4::normalize" when arity == 1:
+                    return RilsHostIntrinsic.Vec4Normalized;
+                case "unity_engine::Vector4::lerp" when arity == 3:
+                case "unity_engine::Color::lerp" when arity == 3:
+                    return RilsHostIntrinsic.Vec4Lerp;
+                case "unity_engine::Vector4::lerp_unclamped" when arity == 3:
+                case "unity_engine::Color::lerp_unclamped" when arity == 3:
+                    return RilsHostIntrinsic.Vec4LerpUnclamped;
+                case "unity_engine::Vector4::min" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Min;
+                case "unity_engine::Vector4::max" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Max;
+                case "unity_engine::Vector4::scale" when arity == 2 && function.ReturnTag == RilsValueTag.InlineValue:
+                    return RilsHostIntrinsic.Vec4MulVec;
+                case "unity_engine::Vector4::move_towards" when arity == 3:
+                    return RilsHostIntrinsic.Vec4MoveTowards;
+                case "unity_engine::Vector4::project" when arity == 2:
+                    return RilsHostIntrinsic.Vec4Project;
+                case "unity_engine::Vector4::zero" when arity == 0:
+                case "unity_engine::Color::clear" when arity == 0:
+                    return RilsHostIntrinsic.Vec4ConstZero;
+                case "unity_engine::Vector4::one" when arity == 0:
+                case "unity_engine::Color::white" when arity == 0:
+                    return RilsHostIntrinsic.Vec4ConstOne;
                 case "unity_engine::Vector4::add" when arity == 2:
                 case "unity_engine::Color::add" when arity == 2:
                     return RilsHostIntrinsic.Vec4Add;
@@ -201,6 +270,37 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.QuatEq;
                 case "unity_engine::Quaternion::ne" when arity == 2:
                     return RilsHostIntrinsic.QuatNe;
+                case "unity_engine::Quaternion::identity" when arity == 0:
+                    return RilsHostIntrinsic.QuatIdentity;
+                case "unity_engine::Quaternion::euler" when arity == 3:
+                    return RilsHostIntrinsic.QuatEulerXyz;
+                case "unity_engine::Quaternion::euler" when arity == 1:
+                    return RilsHostIntrinsic.QuatEulerVec3;
+                case "unity_engine::Quaternion::angle_axis" when arity == 2:
+                    return RilsHostIntrinsic.QuatAngleAxis;
+                case "unity_engine::Quaternion::dot" when arity == 2:
+                    return RilsHostIntrinsic.QuatDot;
+                case "unity_engine::Quaternion::angle" when arity == 2:
+                    return RilsHostIntrinsic.QuatAngle;
+                case "unity_engine::Quaternion::inverse" when arity == 1:
+                    return RilsHostIntrinsic.QuatInverse;
+                case "unity_engine::Quaternion::normalized" when arity == 1:
+                case "unity_engine::Quaternion::normalize" when arity == 1:
+                    return RilsHostIntrinsic.QuatNormalized;
+                case "unity_engine::Quaternion::lerp" when arity == 3:
+                    return RilsHostIntrinsic.QuatLerp;
+                case "unity_engine::Quaternion::lerp_unclamped" when arity == 3:
+                    return RilsHostIntrinsic.QuatLerpUnclamped;
+                case "unity_engine::Quaternion::slerp" when arity == 3:
+                    return RilsHostIntrinsic.QuatSlerp;
+                case "unity_engine::Quaternion::slerp_unclamped" when arity == 3:
+                    return RilsHostIntrinsic.QuatSlerpUnclamped;
+                case "unity_engine::Quaternion::rotate_towards" when arity == 3:
+                    return RilsHostIntrinsic.QuatRotateTowards;
+                case "unity_engine::Quaternion::look_rotation" when arity == 1:
+                    return RilsHostIntrinsic.QuatLookRotation1;
+                case "unity_engine::Quaternion::look_rotation" when arity == 2:
+                    return RilsHostIntrinsic.QuatLookRotation2;
 
                 // unity_engine::Color (f32x4: r, g, b, a)
                 case "unity_engine::Color::r" when arity == 1:
@@ -215,6 +315,27 @@ namespace Rils.Unity
                     return RilsHostIntrinsic.InlineNewF32x4;
                 case "unity_engine::Color::new" when arity == 3:
                     return RilsHostIntrinsic.InlineNewF32x3WithW1;
+                case "unity_engine::Color::grayscale" when arity == 1:
+                    return RilsHostIntrinsic.ColorGrayscale;
+                case "unity_engine::Color::max_color_component" when arity == 1:
+                    return RilsHostIntrinsic.ColorMaxComponent;
+                case "unity_engine::Color::black" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstBlack;
+                case "unity_engine::Color::red" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstRed;
+                case "unity_engine::Color::green" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstGreen;
+                case "unity_engine::Color::blue" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstBlue;
+                case "unity_engine::Color::yellow" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstYellow;
+                case "unity_engine::Color::cyan" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstCyan;
+                case "unity_engine::Color::magenta" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstMagenta;
+                case "unity_engine::Color::gray" when arity == 0:
+                case "unity_engine::Color::grey" when arity == 0:
+                    return RilsHostIntrinsic.ColorConstGray;
 
                 // unity_engine::Mathf (f32 overloads; non-f32 overloads safely rejected by Rust validation)
                 case "unity_engine::Mathf::sin" when arity == 1:

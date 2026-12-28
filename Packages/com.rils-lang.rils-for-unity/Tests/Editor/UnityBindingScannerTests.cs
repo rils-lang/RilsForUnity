@@ -934,6 +934,144 @@ namespace RilsForUnity.Tests
             }
         }
 
+        [Test]
+        public void UnityApiPurityClassifierAndHostReadOptProduceIdenticalResultsWithFewerCalls()
+        {
+            UnityBindingConfiguration config =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(config);
+
+            RilsHostFunctionPurity PurityOf(string rilsMember, bool isSetter = false)
+            {
+                UnityBindingMember member = scan.Members.First(m =>
+                    string.Equals(m.Report.rilsMember, rilsMember, StringComparison.Ordinal) &&
+                    (isSetter
+                        ? (m.Accessor == UnityBindingAccessor.PropertySet || m.Accessor == UnityBindingAccessor.FieldSet)
+                        : (m.Accessor != UnityBindingAccessor.PropertySet && m.Accessor != UnityBindingAccessor.FieldSet)));
+                return UnityBindingManifestEmitter.ClassifyPurity(member);
+            }
+
+            Assert.That(PurityOf("unity_engine::time::delta_time"), Is.EqualTo(RilsHostFunctionPurity.FrameInvariant));
+            Assert.That(PurityOf("unity_engine::GameObject::transform"), Is.EqualTo(RilsHostFunctionPurity.FrameInvariant));
+            Assert.That(PurityOf("unity_engine::Transform::local_position"), Is.EqualTo(RilsHostFunctionPurity.ReadOnly));
+            Assert.That(PurityOf("unity_engine::Transform::set_local_position", isSetter: true), Is.EqualTo(RilsHostFunctionPurity.Impure));
+            Assert.That(PurityOf("unity_engine::GameObject::get_component"), Is.EqualTo(RilsHostFunctionPurity.ReadOnly));
+            Assert.That(PurityOf("unity_engine::Vector3::new"), Is.EqualTo(RilsHostFunctionPurity.Pure));
+            Assert.That(PurityOf("unity_engine::debug::draw_line"), Is.EqualTo(RilsHostFunctionPurity.Impure));
+
+            byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+            var go = new UnityEngine.GameObject("RilsHostReadOptTest");
+            go.transform.localPosition = new UnityEngine.Vector3(3.0f, 4.0f, 5.0f);
+            try
+            {
+                string source = @"
+                    use unity_engine::*;
+
+                    pub fn read_loop(n: i32) -> f32 {
+                        let go = GameObject::find(""RilsHostReadOptTest"").unwrap();
+                        let mut sum: f32 = 0.0;
+                        let mut i: i32 = 0;
+                        while i < n {
+                            let dt = time::delta_time();
+                            let tr = go.transform();
+                            let pos = tr.local_position();
+                            sum = sum + pos.x() + pos.y() + pos.z() + dt;
+                            i = i + 1;
+                        }
+                        sum
+                    }
+
+                    pub fn write_barrier_loop(n: i32) -> f32 {
+                        let go = GameObject::find(""RilsHostReadOptTest"").unwrap();
+                        let mut sum: f32 = 0.0;
+                        let mut i: i32 = 0;
+                        while i < n {
+                            let mut tr = go.transform();
+                            let pos = tr.local_position();
+                            sum = sum + pos.x();
+                            tr.set_local_position(Vector3::new(pos.x() + 1.0, pos.y(), pos.z()));
+                            i = i + 1;
+                        }
+                        sum
+                    }
+                ";
+
+                float RunVariant(bool enableHostReadOpt, string fnName, int iterations)
+                {
+                    go.transform.localPosition = new UnityEngine.Vector3(3.0f, 4.0f, 5.0f);
+                    var rt = new RilsRuntime();
+                    var handles = new UnityObjectHandleTable();
+                    var hosts = new RilsHostRegistry(rt);
+                    try
+                    {
+                        rt.AllowStandardLibrary();
+                        rt.RegisterHostManifest(manifest);
+                        rt.AllowCapability("unity.generated.unityengine_coremodule");
+                        rt.SetPassOptions(new RilsPassOptions(
+                            genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                            enableInline: true,
+                            deferHostLinkValidation: false,
+                            enableHostReadOpt: enableHostReadOpt));
+
+                        // Register minimal dynamic bindings from usage so execution uses the manifest's purity.
+                        RilsHostUsageReport usage;
+                        var probeRt = new RilsRuntime();
+                        var probeHosts = new RilsHostRegistry(probeRt);
+                        try
+                        {
+                            probeRt.AllowStandardLibrary();
+                            probeRt.RegisterHostManifest(manifest);
+                            probeRt.AllowCapability("unity.generated.unityengine_coremodule");
+                            probeRt.FreezeHostRegistry();
+                            probeRt.SetPassOptions(new RilsPassOptions(
+                                genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                                enableInline: true,
+                                deferHostLinkValidation: true,
+                                enableHostReadOpt: enableHostReadOpt));
+                            using RilsModule probeMod = probeRt.Compile(source, "host-read-opt.rils");
+                            usage = RilsHostUsageStore.ParseJson(probeMod.ExportHostUsageJson());
+                        }
+                        finally
+                        {
+                            probeRt.Dispose();
+                            probeHosts.Dispose();
+                        }
+
+                        RilsEditorDynamicHostBinder.RegisterMissingBindings(hosts, handles, usage, scan);
+                        hosts.Freeze();
+
+                        using RilsModule module = rt.Compile(source, "host-read-opt.rils");
+                        using RilsInstance inst = module.CreateInstance();
+                        RilsValue result = inst.Call(fnName, new[] { RilsValue.From(iterations) });
+                        return result.AsF32();
+                    }
+                    finally
+                    {
+                        rt.Dispose();
+                        hosts.Dispose();
+                        handles.Dispose();
+                    }
+                }
+
+                float optRead = RunVariant(true, "read_loop", 50);
+                float unoptRead = RunVariant(false, "read_loop", 50);
+                Assert.That(optRead, Is.EqualTo(unoptRead).Within(1e-3f));
+
+                float optZero = RunVariant(true, "read_loop", 0);
+                Assert.That(optZero, Is.EqualTo(0.0f).Within(1e-5f));
+
+                // Write barrier: 3 + 4 + ... + 12 = 75.0 (must NOT cache stale local_position across set_local_position!)
+                float optWrite = RunVariant(true, "write_barrier_loop", 10);
+                float unoptWrite = RunVariant(false, "write_barrier_loop", 10);
+                Assert.That(optWrite, Is.EqualTo(75.0f).Within(1e-3f));
+                Assert.That(optWrite, Is.EqualTo(unoptWrite).Within(1e-3f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)
         {
             Type? catalogType = AppDomain.CurrentDomain.GetAssemblies()

@@ -916,6 +916,10 @@ namespace Rils.Unity.Editor
                       (string.IsNullOrEmpty(tp.baseType) ? "null" : "\"" + Escape(tp.baseType) + "\"") +
                       ", RilsHostTypeConstraint." + UnityBindingManifestEmitter.ParseTypeConstraint(tp.constraint) + ")")) +
                   " }";
+            RilsHostFunctionPurity purity = UnityBindingManifestEmitter.ClassifyPurity(member);
+            string purityArg = purity == RilsHostFunctionPurity.Impure
+                ? string.Empty
+                : ", purity: RilsHostFunctionPurity." + purity;
             return "new RilsHostFunctionDescriptor(" +
                    "RilsHostStableId.FromCanonicalName(\"" + Escape(canonical) + "\"), " +
                    "\"" + Escape(member.Report.rilsMember) + "\", " +
@@ -924,7 +928,7 @@ namespace Rils.Unity.Editor
                    "new RilsHostParameter[] { " + parameters + " }, " +
                    "receiver: RilsHostReceiver." + UnityBindingManifestEmitter.Receiver(member) + ", " +
                    "managedMemberName: \"" + Escape(canonical) + "\"" +
-                   typeParamsArg + ")";
+                   typeParamsArg + purityArg + ")";
         }
 
         private static string TypeDescriptorExpression(UnityBindingTypeReport type)

@@ -437,6 +437,7 @@ namespace Rils.CSharp
                 GenericPolicy = (byte)options.GenericPolicy,
                 EnableInline = options.EnableInline ? (byte)1 : (byte)0,
                 DeferHostLinkValidation = options.DeferHostLinkValidation ? (byte)1 : (byte)0,
+                DisableHostReadOpt = options.EnableHostReadOpt ? (byte)0 : (byte)1,
             };
             NativeInterop.Check(NativeMethods.RuntimeSetPassOptions(_handle, &native));
         }

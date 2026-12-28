@@ -115,6 +115,16 @@ namespace Rils.CSharp
         Monomorphized = 1,
     }
 
+    /// Semantic purity/effect classification for a host function declaration in manifest v7+.
+    /// Used by the Rils MIR `HostReadOptPass` to safely deduplicate (CSE) and loop-hoist (LICM) host reads.
+    public enum RilsHostFunctionPurity : uint
+    {
+        Impure = 0,
+        ReadOnly = 1,
+        FrameInvariant = 2,
+        Pure = 3,
+    }
+
     /// Compilation pass policy for generic host calls.
     public enum RilsGenericPolicy : byte
     {
@@ -128,16 +138,19 @@ namespace Rils.CSharp
         public RilsPassOptions(
             RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
             bool enableInline = true,
-            bool deferHostLinkValidation = false)
+            bool deferHostLinkValidation = false,
+            bool enableHostReadOpt = true)
         {
             GenericPolicy = genericPolicy;
             EnableInline = enableInline;
             DeferHostLinkValidation = deferHostLinkValidation;
+            EnableHostReadOpt = enableHostReadOpt;
         }
 
         public RilsGenericPolicy GenericPolicy { get; }
         public bool EnableInline { get; }
         public bool DeferHostLinkValidation { get; }
+        public bool EnableHostReadOpt { get; }
     }
 
     /// One bounded generic type parameter on a host function declaration (e.g. `T: unity_engine::Component`).

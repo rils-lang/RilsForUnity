@@ -331,7 +331,7 @@ internal struct NativePassOptions
     internal byte GenericPolicy;
     internal byte EnableInline;
     internal byte DeferHostLinkValidation;
-    internal byte Reserved0;
+    internal byte DisableHostReadOpt;
     internal byte Reserved1;
     internal byte Reserved2;
     internal byte Reserved3;

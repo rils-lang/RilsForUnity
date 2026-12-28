@@ -835,14 +835,14 @@ namespace Rils.CSharp
                 fixed (byte* capabilityPointer = capability)
                 fixed (byte* returnLogicalPointer = returnLogicalType)
                 {
-                    if (tpCount > 0)
+                    if (tpCount > 0 || function.Purity != RilsHostFunctionPurity.Impure)
                     {
                         var nativeV3 = new NativeHostFunctionV3
                         {
                             FunctionId = function.FunctionId,
                             Name = NativeInterop.Slice(namePointer, name.Length),
                             Capability = NativeInterop.Slice(capabilityPointer, capability.Length),
-                            TypeParameters = typeParameters,
+                            TypeParameters = tpCount == 0 ? null : typeParameters,
                             TypeParameterCount = new UIntPtr(checked((uint)tpCount)),
                             Parameters = paramCount == 0 ? null : parameters,
                             ParameterCount = new UIntPtr(checked((uint)paramCount)),
@@ -852,7 +852,7 @@ namespace Rils.CSharp
                                 TransportTag = function.ReturnParameter.Tag,
                             },
                             Receiver = (uint)function.Receiver,
-                            Reserved = (uint)function.DispatchMode,
+                            Reserved = (uint)function.DispatchMode | ((uint)function.Purity << 1),
                         };
                         NativeInterop.Check(NativeMethods.RuntimeRegisterHostFunctionsV3(
                             runtime.Handle,

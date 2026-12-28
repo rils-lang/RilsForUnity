@@ -80,7 +80,391 @@ namespace Rils.Unity.Editor
                 receiver: Receiver(member),
                 managedMemberName: canonical,
                 typeParameters: typeParameters,
-                dispatchMode: member.GenericDispatchMode);
+                dispatchMode: member.GenericDispatchMode,
+                purity: ClassifyPurity(member));
+        }
+
+        private static readonly HashSet<string> s_pureMathTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "UnityEngine.Mathf",
+            "UnityEngine.Vector2",
+            "UnityEngine.Vector3",
+            "UnityEngine.Vector4",
+            "UnityEngine.Vector2Int",
+            "UnityEngine.Vector3Int",
+            "UnityEngine.Quaternion",
+            "UnityEngine.Color",
+            "UnityEngine.Color32",
+            "UnityEngine.Rect",
+            "UnityEngine.RectInt",
+            "UnityEngine.Bounds",
+            "UnityEngine.BoundsInt",
+            "UnityEngine.Ray",
+            "UnityEngine.Ray2D",
+            "UnityEngine.Plane",
+            "UnityEngine.RangeInt",
+            "UnityEngine.Matrix4x4",
+        };
+
+        private static readonly HashSet<string> s_frameInvariantTimeProps = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "deltaTime",
+            "fixedDeltaTime",
+            "unscaledDeltaTime",
+            "fixedUnscaledDeltaTime",
+            "smoothDeltaTime",
+            "time",
+            "timeAsDouble",
+            "unscaledTime",
+            "unscaledTimeAsDouble",
+            "fixedTime",
+            "fixedTimeAsDouble",
+            "fixedUnscaledTime",
+            "fixedUnscaledTimeAsDouble",
+            "timeSinceLevelLoad",
+            "timeSinceLevelLoadAsDouble",
+            "realtimeSinceStartup",
+            "realtimeSinceStartupAsDouble",
+            "frameCount",
+            "renderedFrameCount",
+            "inFixedTimeStep",
+            "captureFramerate",
+            "captureDeltaTime",
+            "maximumDeltaTime",
+            "maximumParticleDeltaTime",
+        };
+
+        private static readonly HashSet<string> s_frameInvariantAppProps = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "isPlaying",
+            "isEditor",
+            "platform",
+            "version",
+            "unityVersion",
+            "productName",
+            "companyName",
+            "identifier",
+            "isMobilePlatform",
+            "isConsolePlatform",
+            "isBatchMode",
+            "systemLanguage",
+        };
+
+        private static readonly HashSet<string> s_frameInvariantInputMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "GetKey",
+            "GetKeyDown",
+            "GetKeyUp",
+            "GetButton",
+            "GetButtonDown",
+            "GetButtonUp",
+            "GetAxis",
+            "GetAxisRaw",
+            "GetMouseButton",
+            "GetMouseButtonDown",
+            "GetMouseButtonUp",
+            "mousePosition",
+            "mouseScrollDelta",
+            "anyKey",
+            "anyKeyDown",
+            "touchCount",
+            "mousePresent",
+            "touchSupported",
+        };
+
+        private static readonly HashSet<string> s_readOnlyTransformMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "position",
+            "localPosition",
+            "rotation",
+            "localRotation",
+            "eulerAngles",
+            "localEulerAngles",
+            "localScale",
+            "lossyScale",
+            "forward",
+            "right",
+            "up",
+            "parent",
+            "root",
+            "childCount",
+            "hierarchyCapacity",
+            "hierarchyCount",
+            "hasChanged",
+            "worldToLocalMatrix",
+            "localToWorldMatrix",
+            "TransformPoint",
+            "InverseTransformPoint",
+            "TransformDirection",
+            "InverseTransformDirection",
+            "TransformVector",
+            "InverseTransformVector",
+            "IsChildOf",
+            "GetChild",
+            "GetSiblingIndex",
+            "Find",
+        };
+
+        private static readonly HashSet<string> s_readOnlyGameObjectMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "activeSelf",
+            "activeInHierarchy",
+            "isStatic",
+            "layer",
+            "tag",
+            "name",
+            "scene",
+            "GetComponent",
+            "GetComponentInChildren",
+            "GetComponentInParent",
+            "TryGetComponent",
+            "CompareTag",
+        };
+
+        private static readonly HashSet<string> s_readOnlyComponentMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "tag",
+            "name",
+            "GetComponent",
+            "GetComponentInChildren",
+            "GetComponentInParent",
+            "TryGetComponent",
+            "CompareTag",
+        };
+
+        private static readonly HashSet<string> s_readOnlyCameraMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "main",
+            "current",
+            "depth",
+            "fieldOfView",
+            "nearClipPlane",
+            "farClipPlane",
+            "aspect",
+            "orthographic",
+            "orthographicSize",
+            "pixelWidth",
+            "pixelHeight",
+            "cullingMask",
+            "clearFlags",
+            "backgroundColor",
+            "WorldToScreenPoint",
+            "ScreenToWorldPoint",
+            "WorldToViewportPoint",
+            "ViewportToWorldPoint",
+        };
+
+        private static readonly HashSet<string> s_readOnlyRigidbodyMembers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "position",
+            "rotation",
+            "velocity",
+            "angularVelocity",
+            "mass",
+            "drag",
+            "angularDrag",
+            "useGravity",
+            "isKinematic",
+            "inertiaTensor",
+            "centerOfMass",
+            "worldCenterOfMass",
+            "IsSleeping",
+        };
+
+        private static readonly HashSet<string> s_readOnlyScreenProps = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "width",
+            "height",
+            "dpi",
+            "currentResolution",
+            "safeArea",
+            "orientation",
+            "fullScreen",
+        };
+
+        /// Conservatively classifies the host purity of a scanned Unity API member.
+        /// Defaults to `Impure` for any unrecognized or mutating API.
+        internal static RilsHostFunctionPurity ClassifyPurity(UnityBindingMember member)
+        {
+            // Mutators (property/field setters, void-returning methods) are always Impure.
+            if (member.Accessor == UnityBindingAccessor.FieldSet ||
+                member.Accessor == UnityBindingAccessor.PropertySet ||
+                string.Equals(member.Report.mappedReturn, "()", StringComparison.Ordinal))
+            {
+                return RilsHostFunctionPurity.Impure;
+            }
+
+            // Synthetic runtime type checks on an opaque Unity object never change for a living handle.
+            if (member.Accessor == UnityBindingAccessor.ObjectTryCast ||
+                member.Accessor == UnityBindingAccessor.ObjectIsType)
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            string ownerType = member.Owner.managedType;
+            string memberName = member.Member.Name;
+
+            // 1. Pure value-type / math operations (no world state reads, deterministic on arguments).
+            if (member.Owner.transport == "InlineValue")
+            {
+                if (member.Accessor == UnityBindingAccessor.Constructor ||
+                    member.Accessor == UnityBindingAccessor.Operator ||
+                    member.Accessor == UnityBindingAccessor.FieldGet ||
+                    member.Accessor == UnityBindingAccessor.PropertyGet)
+                {
+                    return RilsHostFunctionPurity.Pure;
+                }
+                if (member.Accessor == UnityBindingAccessor.Method &&
+                    member.Member is System.Reflection.MethodBase method &&
+                    method.IsStatic &&
+                    s_pureMathTypes.Contains(ownerType))
+                {
+                    return RilsHostFunctionPurity.Pure;
+                }
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Mathf", StringComparison.Ordinal) ||
+                string.Equals(ownerType, "Unity.Mathematics.math", StringComparison.Ordinal))
+            {
+                return RilsHostFunctionPurity.Pure;
+            }
+
+            // 2. Frame-invariant Unity getters (immutable across a frame / object lifetime).
+            if (string.Equals(ownerType, "UnityEngine.Time", StringComparison.Ordinal))
+            {
+                if (member.Accessor == UnityBindingAccessor.PropertyGet &&
+                    s_frameInvariantTimeProps.Contains(memberName))
+                {
+                    return RilsHostFunctionPurity.FrameInvariant;
+                }
+                if (member.Accessor == UnityBindingAccessor.PropertyGet &&
+                    string.Equals(memberName, "timeScale", StringComparison.Ordinal))
+                {
+                    return RilsHostFunctionPurity.ReadOnly;
+                }
+                return RilsHostFunctionPurity.Impure;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.GameObject", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                string.Equals(memberName, "transform", StringComparison.Ordinal))
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Component", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                (string.Equals(memberName, "transform", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "gameObject", StringComparison.Ordinal)))
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Object", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.Method &&
+                string.Equals(memberName, "GetInstanceID", StringComparison.Ordinal))
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Application", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                s_frameInvariantAppProps.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Input", StringComparison.Ordinal) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_frameInvariantInputMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.FrameInvariant;
+            }
+
+            // 3. ReadOnly Unity state getters (safe to CSE / LICM across non-mutating code;
+            //    automatically invalidated by any Impure host call).
+            if (string.Equals(ownerType, "UnityEngine.Transform", StringComparison.Ordinal) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_readOnlyTransformMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.GameObject", StringComparison.Ordinal) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_readOnlyGameObjectMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Component", StringComparison.Ordinal) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_readOnlyComponentMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Object", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                (string.Equals(memberName, "name", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "hideFlags", StringComparison.Ordinal)))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if ((string.Equals(ownerType, "UnityEngine.Behaviour", StringComparison.Ordinal) ||
+                 string.Equals(ownerType, "UnityEngine.MonoBehaviour", StringComparison.Ordinal)) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                (string.Equals(memberName, "enabled", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "isActiveAndEnabled", StringComparison.Ordinal)))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Camera", StringComparison.Ordinal) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_readOnlyCameraMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if ((string.Equals(ownerType, "UnityEngine.Rigidbody", StringComparison.Ordinal) ||
+                 string.Equals(ownerType, "UnityEngine.Rigidbody2D", StringComparison.Ordinal)) &&
+                (member.Accessor == UnityBindingAccessor.PropertyGet ||
+                 member.Accessor == UnityBindingAccessor.Method) &&
+                s_readOnlyRigidbodyMembers.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if (string.Equals(ownerType, "UnityEngine.Screen", StringComparison.Ordinal) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                s_readOnlyScreenProps.Contains(memberName))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            if ((string.Equals(ownerType, "UnityEngine.Collider", StringComparison.Ordinal) ||
+                 string.Equals(ownerType, "UnityEngine.Collider2D", StringComparison.Ordinal) ||
+                 string.Equals(ownerType, "UnityEngine.Renderer", StringComparison.Ordinal)) &&
+                member.Accessor == UnityBindingAccessor.PropertyGet &&
+                (string.Equals(memberName, "enabled", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "isTrigger", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "bounds", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "isVisible", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "sortingOrder", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "sortingLayerID", StringComparison.Ordinal) ||
+                 string.Equals(memberName, "sharedMaterial", StringComparison.Ordinal)))
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
+            return RilsHostFunctionPurity.Impure;
         }
 
         internal static IReadOnlyList<UnityBindingGenericParamReport> GetGenericParams(

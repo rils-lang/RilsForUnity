@@ -525,6 +525,8 @@ namespace Rils.Unity.Editor
                     isStatic = ((PropertyInfo)member.Member).GetMethod!.IsStatic;
                     break;
                 case UnityBindingAccessor.PropertySet:
+                case UnityBindingAccessor.PropertyRmwAdd:
+                case UnityBindingAccessor.PropertyRmwSub:
                     isStatic = ((PropertyInfo)member.Member).SetMethod!.IsStatic;
                     extraSetterParam = 1;
                     break;
@@ -728,6 +730,20 @@ namespace Rils.Unity.Editor
                     Expression val = BuildReadValueExpression(prop.PropertyType, argExprs[argCursor], handlesParam, index.Scan.Types);
                     body = Expression.Block(
                         Expression.Assign(Expression.Property(receiverExpr, prop), val),
+                        Expression.Property(null, typeof(RilsRawValue).GetProperty(nameof(RilsRawValue.Unit))!));
+                    break;
+                }
+                case UnityBindingAccessor.PropertyRmwAdd:
+                case UnityBindingAccessor.PropertyRmwSub:
+                {
+                    var prop = (PropertyInfo)member.Member;
+                    Expression val = BuildReadValueExpression(prop.PropertyType, argExprs[argCursor], handlesParam, index.Scan.Types);
+                    MemberExpression propExpr = Expression.Property(receiverExpr, prop);
+                    Expression op = member.Accessor == UnityBindingAccessor.PropertyRmwAdd
+                        ? (Expression)Expression.Add(propExpr, val)
+                        : Expression.Subtract(propExpr, val);
+                    body = Expression.Block(
+                        Expression.Assign(propExpr, op),
                         Expression.Property(null, typeof(RilsRawValue).GetProperty(nameof(RilsRawValue.Unit))!));
                     break;
                 }

@@ -267,6 +267,24 @@ namespace Rils.Unity.Editor
                 }
                 source.AppendLine("            });");
             }
+            RilsHostCallFusionRule[] callFusions = UnityBindingManifestEmitter.DiscoverCallFusions(emittedMembers);
+            if (callFusions.Length > 0)
+            {
+                source.AppendLine("            registry.RegisterCallFusions(new RilsHostCallFusionRule[]");
+                source.AppendLine("            {");
+                for (int i = 0; i < callFusions.Length; i++)
+                {
+                    RilsHostCallFusionRule rule = callFusions[i];
+                    source.Append("                new RilsHostCallFusionRule(RilsHostCallFusionKind.")
+                        .Append(rule.Kind).Append(", ")
+                        .Append(rule.FirstFunctionId).Append("UL, ")
+                        .Append(rule.SecondFunctionId).Append("UL, ")
+                        .Append(rule.CombineFunctionId).Append("UL, ")
+                        .Append(rule.TargetFunctionId).Append("UL, ")
+                        .Append(rule.OrderInsensitive ? "true" : "false").AppendLine("),");
+                }
+                source.AppendLine("            });");
+            }
             source.AppendLine("        }");
             source.AppendLine();
             source.AppendLine("        public static void AllowAllCapabilities(RilsHostRegistry registry)");
@@ -529,6 +547,18 @@ namespace Rils.Unity.Editor
                                      ? ManagedTypeName(setProperty.DeclaringType!)
                                      : receiver!) + ".@" + setProperty.Name + " = " +
                                  ReadValue(setProperty.PropertyType, argumentIndex, types);
+                    returnType = typeof(void);
+                    break;
+                case UnityBindingAccessor.PropertyRmwAdd:
+                    var addProperty = (PropertyInfo)binding.Member;
+                    invocation = receiver! + ".@" + addProperty.Name + " += " +
+                                 ReadValue(addProperty.PropertyType, argumentIndex, types);
+                    returnType = typeof(void);
+                    break;
+                case UnityBindingAccessor.PropertyRmwSub:
+                    var subProperty = (PropertyInfo)binding.Member;
+                    invocation = receiver! + ".@" + subProperty.Name + " -= " +
+                                 ReadValue(subProperty.PropertyType, argumentIndex, types);
                     returnType = typeof(void);
                     break;
                 case UnityBindingAccessor.ObjectTryCast:

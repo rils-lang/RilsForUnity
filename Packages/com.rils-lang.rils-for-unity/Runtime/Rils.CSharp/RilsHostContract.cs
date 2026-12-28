@@ -458,7 +458,8 @@ namespace Rils.CSharp
         public static byte[] Build(
             IReadOnlyList<RilsHostTypeDescriptor> types,
             IReadOnlyList<RilsHostFunctionDescriptor> functions,
-            IReadOnlyList<RilsHostConstArgRewrite>? constArgRewrites = null)
+            IReadOnlyList<RilsHostConstArgRewrite>? constArgRewrites = null,
+            IReadOnlyList<RilsHostCallFusionRule>? callFusions = null)
         {
             if (types == null) throw new ArgumentNullException(nameof(types));
             if (functions == null) throw new ArgumentNullException(nameof(functions));
@@ -475,6 +476,10 @@ namespace Rils.CSharp
                 if (constArgRewrites != null && constArgRewrites.Count > 0)
                 {
                     RilsHostDeclarationInterop.RegisterConstArgRewrites(runtime, constArgRewrites);
+                }
+                if (callFusions != null && callFusions.Count > 0)
+                {
+                    RilsHostDeclarationInterop.RegisterCallFusions(runtime, callFusions);
                 }
                 return runtime.GetHostManifest();
             }

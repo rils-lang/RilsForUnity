@@ -333,7 +333,7 @@ internal struct NativePassOptions
     internal byte DeferHostLinkValidation;
     internal byte DisableHostReadOpt;
     internal byte DisableHostConstArgOpt;
-    internal byte Reserved2;
+    internal byte DisableHostCallFusion;
     internal byte Reserved3;
     internal byte Reserved4;
 }
@@ -352,6 +352,23 @@ internal struct NativeHostConstArgRewrite
     internal byte Reserved4;
     internal byte Reserved5;
     internal byte Reserved6;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeHostCallFusionRule
+{
+    internal byte Kind;
+    internal byte Flags;
+    internal byte Reserved0;
+    internal byte Reserved1;
+    internal byte Reserved2;
+    internal byte Reserved3;
+    internal byte Reserved4;
+    internal byte Reserved5;
+    internal ulong FirstFunctionId;
+    internal ulong SecondFunctionId;
+    internal ulong CombineFunctionId;
+    internal ulong TargetFunctionId;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -443,6 +460,9 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_const_arg_rewrites")]
     internal static extern int RuntimeRegisterHostConstArgRewrites(ulong @runtime, NativeHostConstArgRewrite* @rewrites, UIntPtr @rewrite_count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_call_fusions")]
+    internal static extern int RuntimeRegisterHostCallFusions(ulong @runtime, NativeHostCallFusionRule* @rules, UIntPtr @rule_count);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_runtime_register_host_manifest")]
     internal static extern int RuntimeRegisterHostManifest(ulong @runtime, NativeSlice @manifest);

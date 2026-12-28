@@ -396,6 +396,16 @@ namespace Rils.CSharp
             RilsHostDeclarationInterop.RegisterConstArgRewrites(_runtime, rewrites);
         }
 
+        /// Registers declarative host call fusion rules before the registry is frozen.
+        public void RegisterCallFusions(IReadOnlyList<RilsHostCallFusionRule> rules)
+        {
+            EnsureOpen();
+            if (rules == null) throw new ArgumentNullException(nameof(rules));
+            if (_frozen) throw new InvalidOperationException("The Rils host registry is already frozen.");
+            if (rules.Count == 0) return;
+            RilsHostDeclarationInterop.RegisterCallFusions(_runtime, rules);
+        }
+
         public void Freeze()
         {
             EnsureOpen();
@@ -799,6 +809,34 @@ namespace Rils.CSharp
             fixed (NativeHostConstArgRewrite* ptr = native)
             {
                 NativeInterop.Check(NativeMethods.RuntimeRegisterHostConstArgRewrites(
+                    runtime.Handle,
+                    ptr,
+                    new UIntPtr(checked((uint)native.Length))));
+            }
+        }
+
+        internal static void RegisterCallFusions(
+            RilsRuntime runtime,
+            IReadOnlyList<RilsHostCallFusionRule> rules)
+        {
+            if (rules.Count == 0) return;
+            var native = new NativeHostCallFusionRule[rules.Count];
+            for (int i = 0; i < rules.Count; i++)
+            {
+                RilsHostCallFusionRule rule = rules[i];
+                native[i] = new NativeHostCallFusionRule
+                {
+                    Kind = (byte)rule.Kind,
+                    Flags = rule.Flags,
+                    FirstFunctionId = rule.FirstFunctionId,
+                    SecondFunctionId = rule.SecondFunctionId,
+                    CombineFunctionId = rule.CombineFunctionId,
+                    TargetFunctionId = rule.TargetFunctionId,
+                };
+            }
+            fixed (NativeHostCallFusionRule* ptr = native)
+            {
+                NativeInterop.Check(NativeMethods.RuntimeRegisterHostCallFusions(
                     runtime.Handle,
                     ptr,
                     new UIntPtr(checked((uint)native.Length))));

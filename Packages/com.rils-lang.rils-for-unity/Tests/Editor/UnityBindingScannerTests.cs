@@ -93,7 +93,7 @@ namespace RilsForUnity.Tests
 
             byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
             Assert.That(Encoding.ASCII.GetString(manifest, 0, 8), Is.EqualTo("RILSHM\0\0"));
-            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(8));
+            Assert.That(BitConverter.ToUInt32(manifest, 8), Is.EqualTo(9));
             UnityBindingMemberReport getComponent = scan.Members
                 .Select(member => member.Report)
                 .Single(member =>
@@ -1153,6 +1153,95 @@ namespace RilsForUnity.Tests
             Assert.That(opt.globalVal, Is.EqualTo(unopt.globalVal).Within(1e-3f));
             Assert.That(opt.idVal, Is.EqualTo(UnityEngine.Shader.PropertyToID("_RilsTestAlpha")));
             Assert.That(opt.idVal, Is.EqualTo(unopt.idVal));
+        }
+
+        [Test]
+        public void UnityCallFusionFusesTransformPairAndRmw()
+        {
+            UnityBindingConfiguration config =
+                UnityBindingConfiguration.LoadProjectConfiguration();
+            UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(config);
+            var coreMembers = scan.Members
+                .Where(m => string.Equals(m.Report.assembly, "UnityEngine.CoreModule", StringComparison.Ordinal))
+                .ToList();
+            RilsHostCallFusionRule[] fusions =
+                UnityBindingManifestEmitter.DiscoverCallFusions(coreMembers);
+            Assert.That(fusions.Length, Is.EqualTo(8),
+                "Expected 2 Transform pair rules + 6 Transform Vector3 RMW rules.");
+
+            string source = @"
+                use unity_engine::*;
+
+                pub fn run_fusion(n: i32) {
+                    let mut tr = GameObject::find(""RilsCallFusionTest"").unwrap().transform();
+                    let mut i: i32 = 0;
+                    let mut f: f32 = 0.0;
+                    while i < n {
+                        tr.set_position(Vector3::new(f, f * 2.0, f * 3.0));
+                        tr.set_rotation(Quaternion::euler(f, 0.0, 0.0));
+                        tr.set_local_rotation(Quaternion::euler(0.0, f, 0.0));
+                        tr.set_local_position(Vector3::new(f, 1.0, 2.0));
+                        let p = tr.local_position();
+                        tr.set_local_position(Vector3::add(p, Vector3::new(0.25, 0.5, 0.75)));
+                        let next_sub = Vector3::sub(tr.local_position(), Vector3::new(0.1, 0.2, 0.3));
+                        tr.set_local_position(next_sub);
+                        let sc = tr.local_scale();
+                        tr.set_local_scale(Vector3::add(sc, Vector3::new(0.01, 0.02, 0.03)));
+                        f = f + 1.0;
+                        i = i + 1;
+                    }
+                }
+            ";
+
+            (UnityEngine.Vector3 pos, UnityEngine.Quaternion rot, UnityEngine.Vector3 lpos, UnityEngine.Quaternion lrot, UnityEngine.Vector3 scale)
+                RunVariant(bool enableFusion)
+            {
+                var go = new UnityEngine.GameObject("RilsCallFusionTest");
+                var rt = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(rt);
+                try
+                {
+                    go.transform.localScale = UnityEngine.Vector3.one;
+                    rt.AllowStandardLibrary();
+                    InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                    InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                    Rils.Unity.UnityNativeIntrinsicBinder.BindAll(hosts);
+                    hosts.Freeze();
+                    rt.SetPassOptions(new RilsPassOptions(
+                        genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                        enableInline: true,
+                        deferHostLinkValidation: false,
+                        enableHostReadOpt: true,
+                        enableHostConstArgOpt: true,
+                        enableHostCallFusion: enableFusion));
+
+                    using RilsModule module = rt.Compile(source, "call-fusion.rils");
+                    using RilsInstance inst = module.CreateInstance();
+                    inst.Call("run_fusion", new[] { RilsValue.From(12) });
+                    return (
+                        go.transform.position,
+                        go.transform.rotation,
+                        go.transform.localPosition,
+                        go.transform.localRotation,
+                        go.transform.localScale);
+                }
+                finally
+                {
+                    rt.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                    UnityEngine.Object.DestroyImmediate(go);
+                }
+            }
+
+            var opt = RunVariant(true);
+            var unopt = RunVariant(false);
+            Assert.That(UnityEngine.Vector3.Distance(opt.pos, unopt.pos), Is.LessThan(1e-4f));
+            Assert.That(UnityEngine.Quaternion.Angle(opt.rot, unopt.rot), Is.LessThan(1e-3f));
+            Assert.That(UnityEngine.Vector3.Distance(opt.lpos, unopt.lpos), Is.LessThan(1e-4f));
+            Assert.That(UnityEngine.Quaternion.Angle(opt.lrot, unopt.lrot), Is.LessThan(1e-3f));
+            Assert.That(UnityEngine.Vector3.Distance(opt.scale, unopt.scale), Is.LessThan(1e-4f));
         }
 
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)

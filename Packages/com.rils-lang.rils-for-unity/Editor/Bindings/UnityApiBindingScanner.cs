@@ -545,6 +545,22 @@ namespace Rils.Unity.Editor
                             owner.rilsType + "::set_" + SnakeCase(property.Name),
                             Parameters(receiver, RilsParameterType(property.PropertyType, types)), "()",
                             property, UnityBindingAccessor.PropertySet, owner));
+                        if (string.Equals(owner.managedType, "UnityEngine.Transform", StringComparison.Ordinal) &&
+                            string.Equals(property.PropertyType.FullName, "UnityEngine.Vector3", StringComparison.Ordinal) &&
+                            (property.Name == "localPosition" || property.Name == "position" || property.Name == "localScale") &&
+                            property.GetMethod?.IsPublic == true && !property.SetMethod.IsStatic)
+                        {
+                            string snake = SnakeCase(property.Name);
+                            string vec3Type = RilsParameterType(property.PropertyType, types);
+                            candidates.Add(Member(assembly, MemberIdentity(property) + " [rmw_add]",
+                                owner.rilsType + "::__rils_add_" + snake,
+                                Parameters(owner.rilsType, vec3Type), "()",
+                                property, UnityBindingAccessor.PropertyRmwAdd, owner));
+                            candidates.Add(Member(assembly, MemberIdentity(property) + " [rmw_sub]",
+                                owner.rilsType + "::__rils_sub_" + snake,
+                                Parameters(owner.rilsType, vec3Type), "()",
+                                property, UnityBindingAccessor.PropertyRmwSub, owner));
+                        }
                     }
                 }
             }

@@ -50,6 +50,8 @@ namespace Rils.Unity.Editor
         FieldSet,
         PropertyGet,
         PropertySet,
+        PropertyRmwAdd,
+        PropertyRmwSub,
         ObjectTryCast,
         ObjectIsType,
     }

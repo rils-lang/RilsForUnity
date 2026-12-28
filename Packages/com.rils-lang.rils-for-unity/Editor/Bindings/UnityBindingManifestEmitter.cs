@@ -27,8 +27,9 @@ namespace Rils.Unity.Editor
                     .Select(member => FunctionDescriptor(member, scan.Types))
                     .ToArray();
                 RilsHostConstArgRewrite[] rewrites = DiscoverConstArgRewrites(assemblyMembers);
+                RilsHostCallFusionRule[] fusions = DiscoverCallFusions(assemblyMembers);
                 output[SafeFileName(assembly.Key) + ".rilshm"] =
-                    RilsHostManifestBuilder.Build(types, functions, rewrites);
+                    RilsHostManifestBuilder.Build(types, functions, rewrites, fusions);
             }
             return output;
         }
@@ -142,6 +143,93 @@ namespace Rils.Unity.Editor
                 return cmp != 0 ? cmp : a.ArgIndex.CompareTo(b.ArgIndex);
             });
             return rewrites.ToArray();
+        }
+
+        /// Automatically discovers declarative Unity host call fusion rules:
+        /// 1. `Transform::set_position` + `set_rotation` -> `set_position_and_rotation`
+        /// 2. `Transform::set_local_position` + `set_local_rotation` -> `set_local_position_and_rotation`
+        /// 3. `Transform::{local_position,position,local_scale}` + `Vector3::{add,sub}` + setter
+        ///    -> single-call fused `Transform::__rils_{add,sub}_*` helpers.
+        internal static RilsHostCallFusionRule[] DiscoverCallFusions(
+            IReadOnlyList<UnityBindingMember> members)
+        {
+            var idBySigKey = new Dictionary<string, ulong>(StringComparer.Ordinal);
+            for (int i = 0; i < members.Count; i++)
+            {
+                UnityBindingMember m = members[i];
+                if (m.IsGeneric) continue;
+                ulong id = RilsHostStableId.FromCanonicalName(m.Report.assembly + ":" + m.Report.managedMember);
+                string sigKey = m.Report.rilsMember + "\0" + m.Report.mappedParameters + "\0" + m.Report.mappedReturn;
+                if (!idBySigKey.ContainsKey(sigKey))
+                {
+                    idBySigKey[sigKey] = id;
+                }
+            }
+
+            var rules = new List<RilsHostCallFusionRule>();
+            const string tr = "unity_engine::Transform";
+            const string v3 = "unity_engine::Vector3";
+            const string quat = "unity_engine::Quaternion";
+
+            void TryAddPair(string firstName, string secondName, string targetName)
+            {
+                string kFirst = tr + "::" + firstName + "\0" + tr + "," + v3 + "\0()";
+                string kSecond = tr + "::" + secondName + "\0" + tr + "," + quat + "\0()";
+                string kTarget = tr + "::" + targetName + "\0" + tr + "," + v3 + "," + quat + "\0()";
+                if (idBySigKey.TryGetValue(kFirst, out ulong firstId) &&
+                    idBySigKey.TryGetValue(kSecond, out ulong secondId) &&
+                    idBySigKey.TryGetValue(kTarget, out ulong targetId))
+                {
+                    rules.Add(RilsHostCallFusionRule.Pair(firstId, secondId, targetId, orderInsensitive: true));
+                }
+            }
+
+            TryAddPair("set_position", "set_rotation", "set_position_and_rotation");
+            TryAddPair("set_local_position", "set_local_rotation", "set_local_position_and_rotation");
+
+            string kVec3Add = v3 + "::add\0" + v3 + "," + v3 + "\0" + v3;
+            string kVec3Sub = v3 + "::sub\0" + v3 + "," + v3 + "\0" + v3;
+            idBySigKey.TryGetValue(kVec3Add, out ulong vec3AddId);
+            idBySigKey.TryGetValue(kVec3Sub, out ulong vec3SubId);
+
+            if (vec3AddId != 0 || vec3SubId != 0)
+            {
+                string[] rmwProps = { "local_position", "position", "local_scale" };
+                for (int i = 0; i < rmwProps.Length; i++)
+                {
+                    string prop = rmwProps[i];
+                    string kGet = tr + "::" + prop + "\0" + tr + "\0" + v3;
+                    string kSet = tr + "::set_" + prop + "\0" + tr + "," + v3 + "\0()";
+                    if (!idBySigKey.TryGetValue(kGet, out ulong getId) ||
+                        !idBySigKey.TryGetValue(kSet, out ulong setId))
+                    {
+                        continue;
+                    }
+                    if (vec3AddId != 0 &&
+                        idBySigKey.TryGetValue(tr + "::__rils_add_" + prop + "\0" + tr + "," + v3 + "\0()", out ulong addTargetId))
+                    {
+                        rules.Add(RilsHostCallFusionRule.ReadModifyWrite(
+                            getId, setId, vec3AddId, addTargetId, orderInsensitive: true));
+                    }
+                    if (vec3SubId != 0 &&
+                        idBySigKey.TryGetValue(tr + "::__rils_sub_" + prop + "\0" + tr + "," + v3 + "\0()", out ulong subTargetId))
+                    {
+                        rules.Add(RilsHostCallFusionRule.ReadModifyWrite(
+                            getId, setId, vec3SubId, subTargetId, orderInsensitive: false));
+                    }
+                }
+            }
+
+            rules.Sort((a, b) =>
+            {
+                int cmp = ((byte)a.Kind).CompareTo((byte)b.Kind);
+                if (cmp != 0) return cmp;
+                cmp = a.FirstFunctionId.CompareTo(b.FirstFunctionId);
+                if (cmp != 0) return cmp;
+                cmp = a.SecondFunctionId.CompareTo(b.SecondFunctionId);
+                return cmp != 0 ? cmp : a.CombineFunctionId.CompareTo(b.CombineFunctionId);
+            });
+            return rules.ToArray();
         }
 
         internal static RilsHostTypeDescriptor TypeDescriptor(UnityBindingTypeReport type)
@@ -773,7 +861,9 @@ namespace Rils.Unity.Editor
             if (isStatic || member.Accessor == UnityBindingAccessor.Constructor)
                 return RilsHostReceiver.None;
             return member.Accessor == UnityBindingAccessor.FieldSet ||
-                   member.Accessor == UnityBindingAccessor.PropertySet
+                   member.Accessor == UnityBindingAccessor.PropertySet ||
+                   member.Accessor == UnityBindingAccessor.PropertyRmwAdd ||
+                   member.Accessor == UnityBindingAccessor.PropertyRmwSub
                 ? RilsHostReceiver.RefMutSelf
                 : RilsHostReceiver.RefSelf;
         }

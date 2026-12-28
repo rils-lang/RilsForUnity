@@ -140,13 +140,15 @@ namespace Rils.CSharp
             bool enableInline = true,
             bool deferHostLinkValidation = false,
             bool enableHostReadOpt = true,
-            bool enableHostConstArgOpt = true)
+            bool enableHostConstArgOpt = true,
+            bool enableHostCallFusion = true)
         {
             GenericPolicy = genericPolicy;
             EnableInline = enableInline;
             DeferHostLinkValidation = deferHostLinkValidation;
             EnableHostReadOpt = enableHostReadOpt;
             EnableHostConstArgOpt = enableHostConstArgOpt;
+            EnableHostCallFusion = enableHostCallFusion;
         }
 
         public RilsGenericPolicy GenericPolicy { get; }
@@ -154,6 +156,7 @@ namespace Rils.CSharp
         public bool DeferHostLinkValidation { get; }
         public bool EnableHostReadOpt { get; }
         public bool EnableHostConstArgOpt { get; }
+        public bool EnableHostCallFusion { get; }
     }
 
     /// Declarative constant-string argument rewrite rule for `HostConstArgPass`.
@@ -190,6 +193,89 @@ namespace Rils.CSharp
 
         public override bool Equals(object? obj) => obj is RilsHostConstArgRewrite other && Equals(other);
         public override int GetHashCode() => HashCode.Combine(SourceFunctionId, TargetFunctionId, ResolverFunctionId, ArgIndex);
+    }
+
+    /// Pattern kind for a declarative host call fusion rule in manifest v9+.
+    public enum RilsHostCallFusionKind : byte
+    {
+        PairSameReceiver = 0,
+        ReadModifyWrite = 1,
+    }
+
+    /// Declarative host call fusion rule for `HostCallFusionPass`.
+    public readonly struct RilsHostCallFusionRule : IEquatable<RilsHostCallFusionRule>
+    {
+        public const byte FlagOrderInsensitive = 0x01;
+
+        public RilsHostCallFusionRule(
+            RilsHostCallFusionKind kind,
+            ulong firstFunctionId,
+            ulong secondFunctionId,
+            ulong combineFunctionId,
+            ulong targetFunctionId,
+            bool orderInsensitive = false)
+        {
+            if (firstFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(firstFunctionId));
+            if (secondFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(secondFunctionId));
+            if (targetFunctionId == 0) throw new ArgumentOutOfRangeException(nameof(targetFunctionId));
+            if (kind == RilsHostCallFusionKind.PairSameReceiver && combineFunctionId != 0)
+                throw new ArgumentOutOfRangeException(nameof(combineFunctionId), "PairSameReceiver fusion must pass combineFunctionId = 0.");
+            if (kind == RilsHostCallFusionKind.ReadModifyWrite && combineFunctionId == 0)
+                throw new ArgumentOutOfRangeException(nameof(combineFunctionId), "ReadModifyWrite fusion requires a non-zero combineFunctionId.");
+            Kind = kind;
+            Flags = orderInsensitive ? FlagOrderInsensitive : (byte)0;
+            FirstFunctionId = firstFunctionId;
+            SecondFunctionId = secondFunctionId;
+            CombineFunctionId = combineFunctionId;
+            TargetFunctionId = targetFunctionId;
+        }
+
+        public static RilsHostCallFusionRule Pair(
+            ulong firstFunctionId,
+            ulong secondFunctionId,
+            ulong targetFunctionId,
+            bool orderInsensitive = true) =>
+            new RilsHostCallFusionRule(
+                RilsHostCallFusionKind.PairSameReceiver,
+                firstFunctionId,
+                secondFunctionId,
+                0UL,
+                targetFunctionId,
+                orderInsensitive);
+
+        public static RilsHostCallFusionRule ReadModifyWrite(
+            ulong getterFunctionId,
+            ulong setterFunctionId,
+            ulong combineFunctionId,
+            ulong targetFunctionId,
+            bool orderInsensitive = false) =>
+            new RilsHostCallFusionRule(
+                RilsHostCallFusionKind.ReadModifyWrite,
+                getterFunctionId,
+                setterFunctionId,
+                combineFunctionId,
+                targetFunctionId,
+                orderInsensitive);
+
+        public RilsHostCallFusionKind Kind { get; }
+        public byte Flags { get; }
+        public bool OrderInsensitive => (Flags & FlagOrderInsensitive) != 0;
+        public ulong FirstFunctionId { get; }
+        public ulong SecondFunctionId { get; }
+        public ulong CombineFunctionId { get; }
+        public ulong TargetFunctionId { get; }
+
+        public bool Equals(RilsHostCallFusionRule other) =>
+            Kind == other.Kind &&
+            Flags == other.Flags &&
+            FirstFunctionId == other.FirstFunctionId &&
+            SecondFunctionId == other.SecondFunctionId &&
+            CombineFunctionId == other.CombineFunctionId &&
+            TargetFunctionId == other.TargetFunctionId;
+
+        public override bool Equals(object? obj) => obj is RilsHostCallFusionRule other && Equals(other);
+        public override int GetHashCode() =>
+            HashCode.Combine(Kind, Flags, FirstFunctionId, SecondFunctionId, CombineFunctionId, TargetFunctionId);
     }
 
     /// One bounded generic type parameter on a host function declaration (e.g. `T: unity_engine::Component`).

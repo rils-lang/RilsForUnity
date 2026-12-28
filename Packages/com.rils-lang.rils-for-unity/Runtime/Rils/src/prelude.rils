@@ -1,7 +1,8 @@
 // RilsForUnity prelude.
 //
 // The project loader injects this file before user project modules. The
-// Behaviour trait remains addressable as
-// `rils_for_unity::behaviour::RilsBehaviour` (and `rils_for_unity::RilsBehaviour`)
-// so analyzers and IDEs can show its declaration and documentation.
-pub use crate::behaviour::RilsBehaviour;
+// Behaviour and EventReceiver traits remain addressable under
+// `rils_for_unity::behaviour::*` and `rils_for_unity::events::*` so analyzers
+// and IDEs can show their declarations and documentation.
+pub use crate::behaviour::{BehaviourRef, RilsBehaviour, RilsPhysicsBehaviour};
+pub use crate::events::RilsEventReceiver;

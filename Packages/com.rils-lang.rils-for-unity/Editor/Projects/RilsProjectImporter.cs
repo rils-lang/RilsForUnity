@@ -34,7 +34,7 @@ namespace Rils.Unity.Editor
     /// Actual incremental compilation runs in `RilsCrateBuildPipeline` into `Library/RilsBuild/`
     /// (Editor) and `StreamingAssets/RilsBuild/` (Player).
     /// Non-`rils.toml` `.toml` files are passed through as ordinary `TextAsset`s.
-    [ScriptedImporter(7, "toml")]
+    [ScriptedImporter(8, "toml")]
     internal sealed class RilsProjectImporter : ScriptedImporter
     {
         [SerializeField]
@@ -147,9 +147,7 @@ namespace Rils.Unity.Editor
                         : Array.Empty<RilsBehaviourScannedEntry>();
 
                 bool hasEntries = scannedEntries.Count > 0;
-                string artifactKey = hasEntries
-                    ? RilsBehaviourSourceScanner.ComputeCrateArtifactKey(manifest.Name)
-                    : string.Empty;
+                string artifactKey = RilsBehaviourSourceScanner.ComputeCrateArtifactKey(manifest.Name);
 
                 var projectAsset = ScriptableObject.CreateInstance<RilsProjectAsset>();
                 projectAsset.name = manifest.Name;

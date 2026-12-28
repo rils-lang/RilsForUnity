@@ -20,19 +20,22 @@ namespace Rils.Unity.Editor
         internal readonly RilsBytecodePruneSetting PruneSetting;
         internal readonly bool StripSymbols;
         internal readonly RilsGenericPolicy GenericPolicy;
+        internal readonly bool IsDynamicCrate;
 
         internal RilsBatchCompileRequest(
             string entryFullPath,
             string shardKey,
             RilsBytecodePruneSetting pruneSetting,
             bool stripSymbols = false,
-            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
+            bool isDynamicCrate = false)
         {
             EntryFullPath = entryFullPath;
             ShardKey = shardKey;
             PruneSetting = pruneSetting;
             StripSymbols = stripSymbols;
             GenericPolicy = genericPolicy;
+            IsDynamicCrate = isDynamicCrate;
         }
     }
 
@@ -108,6 +111,7 @@ namespace Rils.Unity.Editor
             internal readonly RilsBytecodePruneSetting PruneSetting;
             internal readonly bool StripSymbols;
             internal readonly RilsGenericPolicy GenericPolicy;
+            internal readonly bool IsDynamicCrate;
             internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
             internal RilsBatchCompileResult Result;
 
@@ -116,13 +120,15 @@ namespace Rils.Unity.Editor
                 string entryFullPath,
                 RilsBytecodePruneSetting pruneSetting,
                 bool stripSymbols,
-                RilsGenericPolicy genericPolicy)
+                RilsGenericPolicy genericPolicy,
+                bool isDynamicCrate)
             {
                 Snapshot = snapshot;
                 EntryFullPath = entryFullPath;
                 PruneSetting = pruneSetting;
                 StripSymbols = stripSymbols;
                 GenericPolicy = genericPolicy;
+                IsDynamicCrate = isDynamicCrate;
             }
         }
 
@@ -148,9 +154,16 @@ namespace Rils.Unity.Editor
                 string entryFullPath,
                 RilsBytecodePruneSetting pruneSetting,
                 bool stripSymbols = false,
-                RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
+                RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
+                bool isDynamicCrate = false)
             {
-                var item = new CompileWorkItem(snapshot, entryFullPath, pruneSetting, stripSymbols, genericPolicy);
+                var item = new CompileWorkItem(
+                    snapshot,
+                    entryFullPath,
+                    pruneSetting,
+                    stripSymbols,
+                    genericPolicy,
+                    isDynamicCrate);
                 _queue.Add(item);
                 return item;
             }
@@ -195,13 +208,19 @@ namespace Rils.Unity.Editor
                             byte[] bytecode;
                             IReadOnlyList<string> behaviourEntries;
                             string hostUsageJson;
-                            using (RilsModule module = runtime.CompileFileCached(
-                                       item.EntryFullPath,
-                                       item.Snapshot.CacheDirectory))
+                            using (RilsModule module = item.IsDynamicCrate
+                                       ? runtime.CompileDynamicCrateCached(
+                                           item.EntryFullPath,
+                                           item.Snapshot.CacheDirectory)
+                                       : runtime.CompileFileCached(
+                                           item.EntryFullPath,
+                                           item.Snapshot.CacheDirectory))
                             {
                                 behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
-                                if (item.PruneSetting == RilsBytecodePruneSetting.None)
+                                if (item.IsDynamicCrate || item.PruneSetting == RilsBytecodePruneSetting.None)
                                 {
+                                    // Dynamic library crates already externalized dependency code & statics
+                                    // and keep their own exports intact for cross-crate dynamic linking.
                                     hostUsageJson = module.ExportHostUsageJson();
                                     bytecode = item.StripSymbols
                                         ? module.GetStrippedBytecode()
@@ -359,7 +378,8 @@ namespace Rils.Unity.Editor
             out IReadOnlyList<string> behaviourEntries,
             out string hostUsageJson,
             string? shardKey = null,
-            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased)
+            RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
+            bool isDynamicCrate = false)
         {
             RilsBatchCompileResult[] results = CompileBatch(new[]
             {
@@ -368,7 +388,8 @@ namespace Rils.Unity.Editor
                     shardKey ?? entryFullPath,
                     pruneSetting,
                     stripSymbols: false,
-                    genericPolicy: genericPolicy),
+                    genericPolicy: genericPolicy,
+                    isDynamicCrate: isDynamicCrate),
             });
             RilsBatchCompileResult result = results[0];
             if (!result.Succeeded)
@@ -414,7 +435,8 @@ namespace Rils.Unity.Editor
                     requests[i].EntryFullPath,
                     requests[i].PruneSetting,
                     requests[i].StripSymbols,
-                    requests[i].GenericPolicy);
+                    requests[i].GenericPolicy,
+                    requests[i].IsDynamicCrate);
             }
 
             var results = new RilsBatchCompileResult[requests.Count];

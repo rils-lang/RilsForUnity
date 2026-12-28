@@ -1,0 +1,100 @@
+/// Optional decoupled event & targeted message receiver contract for `RilsBehaviour` types.
+///
+/// Every hook provides an empty default body and is elided at link time when
+/// not overridden, keeping non-listening behaviours zero-overhead.
+pub trait RilsEventReceiver {
+    fn on_event(&mut self, _host: unity_engine::GameObject, _name: &str) {}
+    fn on_event_i32(&mut self, _host: unity_engine::GameObject, _name: &str, _value: i32) {}
+    fn on_event_f32(&mut self, _host: unity_engine::GameObject, _name: &str, _value: f32) {}
+    fn on_event_bool(&mut self, _host: unity_engine::GameObject, _name: &str, _value: bool) {}
+    fn on_event_str(&mut self, _host: unity_engine::GameObject, _name: &str, _value: &str) {}
+    fn on_event_vec3(&mut self, _host: unity_engine::GameObject, _name: &str, _value: unity_engine::Vector3) {}
+    fn on_event_object(&mut self, _host: unity_engine::GameObject, _name: &str, _value: unity_engine::GameObject) {}
+}
+
+/// Subscribes the current `RilsBehaviour` (or all `RilsEventReceiver` behaviours on `host`)
+/// to global events named `name`. Subscriptions are automatically cleaned up on `on_disable`
+/// and `on_destroy`.
+pub fn subscribe(host: unity_engine::GameObject, name: &str) {
+    unity_interop::event_subscribe(host, name);
+}
+
+/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from `name`.
+pub fn unsubscribe(host: unity_engine::GameObject, name: &str) {
+    unity_interop::event_unsubscribe(host, name);
+}
+
+/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from all global events.
+pub fn unsubscribe_all(host: unity_engine::GameObject) {
+    unity_interop::event_unsubscribe_all(host);
+}
+
+/// Broadcasts a payload-less global event to all Rils and C# subscribers of `name`.
+pub fn emit(name: &str) {
+    unity_interop::event_emit(name);
+}
+
+/// Broadcasts a global event with an `i32` payload.
+pub fn emit_i32(name: &str, value: i32) {
+    unity_interop::event_emit_i32(name, value);
+}
+
+/// Broadcasts a global event with an `f32` payload.
+pub fn emit_f32(name: &str, value: f32) {
+    unity_interop::event_emit_f32(name, value);
+}
+
+/// Broadcasts a global event with a `bool` payload.
+pub fn emit_bool(name: &str, value: bool) {
+    unity_interop::event_emit_bool(name, value);
+}
+
+/// Broadcasts a global event with a `&str` payload.
+pub fn emit_str(name: &str, value: &str) {
+    unity_interop::event_emit_str(name, value);
+}
+
+/// Broadcasts a global event with a `Vector3` payload.
+pub fn emit_vec3(name: &str, value: unity_engine::Vector3) {
+    unity_interop::event_emit_vec3(name, value);
+}
+
+/// Broadcasts a global event with a `GameObject` payload.
+pub fn emit_object(name: &str, value: unity_engine::GameObject) {
+    unity_interop::event_emit_object(name, value);
+}
+
+/// Sends a targeted message directly to all active `RilsEventReceiver` behaviours on `target`.
+pub fn send(target: unity_engine::GameObject, name: &str) {
+    unity_interop::event_send(target, name);
+}
+
+/// Sends a targeted message with an `i32` payload to `target`.
+pub fn send_i32(target: unity_engine::GameObject, name: &str, value: i32) {
+    unity_interop::event_send_i32(target, name, value);
+}
+
+/// Sends a targeted message with an `f32` payload to `target`.
+pub fn send_f32(target: unity_engine::GameObject, name: &str, value: f32) {
+    unity_interop::event_send_f32(target, name, value);
+}
+
+/// Sends a targeted message with a `bool` payload to `target`.
+pub fn send_bool(target: unity_engine::GameObject, name: &str, value: bool) {
+    unity_interop::event_send_bool(target, name, value);
+}
+
+/// Sends a targeted message with a `&str` payload to `target`.
+pub fn send_str(target: unity_engine::GameObject, name: &str, value: &str) {
+    unity_interop::event_send_str(target, name, value);
+}
+
+/// Sends a targeted message with a `Vector3` payload to `target`.
+pub fn send_vec3(target: unity_engine::GameObject, name: &str, value: unity_engine::Vector3) {
+    unity_interop::event_send_vec3(target, name, value);
+}
+
+/// Sends a targeted message with a `GameObject` payload to `target`.
+pub fn send_object(target: unity_engine::GameObject, name: &str, value: unity_engine::GameObject) {
+    unity_interop::event_send_object(target, name, value);
+}

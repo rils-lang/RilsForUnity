@@ -1,2 +1,4 @@
 pub mod behaviour;
-pub use behaviour::{RilsBehaviour, RilsPhysicsBehaviour};
+pub mod events;
+pub use behaviour::{BehaviourRef, RilsBehaviour, RilsPhysicsBehaviour};
+pub use events::RilsEventReceiver;

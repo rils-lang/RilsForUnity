@@ -473,6 +473,12 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_compile_file_cached")]
     internal static extern int ModuleCompileFileCached(ulong @runtime, NativeSlice @path, NativeSlice @cache_dir, out ulong @out_module);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_compile_dynamic_crate")]
+    internal static extern int ModuleCompileDynamicCrate(ulong @runtime, NativeSlice @path, out ulong @out_module);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_compile_dynamic_crate_cached")]
+    internal static extern int ModuleCompileDynamicCrateCached(ulong @runtime, NativeSlice @path, NativeSlice @cache_dir, out ulong @out_module);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_load_bytecode")]
     internal static extern int ModuleLoadBytecode(ulong @runtime, NativeSlice @bytecode, out ulong @out_module);
 
@@ -523,6 +529,12 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_create")]
     internal static extern int InstanceCreate(ulong @runtime, ulong @module, out ulong @out_instance);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_create_session")]
+    internal static extern int InstanceCreateSession(ulong @runtime, out ulong @out_instance);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_load_module")]
+    internal static extern int InstanceLoadModule(ulong @runtime, ulong @instance, ulong @module, out uint @out_loaded);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_destroy")]
     internal static extern int InstanceDestroy(ulong @runtime, ulong @instance);
@@ -592,6 +604,12 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_host_usage_json")]
     internal static extern int ModuleWriteHostUsageJson(ulong @module, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_linkage_json_size")]
+    internal static extern int ModuleLinkageJsonSize(ulong @module, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_module_write_linkage_json")]
+    internal static extern int ModuleWriteLinkageJson(ulong @module, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_string_create")]
     internal static extern int StringCreate(NativeSlice @utf8, out ulong @out_string);

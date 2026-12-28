@@ -120,10 +120,130 @@ namespace Rils.CSharp
         }
     }
 
+    /// Dynamic linkage metadata reported by a compiled library crate `.rilsbc`.
+    public sealed class RilsModuleLinkageInfo
+    {
+        public static readonly RilsModuleLinkageInfo Empty =
+            new RilsModuleLinkageInfo(string.Empty, Array.Empty<string>(), 0, 0, 0);
+
+        public string CrateName { get; }
+        public IReadOnlyList<string> Dependencies { get; }
+        public int ExternalFunctions { get; }
+        public int ExternalStatics { get; }
+        public int ExternalTypes { get; }
+        public bool IsDynamic => !string.IsNullOrEmpty(CrateName);
+
+        public RilsModuleLinkageInfo(
+            string crateName,
+            IReadOnlyList<string> dependencies,
+            int externalFunctions,
+            int externalStatics,
+            int externalTypes)
+        {
+            CrateName = crateName ?? string.Empty;
+            Dependencies = dependencies ?? Array.Empty<string>();
+            ExternalFunctions = externalFunctions;
+            ExternalStatics = externalStatics;
+            ExternalTypes = externalTypes;
+        }
+
+        public static RilsModuleLinkageInfo Parse(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json) || json.Trim() == "{}")
+            {
+                return Empty;
+            }
+            string crateName = ExtractJsonString(json!, "crate_name");
+            if (string.IsNullOrEmpty(crateName))
+            {
+                return Empty;
+            }
+            List<string> deps = ExtractJsonStringArray(json!, "dependencies");
+            int extFns = ExtractJsonInt(json!, "external_functions");
+            int extStatics = ExtractJsonInt(json!, "external_statics");
+            int extTypes = ExtractJsonInt(json!, "external_types");
+            return new RilsModuleLinkageInfo(crateName, deps, extFns, extStatics, extTypes);
+        }
+
+        private static string ExtractJsonString(string json, string key)
+        {
+            string pattern = "\"" + key + "\":\"";
+            int start = json.IndexOf(pattern, StringComparison.Ordinal);
+            if (start < 0) return string.Empty;
+            int idx = start + pattern.Length;
+            return ReadQuotedString(json, ref idx);
+        }
+
+        private static List<string> ExtractJsonStringArray(string json, string key)
+        {
+            var list = new List<string>();
+            string pattern = "\"" + key + "\":[";
+            int start = json.IndexOf(pattern, StringComparison.Ordinal);
+            if (start < 0) return list;
+            int idx = start + pattern.Length;
+            while (idx < json.Length)
+            {
+                while (idx < json.Length && (json[idx] == ' ' || json[idx] == ',' || json[idx] == '\t' || json[idx] == '\r' || json[idx] == '\n'))
+                {
+                    idx++;
+                }
+                if (idx >= json.Length || json[idx] == ']') break;
+                if (json[idx] != '"') break;
+                idx++;
+                list.Add(ReadQuotedString(json, ref idx));
+            }
+            return list;
+        }
+
+        private static int ExtractJsonInt(string json, string key)
+        {
+            string pattern = "\"" + key + "\":";
+            int start = json.IndexOf(pattern, StringComparison.Ordinal);
+            if (start < 0) return 0;
+            int idx = start + pattern.Length;
+            int value = 0;
+            while (idx < json.Length && json[idx] >= '0' && json[idx] <= '9')
+            {
+                value = value * 10 + (json[idx] - '0');
+                idx++;
+            }
+            return value;
+        }
+
+        private static string ReadQuotedString(string json, ref int idx)
+        {
+            var sb = new StringBuilder();
+            while (idx < json.Length)
+            {
+                char c = json[idx++];
+                if (c == '"') break;
+                if (c == '\\' && idx < json.Length)
+                {
+                    char esc = json[idx++];
+                    switch (esc)
+                    {
+                        case '"': sb.Append('"'); break;
+                        case '\\': sb.Append('\\'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 't': sb.Append('\t'); break;
+                        default: sb.Append(esc); break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+    }
+
     public sealed class RilsRuntime : IDisposable
     {
         private readonly int _ownerThreadId;
         private readonly List<RilsModule> _modules = new List<RilsModule>();
+        private readonly List<RilsInstance> _sessions = new List<RilsInstance>();
         private NativeOutputCallback? _nativeOutputCallback;
         private Action<string, bool>? _outputHandler;
         private NativeOutputCallback? _nativeErrorOutputCallback;
@@ -429,6 +549,63 @@ namespace Rils.CSharp
             }
         }
 
+        /// Compiles a Rils crate (`rils.toml`, crate directory, or `lib.rils`) into a dynamically
+        /// linkable library `.rilsbc` module suitable for `RilsInstance.LoadModule`.
+        public unsafe RilsModule CompileDynamicCrate(string path)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            EnsureUsable();
+
+            string fullPath = Path.GetFullPath(path);
+            byte[] pathBytes = Encoding.UTF8.GetBytes(fullPath);
+            fixed (byte* pathPointer = pathBytes)
+            {
+                NativeInterop.Check(NativeMethods.ModuleCompileDynamicCrate(
+                    _handle,
+                    NativeInterop.Slice(pathPointer, pathBytes.Length),
+                    out ulong module));
+                var result = new RilsModule(this, module);
+                _modules.Add(result);
+                return result;
+            }
+        }
+
+        /// Incrementally compiles a Rils crate into a dynamically linkable library `.rilsbc` module.
+        public unsafe RilsModule CompileDynamicCrateCached(string path, string? cacheDir = null)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            EnsureUsable();
+
+            string fullPath = Path.GetFullPath(path);
+            byte[] pathBytes = Encoding.UTF8.GetBytes(fullPath);
+            byte[] cacheBytes = string.IsNullOrEmpty(cacheDir)
+                ? Array.Empty<byte>()
+                : Encoding.UTF8.GetBytes(Path.GetFullPath(cacheDir));
+            fixed (byte* pathPointer = pathBytes)
+            fixed (byte* cachePointer = cacheBytes)
+            {
+                NativeInterop.Check(NativeMethods.ModuleCompileDynamicCrateCached(
+                    _handle,
+                    NativeInterop.Slice(pathPointer, pathBytes.Length),
+                    NativeInterop.Slice(cachePointer, cacheBytes.Length),
+                    out ulong module));
+                var result = new RilsModule(this, module);
+                _modules.Add(result);
+                return result;
+            }
+        }
+
+        /// Creates a single-VM multi-module session instance capable of dynamically loading
+        /// library crate modules via `RilsInstance.LoadModule`.
+        public RilsInstance CreateSession()
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.InstanceCreateSession(_handle, out ulong instance));
+            var result = new RilsInstance(this, instance);
+            _sessions.Add(result);
+            return result;
+        }
+
         public unsafe RilsModule LoadBytecode(byte[] bytecode)
         {
             if (bytecode == null) throw new ArgumentNullException(nameof(bytecode));
@@ -472,6 +649,10 @@ namespace Rils.CSharp
                 return;
             }
             EnsureOwnerThread();
+            foreach (RilsInstance session in _sessions.ToArray())
+            {
+                session.Dispose();
+            }
             foreach (RilsModule module in _modules.ToArray())
             {
                 module.Dispose();
@@ -508,6 +689,8 @@ namespace Rils.CSharp
         }
 
         internal void Unregister(RilsModule module) => _modules.Remove(module);
+
+        internal void UnregisterSession(RilsInstance session) => _sessions.Remove(session);
 
         private void EnsureOwnerThread()
         {
@@ -830,6 +1013,28 @@ namespace Rils.CSharp
             }
         }
 
+        /// Exports dynamic linkage metadata JSON (`{}` for non-dynamic modules).
+        public unsafe string ExportLinkageJson()
+        {
+            EnsureUsable();
+            NativeInterop.Check(NativeMethods.ModuleLinkageJsonSize(_handle, out UIntPtr nativeSize));
+            int byteLen = checked((int)nativeSize.ToUInt64());
+            if (byteLen == 0) return "{}";
+            var buffer = new byte[byteLen];
+            fixed (byte* bufferPtr = buffer)
+            {
+                NativeInterop.Check(NativeMethods.ModuleWriteLinkageJson(
+                    _handle,
+                    bufferPtr,
+                    new UIntPtr(checked((uint)buffer.Length)),
+                    out UIntPtr written));
+                return Encoding.UTF8.GetString(buffer, 0, checked((int)written.ToUInt64()));
+            }
+        }
+
+        /// Returns parsed dynamic linkage metadata for this module (`IsDynamic == false` for standalone scripts).
+        public RilsModuleLinkageInfo GetLinkageInfo() => RilsModuleLinkageInfo.Parse(ExportLinkageJson());
+
         public void Dispose()
         {
             if (_handle == 0)
@@ -867,17 +1072,43 @@ namespace Rils.CSharp
 
     public sealed class RilsInstance : IDisposable
     {
-        private readonly RilsModule _module;
+        private readonly RilsRuntime _runtime;
+        private readonly RilsModule? _module;
         private readonly List<RilsScriptValue> _scriptValues = new List<RilsScriptValue>();
         private ulong _handle;
 
         internal RilsInstance(RilsModule module, ulong handle)
         {
+            _runtime = module.Runtime;
             _module = module;
             _handle = handle;
         }
 
+        internal RilsInstance(RilsRuntime runtime, ulong handle)
+        {
+            _runtime = runtime;
+            _module = null;
+            _handle = handle;
+        }
+
         public bool IsDisposed => _handle == 0;
+
+        public bool IsSession => _module == null;
+
+        /// Dynamically links a compiled library crate `module` into this multi-module session VM.
+        /// Returns `true` if newly loaded, or `false` if the crate was already loaded.
+        public bool LoadModule(RilsModule module)
+        {
+            if (module == null) throw new ArgumentNullException(nameof(module));
+            EnsureUsable();
+            module.EnsureUsable();
+            NativeInterop.Check(NativeMethods.InstanceLoadModule(
+                _runtime.Handle,
+                _handle,
+                module.Handle,
+                out uint loaded));
+            return loaded != 0;
+        }
 
         public unsafe RilsScriptValue CreateDefaultValue(string targetType)
         {
@@ -887,7 +1118,7 @@ namespace Rils.CSharp
             fixed (byte* targetPointer = targetBytes)
             {
                 NativeInterop.Check(NativeMethods.ScriptValueCreateDefault(
-                    _module.Runtime.Handle,
+                    _runtime.Handle,
                     _handle,
                     NativeInterop.Slice(targetPointer, targetBytes.Length),
                     out ulong value));
@@ -943,7 +1174,7 @@ namespace Rils.CSharp
                 fixed (NativeHostParameter* typePointer = nativeTypes)
                 {
                     NativeInterop.Check(NativeMethods.TraitMethodResolve(
-                        _module.Runtime.Handle,
+                        _runtime.Handle,
                         _handle,
                         NativeInterop.Slice(targetPointer, targetBytes.Length),
                         NativeInterop.Slice(traitPointer, traitBytes.Length),
@@ -1010,7 +1241,7 @@ namespace Rils.CSharp
                 fixed (NativeHostParameter* typePointer = nativeTypes)
                 {
                     int status = NativeMethods.TraitMethodResolve(
-                        _module.Runtime.Handle,
+                        _runtime.Handle,
                         _handle,
                         NativeInterop.Slice(targetPointer, targetBytes.Length),
                         NativeInterop.Slice(traitPointer, traitBytes.Length),
@@ -1044,7 +1275,7 @@ namespace Rils.CSharp
                 return true;
             }
             NativeInterop.Check(NativeMethods.TraitMethodIsNoop(
-                _module.Runtime.Handle,
+                _runtime.Handle,
                 _handle,
                 method.Handle,
                 out uint isNoop));
@@ -1077,7 +1308,7 @@ namespace Rils.CSharp
             fixed (byte* targetPointer = targetBytes)
             {
                 NativeInterop.Check(NativeMethods.ScriptValueCreateWithFields(
-                    _module.Runtime.Handle,
+                    _runtime.Handle,
                     _handle,
                     NativeInterop.Slice(targetPointer, targetBytes.Length),
                     count == 0 ? null : nativeOverrides,
@@ -1132,7 +1363,7 @@ namespace Rils.CSharp
                 fixed (NativeFieldPathOverride* overridePointer = nativeOverrides)
                 {
                     NativeInterop.Check(NativeMethods.ScriptValueCreateWithPathOverrides(
-                        _module.Runtime.Handle,
+                        _runtime.Handle,
                         _handle,
                         NativeInterop.Slice(targetPointer, targetBytes.Length),
                         count == 0 ? null : overridePointer,
@@ -1169,7 +1400,7 @@ namespace Rils.CSharp
             fixed (NativeValue* argumentPointer = nativeArguments)
             {
                 NativeInterop.Check(NativeMethods.InstanceCall(
-                    _module.Runtime.Handle,
+                    _runtime.Handle,
                     _handle,
                     NativeInterop.Slice(namePointer, nameBytes.Length),
                     argumentPointer,
@@ -1183,7 +1414,7 @@ namespace Rils.CSharp
         {
             EnsureUsable();
             NativeInterop.Check(NativeMethods.InstanceExecute(
-                _module.Runtime.Handle,
+                _runtime.Handle,
                 _handle,
                 out NativeValue result));
             return RilsValue.FromNative(result);
@@ -1217,7 +1448,7 @@ namespace Rils.CSharp
             fixed (RilsBatchCallItem2* basePtr = items)
             {
                 int status = NativeMethods.InstanceCallMethodBatch2(
-                    _module.Runtime.Handle,
+                    _runtime.Handle,
                     _handle,
                     (NativeBatchCallItem2*)(basePtr + startIndex),
                     new UIntPtr(checked((uint)count)),
@@ -1240,17 +1471,21 @@ namespace Rils.CSharp
             {
                 return;
             }
-            _module.EnsureUsable();
+            if (_module != null) _module.EnsureUsable();
+            else _runtime.EnsureUsable();
             foreach (RilsScriptValue value in _scriptValues.ToArray())
             {
                 value.Dispose();
             }
-            NativeInterop.Check(NativeMethods.InstanceDestroy(_module.Runtime.Handle, _handle));
+            NativeInterop.Check(NativeMethods.InstanceDestroy(_runtime.Handle, _handle));
             _handle = 0;
-            _module.Unregister(this);
+            if (_module != null) _module.Unregister(this);
+            else _runtime.UnregisterSession(this);
         }
 
-        internal RilsModule Module => _module;
+        internal RilsRuntime Runtime => _runtime;
+
+        internal RilsModule? Module => _module;
 
         internal ulong Handle
         {
@@ -1259,7 +1494,8 @@ namespace Rils.CSharp
 
         internal void EnsureUsable()
         {
-            _module.EnsureUsable();
+            if (_module != null) _module.EnsureUsable();
+            else _runtime.EnsureUsable();
             if (_handle == 0)
             {
                 throw new ObjectDisposedException(nameof(RilsInstance));
@@ -1286,6 +1522,8 @@ namespace Rils.CSharp
         internal RilsInstance? Instance => _instance;
 
         internal ulong Handle => _handle;
+
+        public ulong RawHandle => _handle;
     }
 
     /// Blittable 40-byte entry for `RilsInstance.TryCallMethodBatch2` matching native `RilsBatchCallItem2`.
@@ -1399,12 +1637,14 @@ namespace Rils.CSharp
 
         internal ulong Handle => _handle;
 
+        public ulong RawHandle => _handle;
+
         /// Reads field `fieldIndex` from this persistent struct value (`isOptionNone` is true for `Option::None`).
         public RilsValue GetField(uint fieldIndex, out bool isOptionNone)
         {
             EnsureUsable();
             NativeInterop.Check(NativeMethods.ScriptValueGetField(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 fieldIndex,
@@ -1419,7 +1659,7 @@ namespace Rils.CSharp
         {
             EnsureUsable();
             NativeInterop.Check(NativeMethods.ScriptValueSetField(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 fieldIndex,
@@ -1438,7 +1678,7 @@ namespace Rils.CSharp
             fixed (RilsPathSegment* segPtr = segments)
             {
                 NativeInterop.Check(NativeMethods.ScriptValueGetPath(
-                    _instance.Module.Runtime.Handle,
+                    _instance.Runtime.Handle,
                     _instance.Handle,
                     _handle,
                     segments.Length == 0 ? null : segPtr,
@@ -1466,7 +1706,7 @@ namespace Rils.CSharp
             fixed (RilsPathSegment* segPtr = segments)
             {
                 NativeInterop.Check(NativeMethods.ScriptValueSetPath(
-                    _instance.Module.Runtime.Handle,
+                    _instance.Runtime.Handle,
                     _instance.Handle,
                     _handle,
                     segments.Length == 0 ? null : segPtr,
@@ -1485,7 +1725,7 @@ namespace Rils.CSharp
         {
             EnsureUsableForMethod(method);
             NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 method.Handle,
@@ -1501,7 +1741,7 @@ namespace Rils.CSharp
             EnsureUsableForMethod(method);
             NativeValue nativeArg0 = arg0.ToNative();
             NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 method.Handle,
@@ -1519,12 +1759,31 @@ namespace Rils.CSharp
             nativeArgs[0] = arg0.ToNative();
             nativeArgs[1] = arg1.ToNative();
             NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 method.Handle,
                 nativeArgs,
                 new UIntPtr(2),
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved trait method with 3 arguments (stack-allocated).
+        public unsafe RilsValue CallMethod(RilsTraitMethodHandle method, RilsValue arg0, RilsValue arg1, RilsValue arg2)
+        {
+            EnsureUsableForMethod(method);
+            NativeValue* nativeArgs = stackalloc NativeValue[3];
+            nativeArgs[0] = arg0.ToNative();
+            nativeArgs[1] = arg1.ToNative();
+            nativeArgs[2] = arg2.ToNative();
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
+                _instance.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                nativeArgs,
+                new UIntPtr(3),
                 out NativeValue result));
             return RilsValue.FromNative(result);
         }
@@ -1540,7 +1799,7 @@ namespace Rils.CSharp
                 nativeArgs[index] = arguments[index].ToNative();
             }
             NativeInterop.Check(NativeMethods.ScriptValueCallMethod(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _instance.Handle,
                 _handle,
                 method.Handle,
@@ -1618,7 +1877,7 @@ namespace Rils.CSharp
                 fixed (NativeHostParameter* typePointer = nativeTypes)
                 {
                     NativeInterop.Check(NativeMethods.ScriptValueCallTrait(
-                        _instance.Module.Runtime.Handle,
+                        _instance.Runtime.Handle,
                         _instance.Handle,
                         _handle,
                         NativeInterop.Slice(traitPointer, traitBytes.Length),
@@ -1647,7 +1906,7 @@ namespace Rils.CSharp
             }
             _instance.EnsureUsable();
             NativeInterop.Check(NativeMethods.ScriptValueDestroy(
-                _instance.Module.Runtime.Handle,
+                _instance.Runtime.Handle,
                 _handle));
             _handle = 0;
             _instance.Unregister(this);

@@ -87,6 +87,7 @@ namespace Rils.Unity.Editor
         static RilsCrateBuildPipeline()
         {
             RilsUnityRuntime.ResolveEditorBytecode = ResolveEditorBytecode;
+            RilsUnityRuntime.ResolveEditorBytecodeByArtifactKey = ResolveEditorBytecodeByArtifactKey;
             RilsUnityRuntime.ResolveEditorHostManifest = ResolveEditorHostManifest;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
@@ -113,10 +114,13 @@ namespace Rils.Unity.Editor
             string? outputRoot = null)
         {
             if (project == null) throw new ArgumentNullException(nameof(project));
-            if (!project.HasEntries || string.IsNullOrWhiteSpace(project.EntrySourcePath))
+            string artifactKey = !string.IsNullOrWhiteSpace(project.ArtifactKey)
+                ? project.ArtifactKey
+                : RilsBehaviourSourceScanner.ComputeCrateArtifactKey(project.ProjectName);
+            if (string.IsNullOrWhiteSpace(project.EntrySourcePath))
             {
                 return new RilsCrateBuildRecord(
-                    project.ArtifactKey,
+                    artifactKey,
                     succeeded: true,
                     bytecodeLength: 0,
                     elapsedMilliseconds: 0,
@@ -128,10 +132,11 @@ namespace Rils.Unity.Editor
             return BuildSourceArtifact(
                 project.EntrySourcePath,
                 project.ManifestAssetPath,
-                project.ArtifactKey,
+                artifactKey,
                 pruneMode,
                 outputRoot ?? EditorBuildOutputRoot,
-                useFingerprintCache: outputRoot == null);
+                useFingerprintCache: outputRoot == null,
+                isDynamicCrate: true);
         }
 
         internal static RilsCrateBuildRecord BuildStandaloneScript(
@@ -158,7 +163,8 @@ namespace Rils.Unity.Editor
                 script.ArtifactKey,
                 pruneMode,
                 outputRoot ?? EditorBuildOutputRoot,
-                useFingerprintCache: outputRoot == null);
+                useFingerprintCache: outputRoot == null,
+                isDynamicCrate: false);
         }
 
         private readonly struct PendingCompileJob
@@ -171,6 +177,7 @@ namespace Rils.Unity.Editor
             internal readonly string? Fingerprint;
             internal readonly bool UseFingerprintCache;
             internal readonly RilsBytecodePruneSetting PruneMode;
+            internal readonly bool IsDynamicCrate;
 
             internal PendingCompileJob(
                 string entryAssetPath,
@@ -180,7 +187,8 @@ namespace Rils.Unity.Editor
                 string fingerprintPath,
                 string? fingerprint,
                 bool useFingerprintCache,
-                RilsBytecodePruneSetting pruneMode)
+                RilsBytecodePruneSetting pruneMode,
+                bool isDynamicCrate)
             {
                 EntryAssetPath = entryAssetPath;
                 EntryFullPath = entryFullPath;
@@ -190,6 +198,7 @@ namespace Rils.Unity.Editor
                 Fingerprint = fingerprint;
                 UseFingerprintCache = useFingerprintCache;
                 PruneMode = pruneMode;
+                IsDynamicCrate = isDynamicCrate;
             }
         }
 
@@ -219,9 +228,9 @@ namespace Rils.Unity.Editor
             var dirtyJobs = new List<PendingCompileJob>();
             var collectedUsageReports = new List<RilsHostUsageReport>();
 
-            void QueueOrHit(string entryAssetPath, string? manifestAssetPath, string artifactKey)
+            void QueueOrHit(string entryAssetPath, string? manifestAssetPath, string artifactKey, bool isDynamicCrate)
             {
-                string entryFullPath = Path.GetFullPath(Path.Combine(projectRoot, entryAssetPath));
+                string entryFullPath = ResolveAssetPathToFullPath(projectRoot, entryAssetPath);
                 string outputPath = Path.Combine(targetRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
                 string fingerprintPath = outputPath + ".fp";
                 string usageSidecarPath = RilsHostUsageStore.GetSidecarPath(outputPath);
@@ -236,6 +245,7 @@ namespace Rils.Unity.Editor
                         manifestAssetPath,
                         pruneMode,
                         genericPolicy,
+                        isDynamicCrate,
                         manifestSignature);
                     if (File.Exists(outputPath)
                         && File.Exists(fingerprintPath)
@@ -272,31 +282,32 @@ namespace Rils.Unity.Editor
                     fingerprintPath,
                     fingerprint,
                     useFingerprintCache,
-                    pruneMode));
+                    pruneMode,
+                    isDynamicCrate));
             }
 
             foreach (RilsProjectAsset project in RilsProjectAssetDrawer.FindAllCrateAssets())
             {
-                if (!project.HasEntries)
-                {
-                    pureLibraries++;
-                    continue;
-                }
+                string artifactKey = !string.IsNullOrWhiteSpace(project.ArtifactKey)
+                    ? project.ArtifactKey
+                    : RilsBehaviourSourceScanner.ComputeCrateArtifactKey(project.ProjectName);
 
-                if (artifactOwners.TryGetValue(project.ArtifactKey, out string? existingOwner))
+                if (artifactOwners.TryGetValue(artifactKey, out string? existingOwner))
                 {
                     Debug.LogError(
-                        $"[RilsBuild] Duplicate entry crate artifact key '{project.ArtifactKey}' between " +
+                        $"[RilsBuild] Duplicate crate artifact key '{artifactKey}' between " +
                         $"'{existingOwner}' and '{project.ManifestAssetPath}'. Rename one crate in its rils.toml.");
                     failed++;
                     continue;
                 }
-                artifactOwners[project.ArtifactKey] = project.ManifestAssetPath;
+                artifactOwners[artifactKey] = project.ManifestAssetPath;
 
-                entryCrates++;
+                if (project.HasEntries) entryCrates++;
+                else pureLibraries++;
+
                 if (!string.IsNullOrWhiteSpace(project.EntrySourcePath))
                 {
-                    QueueOrHit(project.EntrySourcePath, project.ManifestAssetPath, project.ArtifactKey);
+                    QueueOrHit(project.EntrySourcePath, project.ManifestAssetPath, artifactKey, isDynamicCrate: true);
                 }
             }
 
@@ -305,7 +316,7 @@ namespace Rils.Unity.Editor
                 standaloneScripts++;
                 if (!string.IsNullOrWhiteSpace(script.SourceName))
                 {
-                    QueueOrHit(script.SourceName, manifestAssetPath: null, script.ArtifactKey);
+                    QueueOrHit(script.SourceName, manifestAssetPath: null, script.ArtifactKey, isDynamicCrate: false);
                 }
             }
 
@@ -319,7 +330,8 @@ namespace Rils.Unity.Editor
                         dirtyJobs[i].ArtifactKey,
                         dirtyJobs[i].PruneMode,
                         stripSymbols,
-                        genericPolicy);
+                        genericPolicy,
+                        dirtyJobs[i].IsDynamicCrate);
                 }
 
                 RilsBatchCompileResult[] results = RilsEditorCompilerSession.CompileBatch(requests);
@@ -381,8 +393,8 @@ namespace Rils.Unity.Editor
             if (logSummary)
             {
                 Debug.Log(
-                    $"[RilsBuild] Built {entryCrates} entry crate(s) + {standaloneScripts} standalone script(s) " +
-                    $"({cacheHits} cache hit(s), skipped {pureLibraries} pure library crate(s)) in {summary.ElapsedMilliseconds} ms | " +
+                    $"[RilsBuild] Built {entryCrates} behaviour crate(s) + {pureLibraries} library crate(s) + {standaloneScripts} standalone script(s) " +
+                    $"({cacheHits} cache hit(s)) in {summary.ElapsedMilliseconds} ms | " +
                     $"Total={totalBytes:N0} B (prune={pruneMode}) | Failed={failed}");
             }
 
@@ -409,19 +421,30 @@ namespace Rils.Unity.Editor
             Debug.Log("[RilsBuild] Cleared Library/RilsBuild/, .rils/cache/, and in-memory incremental compiler session.");
         }
 
+        private static string ResolveAssetPathToFullPath(string projectRoot, string assetPath)
+        {
+            string resolved = RilsProjectManifest.ResolveAssetFullPath(assetPath);
+            if (!string.IsNullOrEmpty(resolved))
+            {
+                return resolved;
+            }
+            return Path.GetFullPath(Path.Combine(projectRoot, assetPath));
+        }
+
         private static RilsCrateBuildRecord BuildSourceArtifact(
             string entryAssetPath,
             string? manifestAssetPath,
             string artifactKey,
             RilsBytecodePruneSetting pruneMode,
             string targetRoot,
-            bool useFingerprintCache)
+            bool useFingerprintCache,
+            bool isDynamicCrate)
         {
             var stopwatch = Stopwatch.StartNew();
             try
             {
                 string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                string entryFullPath = Path.GetFullPath(Path.Combine(projectRoot, entryAssetPath));
+                string entryFullPath = ResolveAssetPathToFullPath(projectRoot, entryAssetPath);
                 string outputPath = Path.Combine(targetRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
                 string fingerprintPath = outputPath + ".fp";
                 string usageSidecarPath = RilsHostUsageStore.GetSidecarPath(outputPath);
@@ -434,7 +457,8 @@ namespace Rils.Unity.Editor
                         entryFullPath,
                         manifestAssetPath,
                         pruneMode,
-                        RilsGenericPolicy.PreferTypeErased);
+                        RilsGenericPolicy.PreferTypeErased,
+                        isDynamicCrate);
 
                     // Fast short-circuit: when all transitive crate inputs + host manifests + prune mode
                     // match the last build and the output `.rilsbc` + `.usage.json` exist on disk, skip
@@ -465,7 +489,8 @@ namespace Rils.Unity.Editor
                     out byte[] bytecode,
                     out _,
                     out string hostUsageJson,
-                    shardKey: artifactKey);
+                    shardKey: artifactKey,
+                    isDynamicCrate: isDynamicCrate);
 
                 bool written = WriteIfChanged(outputPath, bytecode);
                 if (useFingerprintCache)
@@ -512,12 +537,13 @@ namespace Rils.Unity.Editor
             string? manifestAssetPath,
             RilsBytecodePruneSetting pruneMode,
             RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
+            bool isDynamicCrate = false,
             string? precomputedManifestSignature = null)
         {
             var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(manifestAssetPath))
             {
-                string manifestFullPath = Path.GetFullPath(Path.Combine(projectRoot, manifestAssetPath!));
+                string manifestFullPath = ResolveAssetPathToFullPath(projectRoot, manifestAssetPath!);
                 var visitedCrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 CollectCrateInputFiles(manifestFullPath, visitedCrates, files);
             }
@@ -540,7 +566,8 @@ namespace Rils.Unity.Editor
             }
 
             var sb = new StringBuilder(files.Count * 64 + 128);
-            sb.Append("v2|prune=").Append((int)pruneMode)
+            sb.Append("v3|dyn=").Append(isDynamicCrate ? '1' : '0')
+                .Append("|prune=").Append((int)pruneMode)
                 .Append("|gp=").Append((int)genericPolicy).Append('|');
             sb.Append(precomputedManifestSignature ?? RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
             foreach (string file in files)
@@ -615,12 +642,21 @@ namespace Rils.Unity.Editor
 
         private static byte[]? ResolveEditorBytecode(RilsEntryAsset entry)
         {
-            if (entry == null || string.IsNullOrWhiteSpace(entry.ArtifactKey))
+            if (entry == null)
+            {
+                return null;
+            }
+            string artifactKey = !string.IsNullOrWhiteSpace(entry.ArtifactKey)
+                ? entry.ArtifactKey
+                : entry.IsProjectBacked && entry.Project != null
+                    ? RilsBehaviourSourceScanner.ComputeCrateArtifactKey(entry.Project.ProjectName)
+                    : string.Empty;
+            if (string.IsNullOrWhiteSpace(artifactKey))
             {
                 return null;
             }
 
-            string artifactPath = GetEditorArtifactFullPath(entry.ArtifactKey);
+            string artifactPath = GetEditorArtifactFullPath(artifactKey);
             if (EditorApplication.isPlayingOrWillChangePlaymode
                 && RilsProjectSettings.instance.BuildOnPlayMode
                 && File.Exists(artifactPath))
@@ -635,7 +671,42 @@ namespace Rils.Unity.Editor
             if (!record.Succeeded)
             {
                 throw new InvalidOperationException(
-                    $"Failed to compile Rils artifact '{entry.ArtifactKey}' ({entry.SourceName}): {record.ErrorMessage}");
+                    $"Failed to compile Rils artifact '{artifactKey}' ({entry.SourceName}): {record.ErrorMessage}");
+            }
+
+            return File.Exists(artifactPath) ? File.ReadAllBytes(artifactPath) : null;
+        }
+
+        private static byte[]? ResolveEditorBytecodeByArtifactKey(string artifactKey)
+        {
+            if (string.IsNullOrWhiteSpace(artifactKey))
+            {
+                return null;
+            }
+            string artifactPath = GetEditorArtifactFullPath(artifactKey);
+            if (EditorApplication.isPlayingOrWillChangePlaymode
+                && RilsProjectSettings.instance.BuildOnPlayMode
+                && File.Exists(artifactPath))
+            {
+                return File.ReadAllBytes(artifactPath);
+            }
+
+            RilsBytecodePruneSetting pruneMode = RilsProjectSettings.instance.EditorPruneMode;
+            foreach (RilsProjectAsset project in RilsProjectAssetDrawer.FindAllCrateAssets())
+            {
+                string key = !string.IsNullOrWhiteSpace(project.ArtifactKey)
+                    ? project.ArtifactKey
+                    : RilsBehaviourSourceScanner.ComputeCrateArtifactKey(project.ProjectName);
+                if (string.Equals(key, artifactKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    RilsCrateBuildRecord record = BuildProjectCrate(project, pruneMode);
+                    if (!record.Succeeded)
+                    {
+                        throw new InvalidOperationException(
+                            $"Failed to compile dependency crate '{project.ProjectName}' ('{artifactKey}'): {record.ErrorMessage}");
+                    }
+                    return File.Exists(artifactPath) ? File.ReadAllBytes(artifactPath) : null;
+                }
             }
 
             return File.Exists(artifactPath) ? File.ReadAllBytes(artifactPath) : null;

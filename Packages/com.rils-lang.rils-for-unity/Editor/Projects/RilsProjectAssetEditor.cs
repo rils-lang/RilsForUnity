@@ -303,20 +303,23 @@ namespace Rils.Unity.Editor
                 if (projectAsset != null)
                 {
                     string role = projectAsset.HasEntries
-                        ? "Entry Crate (emits incremental .rilsbc)"
+                        ? "Dynamic Library Crate (with RilsBehaviour entries)"
                         : !string.IsNullOrEmpty(projectAsset.EntrySourcePath)
-                            ? "Pure Library Crate (0 B runtime artifact)"
+                            ? "Dynamic Library Crate (shared lib module)"
                             : "Config-Only Manifest (standalone scripts)";
                     EditorGUILayout.LabelField("Crate Role", role);
                     EditorGUILayout.LabelField(
                         "Entry Source",
                         string.IsNullOrEmpty(projectAsset.EntrySourcePath) ? "(none)" : projectAsset.EntrySourcePath);
 
-                    if (projectAsset.HasEntries)
+                    if (!string.IsNullOrEmpty(projectAsset.EntrySourcePath))
                     {
-                        EditorGUILayout.LabelField("Artifact Key", projectAsset.ArtifactKey);
-                        string artifactPath = RilsCrateBuildPipeline.GetEditorArtifactFullPath(projectAsset.ArtifactKey);
-                        if (RilsCrateBuildPipeline.TryGetBuildRecord(projectAsset.ArtifactKey, out RilsCrateBuildRecord record))
+                        string artifactKey = !string.IsNullOrEmpty(projectAsset.ArtifactKey)
+                            ? projectAsset.ArtifactKey
+                            : RilsBehaviourSourceScanner.ComputeCrateArtifactKey(projectAsset.ProjectName);
+                        EditorGUILayout.LabelField("Artifact Key", artifactKey);
+                        string artifactPath = RilsCrateBuildPipeline.GetEditorArtifactFullPath(artifactKey);
+                        if (RilsCrateBuildPipeline.TryGetBuildRecord(artifactKey, out RilsCrateBuildRecord record))
                         {
                             string tag = record.CacheHit ? "cache hit" : "compiled";
                             string status = record.Succeeded

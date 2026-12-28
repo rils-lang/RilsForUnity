@@ -42,6 +42,16 @@ namespace Rils.Unity
 
         internal bool IsReleased => _destroyed || _state == null;
 
+        internal ulong StateHandle => HasLiveState && _state != null ? _state.RawHandle : 0UL;
+
+        internal RilsValue SelfValue => _selfValue;
+
+        internal RilsUnityRuntime.BehaviourMethodTable? Methods => _methods;
+
+        internal RilsUnityRuntime.LoadedProgram? Program => _program;
+
+        internal RilsScriptValue? State => _state;
+
         internal int GetTickSlot(int phase) => phase switch
         {
             0 => _updateSlot,
@@ -220,6 +230,49 @@ namespace Rils.Unity
             }
         }
 
+        /// Lazily constructs this behaviour's persistent VM state so cross-script lookups
+        /// (`behaviour::get::<T>(go)`) and targeted messages (`events::send`) succeed even if
+        /// invoked before Unity's `Awake()` has run on this component.
+        internal bool EnsureStateCreated()
+        {
+            if (HasLiveState) return true;
+            if (_destroyed || _entry == null || RilsUnityRuntime.IsShuttingDown) return false;
+
+            try
+            {
+                if (_runtime == null)
+                {
+                    _runtime = RilsUnityRuntime.GetOrCreate();
+                    _runtime.RegisterBehaviour(this);
+                }
+                if (_selfValue.Tag != RilsValueTag.HostHandle)
+                {
+                    _selfValue = RilsValue.From(_runtime.AcquireObjectHandle(gameObject));
+                }
+                if (_program == null)
+                {
+                    _program = _runtime.GetOrLoadProgram(_entry);
+                }
+                string runtimeTypeName = _entry.IsProjectBacked ? _entry.CanonicalTypeName : _entry.EntryId;
+                if (_methods == null)
+                {
+                    _methods = _program.GetOrResolveBehaviourMethods(runtimeTypeName);
+                }
+                if (_state == null)
+                {
+                    List<RilsFieldPathOverride> overrides = BuildInitialPathOverrides(_entry, _runtime);
+                    _state = _program.Instance.CreateValueWithPathOverrides(runtimeTypeName, overrides);
+                    _runtime.RegisterBehaviourHandle(_state.RawHandle, this);
+                }
+                return HasLiveState;
+            }
+            catch (Exception exception)
+            {
+                ReportLifecycleError("init", exception);
+                return false;
+            }
+        }
+
         private void Awake()
         {
             if (_entry == null)
@@ -227,41 +280,41 @@ namespace Rils.Unity
                 Debug.LogWarning("RilsBehaviour has no RilsEntryAsset assigned.", this);
                 return;
             }
-            if (RilsUnityRuntime.IsShuttingDown) return;
+            if (RilsUnityRuntime.IsShuttingDown || _destroyed) return;
 
             try
             {
-                _runtime = RilsUnityRuntime.GetOrCreate();
-                _runtime.RegisterBehaviour(this);
-                _selfValue = RilsValue.From(_runtime.AcquireObjectHandle(gameObject));
-                _program = _runtime.GetOrLoadProgram(_entry);
+                if (!EnsureStateCreated() || _runtime == null || _program == null || _methods == null || _state == null)
+                {
+                    return;
+                }
                 _program.ExecuteOrDefer(
                     _runtime.Output,
                     this,
-                    instance =>
+                    _ =>
                     {
-                        if (_destroyed || _runtime == null) return;
-                        List<RilsFieldPathOverride> overrides = BuildInitialPathOverrides(_entry, _runtime);
-                        _methods = _program.GetOrResolveBehaviourMethods(_entry.EntryId);
-                        _state = instance.CreateValueWithPathOverrides(_entry.EntryId, overrides);
+                        if (_destroyed || _runtime == null || _methods == null || _state == null || _awakeCompleted) return;
                         _awakeCompleted = true;
 
-                        if (_methods.Awake.IsValid)
+                        using (_runtime.PushActiveBehaviour(this))
                         {
-                            _state.CallMethod(_methods.Awake, _selfValue);
-                        }
-                        if (_methods.HasAnyPhysicsHook && !_destroyed)
-                        {
-                            AttachPhysicsRelay();
-                        }
-                        if (isActiveAndEnabled && !_destroyed && _methods.OnEnable.IsValid && !_enabledHookActive)
-                        {
-                            _enabledHookActive = true;
-                            _state.CallMethod(_methods.OnEnable, _selfValue);
-                        }
-                        if (_started && isActiveAndEnabled && !_destroyed)
-                        {
-                            RegisterActiveTickPhases();
+                            if (_methods.Awake.IsValid)
+                            {
+                                _state.CallMethod(_methods.Awake, _selfValue);
+                            }
+                            if (_methods.HasAnyPhysicsHook && !_destroyed)
+                            {
+                                AttachPhysicsRelay();
+                            }
+                            if (isActiveAndEnabled && !_destroyed && _methods.OnEnable.IsValid && !_enabledHookActive)
+                            {
+                                _enabledHookActive = true;
+                                _state.CallMethod(_methods.OnEnable, _selfValue);
+                            }
+                            if (_started && isActiveAndEnabled && !_destroyed)
+                            {
+                                RegisterActiveTickPhases();
+                            }
                         }
                     },
                     exception => ReportLifecycleError("awake", exception));
@@ -282,7 +335,7 @@ namespace Rils.Unity
             }
             if (_methods.Start.IsValid)
             {
-                _program.InvokeMethod1(_runtime.Output, this, _state, _methods.Start, _selfValue, "start");
+                _program.InvokeMethod1(_runtime.Output, _runtime, this, _state, _methods.Start, _selfValue, "start");
             }
             if (isActiveAndEnabled && !_destroyed)
             {
@@ -299,7 +352,7 @@ namespace Rils.Unity
             if (_methods.OnEnable.IsValid && !_enabledHookActive)
             {
                 _enabledHookActive = true;
-                _program.InvokeMethod1(_runtime.Output, this, _state, _methods.OnEnable, _selfValue, "on_enable");
+                _program.InvokeMethod1(_runtime.Output, _runtime, this, _state, _methods.OnEnable, _selfValue, "on_enable");
             }
             if (_started && !_destroyed)
             {
@@ -310,6 +363,7 @@ namespace Rils.Unity
         private void OnDisable()
         {
             _program?.UnregisterAllTickPhases(this);
+            _runtime?.EventBus.UnsubscribeBehaviour(this);
             if (_destroyed || !_awakeCompleted || _state == null || _methods == null || _program == null || _runtime == null)
             {
                 _enabledHookActive = false;
@@ -320,7 +374,7 @@ namespace Rils.Unity
                 _enabledHookActive = false;
                 if (_methods.OnDisable.IsValid)
                 {
-                    _program.InvokeMethod1(_runtime.Output, this, _state, _methods.OnDisable, _selfValue, "on_disable");
+                    _program.InvokeMethod1(_runtime.Output, _runtime, this, _state, _methods.OnDisable, _selfValue, "on_disable");
                 }
             }
         }
@@ -372,7 +426,7 @@ namespace Rils.Unity
             if (!method.IsValid) return;
 
             RilsValue otherVal = RilsValue.From(_runtime.AcquireObjectHandle(other));
-            _program.InvokeMethod2(_runtime.Output, this, _state, method, _selfValue, otherVal, label);
+            _program.InvokeMethod2(_runtime.Output, _runtime, this, _state, method, _selfValue, otherVal, label);
         }
 
         internal void ReportLifecycleError(string functionName, Exception exception)
@@ -665,7 +719,7 @@ namespace Rils.Unity
             }
             if (_methods.OnDestroy.IsValid)
             {
-                _program.InvokeMethod1(_runtime.Output, this, _state, _methods.OnDestroy, _selfValue, "on_destroy");
+                _program.InvokeMethod1(_runtime.Output, _runtime, this, _state, _methods.OnDestroy, _selfValue, "on_destroy");
             }
         }
 
@@ -673,6 +727,7 @@ namespace Rils.Unity
         {
             _destroyed = true;
             _program?.UnregisterAllTickPhases(this);
+            _runtime?.EventBus.UnsubscribeBehaviour(this);
             if (_physicsRelay != null)
             {
                 _physicsRelay.Unbind();
@@ -680,8 +735,16 @@ namespace Rils.Unity
                 else DestroyImmediate(_physicsRelay);
                 _physicsRelay = null;
             }
-            _state?.Dispose();
-            _state = null;
+            if (_state != null)
+            {
+                ulong handle = _state.RawHandle;
+                if (handle != 0UL)
+                {
+                    _runtime?.UnregisterBehaviourHandle(handle, this);
+                }
+                _state.Dispose();
+                _state = null;
+            }
             _runtime?.UnregisterBehaviour(this);
             _methods = null;
             _program = null;

@@ -36,11 +36,28 @@ namespace Rils.Unity
             internal readonly RilsTraitMethodHandle OnCollisionEnter;
             internal readonly RilsTraitMethodHandle OnCollisionExit;
 
+            internal readonly RilsTraitMethodHandle OnEvent;
+            internal readonly RilsTraitMethodHandle OnEventI32;
+            internal readonly RilsTraitMethodHandle OnEventF32;
+            internal readonly RilsTraitMethodHandle OnEventBool;
+            internal readonly RilsTraitMethodHandle OnEventStr;
+            internal readonly RilsTraitMethodHandle OnEventVec3;
+            internal readonly RilsTraitMethodHandle OnEventObject;
+
             internal bool HasAnyPhysicsHook =>
                 OnTriggerEnter.IsValid
                 || OnTriggerExit.IsValid
                 || OnCollisionEnter.IsValid
                 || OnCollisionExit.IsValid;
+
+            internal bool HasAnyEventHook =>
+                OnEvent.IsValid
+                || OnEventI32.IsValid
+                || OnEventF32.IsValid
+                || OnEventBool.IsValid
+                || OnEventStr.IsValid
+                || OnEventVec3.IsValid
+                || OnEventObject.IsValid;
 
             internal BehaviourMethodTable(
                 RilsTraitMethodHandle awake,
@@ -54,7 +71,14 @@ namespace Rils.Unity
                 RilsTraitMethodHandle onTriggerEnter,
                 RilsTraitMethodHandle onTriggerExit,
                 RilsTraitMethodHandle onCollisionEnter,
-                RilsTraitMethodHandle onCollisionExit)
+                RilsTraitMethodHandle onCollisionExit,
+                RilsTraitMethodHandle onEvent,
+                RilsTraitMethodHandle onEventI32,
+                RilsTraitMethodHandle onEventF32,
+                RilsTraitMethodHandle onEventBool,
+                RilsTraitMethodHandle onEventStr,
+                RilsTraitMethodHandle onEventVec3,
+                RilsTraitMethodHandle onEventObject)
             {
                 Awake = awake;
                 OnEnable = onEnable;
@@ -68,6 +92,13 @@ namespace Rils.Unity
                 OnTriggerExit = onTriggerExit;
                 OnCollisionEnter = onCollisionEnter;
                 OnCollisionExit = onCollisionExit;
+                OnEvent = onEvent;
+                OnEventI32 = onEventI32;
+                OnEventF32 = onEventF32;
+                OnEventBool = onEventBool;
+                OnEventStr = onEventStr;
+                OnEventVec3 = onEventVec3;
+                OnEventObject = onEventObject;
             }
         }
 
@@ -158,6 +189,54 @@ namespace Rils.Unity
                 RilsHostParameter.NamedHandle("unity_engine::GameObject"),
             };
 
+            private static readonly RilsHostParameter[] EventArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+            };
+
+            private static readonly RilsHostParameter[] EventI32Args =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                new RilsHostParameter(RilsValueTag.I32),
+            };
+
+            private static readonly RilsHostParameter[] EventF32Args =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                new RilsHostParameter(RilsValueTag.F32),
+            };
+
+            private static readonly RilsHostParameter[] EventBoolArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                new RilsHostParameter(RilsValueTag.Bool),
+            };
+
+            private static readonly RilsHostParameter[] EventStrArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                new RilsHostParameter(RilsValueTag.StrRef),
+            };
+
+            private static readonly RilsHostParameter[] EventVec3Args =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                RilsHostParameter.NamedValue("unity_engine::Vector3"),
+            };
+
+            private static readonly RilsHostParameter[] EventObjectArgs =
+            {
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+                new RilsHostParameter(RilsValueTag.StrRef),
+                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
+            };
+
             private readonly Queue<Action> _deferred = new Queue<Action>();
             private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
                 new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
@@ -170,13 +249,13 @@ namespace Rils.Unity
             private int _activeCallDepth;
             private bool _disposed;
 
-            internal LoadedProgram(RilsModule module, RilsInstance instance)
+            internal LoadedProgram(RilsModule? module, RilsInstance instance)
             {
                 Module = module;
                 Instance = instance;
             }
 
-            internal RilsModule Module { get; }
+            internal RilsModule? Module { get; }
             internal RilsInstance Instance { get; }
             internal bool IsBusy => _activeCallDepth > 0;
             internal int ActiveUpdateCount => _queues[(int)TickPhase.Update].Count;
@@ -317,7 +396,14 @@ namespace Rils.Unity
                     onTriggerEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_enter", TwoGameObjectArgs),
                     onTriggerExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_exit", TwoGameObjectArgs),
                     onCollisionEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_enter", TwoGameObjectArgs),
-                    onCollisionExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_exit", TwoGameObjectArgs));
+                    onCollisionExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_exit", TwoGameObjectArgs),
+                    onEvent: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event", EventArgs),
+                    onEventI32: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_i32", EventI32Args),
+                    onEventF32: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_f32", EventF32Args),
+                    onEventBool: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_bool", EventBoolArgs),
+                    onEventStr: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_str", EventStrArgs),
+                    onEventVec3: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_vec3", EventVec3Args),
+                    onEventObject: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_object", EventObjectArgs));
                 _behaviourMethods[entryId] = table;
                 return table;
             }
@@ -338,6 +424,7 @@ namespace Rils.Unity
             /// Zero-GC fast path for 1-argument `RilsBehaviour` lifecycle hooks (`awake`/`start`/`on_destroy`).
             internal void InvokeMethod1(
                 RilsUnityOutput output,
+                RilsUnityRuntime runtime,
                 RilsBehaviour behaviour,
                 RilsScriptValue state,
                 RilsTraitMethodHandle method,
@@ -351,7 +438,7 @@ namespace Rils.Unity
                     {
                         if (!behaviour.IsReleased)
                         {
-                            InvokeMethod1(output, behaviour, state, method, arg0, methodName);
+                            InvokeMethod1(output, runtime, behaviour, state, method, arg0, methodName);
                         }
                     });
                     return;
@@ -360,6 +447,7 @@ namespace Rils.Unity
                 _activeCallDepth++;
                 try
                 {
+                    using (runtime.PushActiveBehaviour(behaviour))
                     using (output.PushContext(behaviour))
                     {
                         state.CallMethod(method, arg0);
@@ -380,6 +468,7 @@ namespace Rils.Unity
             /// Zero-GC fast path for 2-argument `RilsBehaviour` lifecycle hooks (`update(host, dt)`).
             internal void InvokeMethod2(
                 RilsUnityOutput output,
+                RilsUnityRuntime runtime,
                 RilsBehaviour behaviour,
                 RilsScriptValue state,
                 RilsTraitMethodHandle method,
@@ -394,7 +483,7 @@ namespace Rils.Unity
                     {
                         if (!behaviour.IsReleased)
                         {
-                            InvokeMethod2(output, behaviour, state, method, arg0, arg1, methodName);
+                            InvokeMethod2(output, runtime, behaviour, state, method, arg0, arg1, methodName);
                         }
                     });
                     return;
@@ -403,9 +492,77 @@ namespace Rils.Unity
                 _activeCallDepth++;
                 try
                 {
+                    using (runtime.PushActiveBehaviour(behaviour))
                     using (output.PushContext(behaviour))
                     {
                         state.CallMethod(method, arg0, arg1);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    behaviour.ReportLifecycleError(methodName, exception);
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                }
+
+                DrainDeferred();
+            }
+
+            /// Synchronous re-entrant invocation for 2-argument `RilsEventReceiver::on_event`.
+            internal void InvokeEvent2(
+                RilsUnityOutput output,
+                RilsUnityRuntime runtime,
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle method,
+                RilsValue arg0,
+                RilsValue arg1,
+                string methodName)
+            {
+                if (_disposed) return;
+                _activeCallDepth++;
+                try
+                {
+                    using (runtime.PushActiveBehaviour(behaviour))
+                    using (output.PushContext(behaviour))
+                    {
+                        state.CallMethod(method, arg0, arg1);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    behaviour.ReportLifecycleError(methodName, exception);
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                }
+
+                DrainDeferred();
+            }
+
+            /// Synchronous re-entrant invocation for 3-argument `RilsEventReceiver::on_event_*`.
+            internal void InvokeEvent3(
+                RilsUnityOutput output,
+                RilsUnityRuntime runtime,
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle method,
+                RilsValue arg0,
+                RilsValue arg1,
+                RilsValue arg2,
+                string methodName)
+            {
+                if (_disposed) return;
+                _activeCallDepth++;
+                try
+                {
+                    using (runtime.PushActiveBehaviour(behaviour))
+                    using (output.PushContext(behaviour))
+                    {
+                        state.CallMethod(method, arg0, arg1, arg2);
                     }
                 }
                 catch (Exception exception)
@@ -477,7 +634,7 @@ namespace Rils.Unity
                 _deferred.Clear();
                 _behaviourMethods.Clear();
                 Instance.Dispose();
-                Module.Dispose();
+                Module?.Dispose();
             }
         }
 
@@ -494,20 +651,48 @@ namespace Rils.Unity
 
 #if UNITY_EDITOR
         internal delegate byte[]? EditorBytecodeResolver(RilsEntryAsset entry);
+        internal delegate byte[]? EditorBytecodeKeyResolver(string artifactKey);
         internal delegate byte[]? EditorHostManifestResolver();
 
         internal static EditorBytecodeResolver? ResolveEditorBytecode { get; set; }
+        internal static EditorBytecodeKeyResolver? ResolveEditorBytecodeByArtifactKey { get; set; }
         internal static EditorHostManifestResolver? ResolveEditorHostManifest { get; set; }
         internal static Action<RilsHostRegistry, UnityObjectHandleTable>? RegisterEditorDynamicBindings { get; set; }
 #endif
+
+        internal readonly struct ActiveBehaviourScope : IDisposable
+        {
+            private readonly RilsUnityRuntime _runtime;
+
+            internal ActiveBehaviourScope(RilsUnityRuntime runtime, RilsBehaviour behaviour)
+            {
+                _runtime = runtime;
+                _runtime._activeBehaviourStack.Add(behaviour);
+            }
+
+            public void Dispose()
+            {
+                int count = _runtime._activeBehaviourStack.Count;
+                if (count > 0)
+                {
+                    _runtime._activeBehaviourStack.RemoveAt(count - 1);
+                }
+            }
+        }
 
         private readonly RilsRuntime _runtime;
         private readonly RilsHostRegistry _hosts;
         private readonly UnityObjectHandleTable _handles;
         private readonly RilsUnityOutput _output;
+        private readonly RilsEventBusState _eventBus;
+        private LoadedProgram? _crateSession;
+        private readonly HashSet<string> _loadedCrates = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<int, LoadedProgram> _programs = new Dictionary<int, LoadedProgram>();
         private readonly List<LoadedProgram> _programList = new List<LoadedProgram>();
         private readonly HashSet<RilsBehaviour> _behaviours = new HashSet<RilsBehaviour>();
+        private readonly Dictionary<ulong, RilsBehaviour> _behavioursByHandle =
+            new Dictionary<ulong, RilsBehaviour>();
+        private readonly List<RilsBehaviour> _activeBehaviourStack = new List<RilsBehaviour>(8);
         private RilsUpdateManager? _updateManager;
         private bool _disposed;
 
@@ -518,6 +703,7 @@ namespace Rils.Unity
             _runtime = new RilsRuntime();
             _handles = new UnityObjectHandleTable();
             _output = new RilsUnityOutput();
+            _eventBus = new RilsEventBusState(this);
 
             _runtime.SetOutputHandler(_output.Write);
             _runtime.SetErrorOutputHandler(_output.WriteError);
@@ -570,7 +756,11 @@ namespace Rils.Unity
 
         public UnityObjectHandleTable Handles => _handles;
 
-        public int LoadedProgramCount => _programs.Count;
+        public int LoadedProgramCount => _programList.Count;
+
+        public int LoadedCrateCount => _loadedCrates.Count;
+
+        public RilsInstance? SharedCrateSession => _crateSession?.Instance;
 
         public int ActiveBehaviourCount => _behaviours.Count;
 
@@ -606,6 +796,35 @@ namespace Rils.Unity
 
         internal RilsUnityOutput Output => _output;
 
+        internal RilsEventBusState EventBus => _eventBus;
+
+        internal RilsBehaviour? ActiveBehaviour =>
+            _activeBehaviourStack.Count > 0 ? _activeBehaviourStack[_activeBehaviourStack.Count - 1] : null;
+
+        internal ActiveBehaviourScope PushActiveBehaviour(RilsBehaviour behaviour) =>
+            new ActiveBehaviourScope(this, behaviour);
+
+        internal void RegisterBehaviourHandle(ulong handle, RilsBehaviour behaviour)
+        {
+            if (handle != 0UL && behaviour != null)
+            {
+                _behavioursByHandle[handle] = behaviour;
+            }
+        }
+
+        internal void UnregisterBehaviourHandle(ulong handle, RilsBehaviour behaviour)
+        {
+            if (handle != 0UL
+                && _behavioursByHandle.TryGetValue(handle, out RilsBehaviour? current)
+                && ReferenceEquals(current, behaviour))
+            {
+                _behavioursByHandle.Remove(handle);
+            }
+        }
+
+        internal bool TryGetBehaviourByHandle(ulong handle, out RilsBehaviour? behaviour) =>
+            _behavioursByHandle.TryGetValue(handle, out behaviour);
+
         public static RilsUnityRuntime GetOrCreate(byte[]? explicitHostManifest = null)
         {
             if (_shuttingDown)
@@ -620,17 +839,53 @@ namespace Rils.Unity
             return _current;
         }
 
-        public static byte[] LoadBytecode(RilsEntryAsset entry)
+        /// Computes the canonical artifact key (`<crate_name>.rilsbc`) for a library crate.
+        public static string ComputeCrateArtifactKey(string crateName)
         {
-            if (entry == null) throw new ArgumentNullException(nameof(entry));
-            string artifactKey = entry.ArtifactKey;
+            if (string.IsNullOrWhiteSpace(crateName))
+            {
+                return "rils_crate.rilsbc";
+            }
+            var sb = new System.Text.StringBuilder(crateName.Length + 8);
+            for (int i = 0; i < crateName.Length; i++)
+            {
+                char ch = crateName[i];
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_')
+                {
+                    sb.Append(ch);
+                }
+                else
+                {
+                    sb.Append('_');
+                }
+            }
+            if (sb.Length == 0 || (sb[0] >= '0' && sb[0] <= '9'))
+            {
+                sb.Insert(0, '_');
+            }
+            sb.Append(".rilsbc");
+            return sb.ToString();
+        }
+
+        public static byte[] LoadBytecodeByArtifactKey(string artifactKey, RilsEntryAsset? entryHint = null)
+        {
+            if (string.IsNullOrWhiteSpace(artifactKey))
+            {
+                throw new ArgumentException("Artifact key cannot be empty.", nameof(artifactKey));
+            }
             byte[]? custom = CustomArtifactProvider?.TryLoadBytecode(artifactKey);
             if (custom != null && custom.Length != 0)
             {
                 return custom;
             }
 #if UNITY_EDITOR
-            byte[]? editorBytes = ResolveEditorBytecode?.Invoke(entry);
+            byte[]? editorBytes = entryHint != null
+                ? ResolveEditorBytecode?.Invoke(entryHint)
+                : ResolveEditorBytecodeByArtifactKey?.Invoke(artifactKey);
+            if ((editorBytes == null || editorBytes.Length == 0) && entryHint != null)
+            {
+                editorBytes = ResolveEditorBytecodeByArtifactKey?.Invoke(artifactKey);
+            }
             if (editorBytes != null && editorBytes.Length != 0)
             {
                 return editorBytes;
@@ -642,9 +897,16 @@ namespace Rils.Unity
                 return playerBytes;
             }
 
+            string hint = entryHint != null ? $" for '{entryHint.SourceName}'" : string.Empty;
             throw new InvalidOperationException(
-                $"Compiled Rils bytecode artifact '{artifactKey}' for '{entry.SourceName}' could not be found. " +
+                $"Compiled Rils bytecode artifact '{artifactKey}'{hint} could not be found. " +
                 "Run 'Rils/Build All Entry Crates' in the Editor or ensure RilsPlayerBuildProcessor ran during Player build.");
+        }
+
+        public static byte[] LoadBytecode(RilsEntryAsset entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            return LoadBytecodeByArtifactKey(entry.ArtifactKey, entry);
         }
 
         public static byte[] LoadSharedHostManifest()
@@ -685,9 +947,40 @@ namespace Rils.Unity
         public RilsInstance GetOrLoadInstance(RilsEntryAsset entry) =>
             GetOrLoadProgram(entry).Instance;
 
+        /// Ensures `crateName` and all of its transitive dependency crates are dynamically linked
+        /// into the single shared crate VM session, returning that shared `RilsInstance`.
+        public RilsInstance EnsureCrateLoaded(string crateName)
+        {
+            if (string.IsNullOrWhiteSpace(crateName))
+            {
+                throw new ArgumentException("Crate name cannot be empty.", nameof(crateName));
+            }
+            if (_disposed) throw new ObjectDisposedException(nameof(RilsUnityRuntime));
+            LoadedProgram session = EnsureCrateSession();
+            var loadingStack = new HashSet<string>(StringComparer.Ordinal);
+            LoadCrateRecursive(session, crateName, ComputeCrateArtifactKey(crateName), null, loadingStack);
+            return session.Instance;
+        }
+
         internal LoadedProgram GetOrLoadProgram(RilsEntryAsset entry)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(RilsUnityRuntime));
+            if (entry.IsProjectBacked && entry.Project != null)
+            {
+                LoadedProgram session = EnsureCrateSession();
+                string crateName = entry.Project.ProjectName;
+                string artifactKey = !string.IsNullOrWhiteSpace(entry.ArtifactKey)
+                    ? entry.ArtifactKey
+                    : ComputeCrateArtifactKey(crateName);
+                if (!_loadedCrates.Contains(crateName))
+                {
+                    var loadingStack = new HashSet<string>(StringComparer.Ordinal);
+                    LoadCrateRecursive(session, crateName, artifactKey, entry, loadingStack);
+                }
+                return session;
+            }
+
+            // Legacy standalone single-file `.rils` script path.
             UnityEngine.Object keyObject = entry.ProgramAsset;
             int key = keyObject.GetInstanceID();
             if (_programs.TryGetValue(key, out LoadedProgram? existing))
@@ -709,6 +1002,74 @@ namespace Rils.Unity
             {
                 module.Dispose();
                 throw;
+            }
+        }
+
+        private LoadedProgram EnsureCrateSession()
+        {
+            if (_crateSession != null)
+            {
+                return _crateSession;
+            }
+            RilsInstance sessionInstance = _runtime.CreateSession();
+            _crateSession = new LoadedProgram(module: null, sessionInstance);
+            _programList.Add(_crateSession);
+            return _crateSession;
+        }
+
+        private void LoadCrateRecursive(
+            LoadedProgram session,
+            string crateName,
+            string artifactKey,
+            RilsEntryAsset? entryHint,
+            HashSet<string> loadingStack)
+        {
+            if (_loadedCrates.Contains(crateName))
+            {
+                return;
+            }
+            if (!loadingStack.Add(crateName))
+            {
+                throw new InvalidOperationException(
+                    $"Circular Rils crate dependency detected involving '{crateName}'.");
+            }
+            try
+            {
+                byte[] bytes = LoadBytecodeByArtifactKey(artifactKey, entryHint);
+                using (RilsModule module = _runtime.LoadBytecode(bytes))
+                {
+                    module.ValidateHost();
+                    RilsModuleLinkageInfo linkage = module.GetLinkageInfo();
+                    if (!linkage.IsDynamic)
+                    {
+                        throw new InvalidOperationException(
+                            $"Bytecode artifact '{artifactKey}' for crate '{crateName}' was not compiled as a dynamic library crate. " +
+                            "Run 'Rils/Clear Build Cache' and rebuild.");
+                    }
+                    for (int i = 0; i < linkage.Dependencies.Count; i++)
+                    {
+                        string depName = linkage.Dependencies[i];
+                        if (!_loadedCrates.Contains(depName))
+                        {
+                            LoadCrateRecursive(
+                                session,
+                                depName,
+                                ComputeCrateArtifactKey(depName),
+                                entryHint: null,
+                                loadingStack);
+                        }
+                    }
+                    session.Instance.LoadModule(module);
+                    _loadedCrates.Add(linkage.CrateName);
+                    if (!string.Equals(linkage.CrateName, crateName, StringComparison.Ordinal))
+                    {
+                        _loadedCrates.Add(crateName);
+                    }
+                }
+            }
+            finally
+            {
+                loadingStack.Remove(crateName);
             }
         }
 
@@ -770,6 +1131,7 @@ namespace Rils.Unity
             }
 
             // Release all live RilsScriptValues before disposing instances, modules, and runtime.
+            _eventBus.Clear();
             if (_behaviours.Count > 0)
             {
                 var snapshot = new List<RilsBehaviour>(_behaviours);
@@ -782,6 +1144,15 @@ namespace Rils.Unity
                     }
                 }
             }
+            _behavioursByHandle.Clear();
+            _activeBehaviourStack.Clear();
+
+            if (_crateSession != null)
+            {
+                _crateSession.Dispose();
+                _crateSession = null;
+            }
+            _loadedCrates.Clear();
 
             foreach (LoadedProgram program in _programs.Values)
             {

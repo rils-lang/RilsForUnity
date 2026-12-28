@@ -70,6 +70,35 @@ namespace Rils.Unity
 
         public string EntryId => _entryId;
 
+        /// Crate-qualified canonical type name (e.g. `combat::Health`) used to match
+        /// cross-crate `core::script::type_name::<T>()` lookups unambiguously.
+        public string CanonicalTypeName =>
+            _project != null && !string.IsNullOrEmpty(_project.ProjectName)
+                ? $"{_project.ProjectName}::{_entryId}"
+                : _entryId;
+
+        /// Returns `true` if this entry matches a Rils `core::script::type_name::<T>()` string
+        /// (either crate-qualified `crate::Type` for cross-crate lookups or unqualified `Type`
+        /// for same-crate / standalone script lookups).
+        public bool MatchesTypeName(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName) || string.IsNullOrEmpty(_entryId))
+            {
+                return false;
+            }
+            if (string.Equals(CanonicalTypeName, typeName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (typeName.IndexOf("::", StringComparison.Ordinal) >= 0)
+            {
+                // Qualified lookup (e.g. `combat::Health` or `combat::sub::Health`):
+                // only match same-crate qualified `_entryId` or matching crate prefix.
+                return string.Equals(_entryId, typeName, StringComparison.Ordinal);
+            }
+            return string.Equals(_entryId, typeName, StringComparison.Ordinal);
+        }
+
         public string SourceName =>
             _project != null ? _project.EntrySourcePath : Script.SourceName;
 

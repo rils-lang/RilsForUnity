@@ -24,3 +24,110 @@ pub trait RilsPhysicsBehaviour {
     fn on_collision_enter(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
     fn on_collision_exit(&mut self, _host: unity_engine::GameObject, _other: unity_engine::GameObject) {}
 }
+
+/// Strongly-typed handle to another `RilsBehaviour` instance in the scene.
+///
+/// Works transparently with zero-copy direct VM borrows both within the same crate
+/// and across separate crates inside the shared single-VM session.
+pub struct BehaviourRef<T> {
+    handle: u64,
+}
+
+impl<T> Copy for BehaviourRef<T> {}
+
+impl<T> Clone for BehaviourRef<T> {
+    fn clone(&self) -> BehaviourRef<T> {
+        BehaviourRef { handle: self.handle }
+    }
+}
+
+impl<T> PartialEq for BehaviourRef<T> {
+    fn eq(&self, other: &BehaviourRef<T>) -> bool {
+        self.handle == other.handle
+    }
+}
+
+impl<T> Eq for BehaviourRef<T> {}
+
+impl<T> BehaviourRef<T> {
+    /// Returns `true` if the referenced `RilsBehaviour` is still alive.
+    pub fn is_valid(&self) -> bool {
+        unity_interop::is_behaviour_valid(self.handle)
+    }
+
+    /// Returns the owning `GameObject`, or `None` if the behaviour was destroyed.
+    pub fn game_object(&self) -> Option<unity_engine::GameObject> {
+        unity_interop::behaviour_game_object(self.handle)
+    }
+
+    /// Returns the underlying native handle ID (`0` if invalid).
+    pub fn raw_handle(&self) -> u64 {
+        self.handle
+    }
+
+    /// Reads the target behaviour state via an immutable borrow (`&T`).
+    pub fn read<R>(&self, f: fn(&T) -> R) -> R {
+        core::script::read::<T, R>(self.handle, f)
+    }
+
+    /// Mutates the target behaviour state via an exclusive mutable borrow (`&mut T`).
+    pub fn write<R>(&self, f: fn(&mut T) -> R) -> R {
+        core::script::write::<T, R>(self.handle, f)
+    }
+
+    /// Fallible immutable read — returns `None` if the target was destroyed
+    /// or is currently mutably borrowed.
+    pub fn try_read<R>(&self, f: fn(&T) -> R) -> Option<R> {
+        core::script::try_read::<T, R>(self.handle, f)
+    }
+
+    /// Fallible mutable write — returns `None` if the target was destroyed
+    /// or is currently borrowed.
+    pub fn try_write<R>(&self, f: fn(&mut T) -> R) -> Option<R> {
+        core::script::try_write::<T, R>(self.handle, f)
+    }
+}
+
+/// Finds the first `RilsBehaviour` of type `T` attached directly to `target`.
+pub fn get<T>(target: unity_engine::GameObject) -> Option<BehaviourRef<T>> {
+    let handle = unity_interop::find_behaviour(target, core::script::type_name::<T>());
+    if handle == 0u64 {
+        None
+    } else {
+        Some(BehaviourRef { handle: handle })
+    }
+}
+
+/// Finds the first `RilsBehaviour` of type `T` on `target` or any of its children.
+pub fn get_in_children<T>(
+    target: unity_engine::GameObject,
+    include_inactive: bool,
+) -> Option<BehaviourRef<T>> {
+    let handle = unity_interop::find_behaviour_in_children(
+        target,
+        core::script::type_name::<T>(),
+        include_inactive,
+    );
+    if handle == 0u64 {
+        None
+    } else {
+        Some(BehaviourRef { handle: handle })
+    }
+}
+
+/// Finds the first `RilsBehaviour` of type `T` on `target` or any of its parents.
+pub fn get_in_parent<T>(
+    target: unity_engine::GameObject,
+    include_inactive: bool,
+) -> Option<BehaviourRef<T>> {
+    let handle = unity_interop::find_behaviour_in_parent(
+        target,
+        core::script::type_name::<T>(),
+        include_inactive,
+    );
+    if handle == 0u64 {
+        None
+    } else {
+        Some(BehaviourRef { handle: handle })
+    }
+}

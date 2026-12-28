@@ -692,6 +692,10 @@ namespace Rils.Unity
         private readonly HashSet<RilsBehaviour> _behaviours = new HashSet<RilsBehaviour>();
         private readonly Dictionary<ulong, RilsBehaviour> _behavioursByHandle =
             new Dictionary<ulong, RilsBehaviour>();
+        private readonly Dictionary<int, List<RilsBehaviour>> _behavioursByGameObjectId =
+            new Dictionary<int, List<RilsBehaviour>>();
+        private readonly Dictionary<RilsBehaviour, int> _behaviourGameObjectIds =
+            new Dictionary<RilsBehaviour, int>();
         private readonly List<RilsBehaviour> _activeBehaviourStack = new List<RilsBehaviour>(8);
         private RilsUpdateManager? _updateManager;
         private bool _disposed;
@@ -1073,9 +1077,41 @@ namespace Rils.Unity
             }
         }
 
-        internal void RegisterBehaviour(RilsBehaviour behaviour) => _behaviours.Add(behaviour);
+        internal void RegisterBehaviour(RilsBehaviour behaviour)
+        {
+            if (!_behaviours.Add(behaviour)) return;
+            if (behaviour != null && behaviour.gameObject != null)
+            {
+                int goId = behaviour.gameObject.GetInstanceID();
+                _behaviourGameObjectIds[behaviour] = goId;
+                if (!_behavioursByGameObjectId.TryGetValue(goId, out List<RilsBehaviour>? list))
+                {
+                    list = new List<RilsBehaviour>(2);
+                    _behavioursByGameObjectId[goId] = list;
+                }
+                list.Add(behaviour);
+            }
+        }
 
-        internal void UnregisterBehaviour(RilsBehaviour behaviour) => _behaviours.Remove(behaviour);
+        internal void UnregisterBehaviour(RilsBehaviour behaviour)
+        {
+            _behaviours.Remove(behaviour);
+            if (_behaviourGameObjectIds.TryGetValue(behaviour, out int goId))
+            {
+                _behaviourGameObjectIds.Remove(behaviour);
+                if (_behavioursByGameObjectId.TryGetValue(goId, out List<RilsBehaviour>? list))
+                {
+                    list.Remove(behaviour);
+                    if (list.Count == 0)
+                    {
+                        _behavioursByGameObjectId.Remove(goId);
+                    }
+                }
+            }
+        }
+
+        internal bool TryGetBehavioursOnGameObject(int gameObjectInstanceId, out List<RilsBehaviour>? behaviours) =>
+            _behavioursByGameObjectId.TryGetValue(gameObjectInstanceId, out behaviours);
 
         internal void EnsureUpdateManager()
         {
@@ -1145,6 +1181,8 @@ namespace Rils.Unity
                 }
             }
             _behavioursByHandle.Clear();
+            _behavioursByGameObjectId.Clear();
+            _behaviourGameObjectIds.Clear();
             _activeBehaviourStack.Clear();
 
             if (_crateSession != null)

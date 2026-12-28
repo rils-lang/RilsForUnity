@@ -302,6 +302,13 @@ namespace Rils.CSharp
             0,
             0,
             value ?? throw new ArgumentNullException(nameof(value)));
+        /// Wraps a caller-pinned UTF-8 byte slice as a zero-allocation borrowed `&str`
+        /// valid for the duration of a single native call (`reserved = 1`).
+        public static RilsValue FromBorrowedStrRef(ulong utf8Ptr, ulong byteLength) => new RilsValue(
+            RilsValueTag.StrRef,
+            utf8Ptr,
+            byteLength,
+            managedString: null);
         public static RilsValue From(RilsObjectHandle value) => new RilsValue(
             RilsValueTag.HostHandle,
             unchecked((ulong)value.ObjectId),
@@ -340,9 +347,16 @@ namespace Rils.CSharp
             return new RilsInlineValue(_low, _high);
         }
 
-        internal NativeValue ToNative() => Tag == RilsValueTag.String || Tag == RilsValueTag.StrRef
-            ? new NativeValue { Tag = Tag, Low = NativeInterop.CreateString(_string!), High = 0 }
-            : new NativeValue { Tag = Tag, Low = _low, High = _high };
+        internal NativeValue ToNative()
+        {
+            if (Tag == RilsValueTag.StrRef && _string == null)
+            {
+                return new NativeValue { Tag = RilsValueTag.StrRef, Reserved = 1, Low = _low, High = _high };
+            }
+            return Tag == RilsValueTag.String || Tag == RilsValueTag.StrRef
+                ? new NativeValue { Tag = Tag, Low = NativeInterop.CreateString(_string!), High = 0 }
+                : new NativeValue { Tag = Tag, Low = _low, High = _high };
+        }
         internal static RilsValue FromNative(NativeValue value) => value.Tag switch
         {
             RilsValueTag.String => From(NativeInterop.TakeString(value.Low)),
@@ -537,6 +551,21 @@ namespace Rils.CSharp
             return _reserved == 1
                 ? NativeInterop.ReadBorrowedStrRef(Low, High)
                 : NativeInterop.TakeString(Low);
+        }
+
+        public bool IsBorrowedStrRef
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Tag == RilsValueTag.StrRef && _reserved == 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public RilsValue ToBorrowedStrRefValue()
+        {
+            Require(RilsValueTag.StrRef);
+            return _reserved == 1
+                ? RilsValue.FromBorrowedStrRef(Low, High)
+                : RilsValue.FromStrRef(NativeInterop.TakeString(Low));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

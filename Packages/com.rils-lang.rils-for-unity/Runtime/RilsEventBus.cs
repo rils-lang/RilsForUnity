@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
 using Rils.CSharp;
 using UnityEngine;
 
@@ -150,33 +152,73 @@ namespace Rils.Unity
     internal sealed class RilsEventBusState
     {
         private const int MaxDispatchDepth = 16;
+        private const int StackUtf8Limit = 256;
+
+        private enum EventKind : byte
+        {
+            Unit = 0,
+            I32 = 1,
+            F32 = 2,
+            Bool = 3,
+            Str = 4,
+            Vec3 = 5,
+            Object = 6,
+        }
+
+        private sealed class TopicEntry
+        {
+            internal readonly string Name;
+            internal readonly byte[] Utf8Bytes;
+            internal readonly ulong Utf8Hash;
+            internal readonly List<RilsBehaviour> RilsSubscribers = new List<RilsBehaviour>(4);
+
+            internal List<Action>? ManagedUnit;
+            internal List<Action<int>>? ManagedI32;
+            internal List<Action<float>>? ManagedF32;
+            internal List<Action<bool>>? ManagedBool;
+            internal List<Action<string>>? ManagedStr;
+            internal List<Action<Vector3>>? ManagedVec3;
+            internal List<Action<GameObject>>? ManagedObject;
+
+            internal TopicEntry(string name, byte[] utf8Bytes, ulong utf8Hash)
+            {
+                Name = name;
+                Utf8Bytes = utf8Bytes;
+                Utf8Hash = utf8Hash;
+            }
+
+            internal bool IsEmpty =>
+                RilsSubscribers.Count == 0
+                && (ManagedUnit == null || ManagedUnit.Count == 0)
+                && (ManagedI32 == null || ManagedI32.Count == 0)
+                && (ManagedF32 == null || ManagedF32.Count == 0)
+                && (ManagedBool == null || ManagedBool.Count == 0)
+                && (ManagedStr == null || ManagedStr.Count == 0)
+                && (ManagedVec3 == null || ManagedVec3.Count == 0)
+                && (ManagedObject == null || ManagedObject.Count == 0);
+        }
 
         private readonly RilsUnityRuntime _runtime;
-        private readonly Dictionary<string, List<RilsBehaviour>> _rilsSubscribers =
-            new Dictionary<string, List<RilsBehaviour>>(StringComparer.Ordinal);
-        private readonly Dictionary<RilsBehaviour, HashSet<string>> _behaviourTopics =
-            new Dictionary<RilsBehaviour, HashSet<string>>();
+        private readonly Dictionary<string, TopicEntry> _topicsByName =
+            new Dictionary<string, TopicEntry>(StringComparer.Ordinal);
+        private readonly Dictionary<ulong, List<TopicEntry>> _topicsByHash =
+            new Dictionary<ulong, List<TopicEntry>>();
+        private readonly Dictionary<RilsBehaviour, HashSet<TopicEntry>> _behaviourTopics =
+            new Dictionary<RilsBehaviour, HashSet<TopicEntry>>();
 
-        private readonly Dictionary<string, List<Action>> _managedUnit =
-            new Dictionary<string, List<Action>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<int>>> _managedI32 =
-            new Dictionary<string, List<Action<int>>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<float>>> _managedF32 =
-            new Dictionary<string, List<Action<float>>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<bool>>> _managedBool =
-            new Dictionary<string, List<Action<bool>>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<string>>> _managedStr =
-            new Dictionary<string, List<Action<string>>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<Vector3>>> _managedVec3 =
-            new Dictionary<string, List<Action<Vector3>>>(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Action<GameObject>>> _managedObject =
-            new Dictionary<string, List<Action<GameObject>>>(StringComparer.Ordinal);
-
+        // Depth-indexed reusable snapshot lists eliminate `ToArray()` and closure allocations during dispatch.
+        private readonly List<RilsBehaviour>[] _rilsSnapshotPool = new List<RilsBehaviour>[MaxDispatchDepth];
+        private readonly List<RilsBehaviour>[] _goScratchPool = new List<RilsBehaviour>[MaxDispatchDepth];
         private int _dispatchDepth;
 
         internal RilsEventBusState(RilsUnityRuntime runtime)
         {
             _runtime = runtime;
+            for (int i = 0; i < MaxDispatchDepth; i++)
+            {
+                _rilsSnapshotPool[i] = new List<RilsBehaviour>(16);
+                _goScratchPool[i] = new List<RilsBehaviour>(4);
+            }
         }
 
         internal void SubscribeHost(GameObject host, string eventName)
@@ -189,15 +231,18 @@ namespace Rils.Unity
                 return;
             }
 
-            RilsBehaviour[] behaviours = host.GetComponents<RilsBehaviour>();
-            for (int i = 0; i < behaviours.Length; i++)
+            List<RilsBehaviour> scratch = _goScratchPool[0];
+            scratch.Clear();
+            host.GetComponents(scratch);
+            for (int i = 0; i < scratch.Count; i++)
             {
-                RilsBehaviour b = behaviours[i];
+                RilsBehaviour b = scratch[i];
                 if (b != null && !b.IsReleased && b.EnsureStateCreated() && b.Methods != null && b.Methods.HasAnyEventHook)
                 {
                     SubscribeBehaviour(b, eventName);
                 }
             }
+            scratch.Clear();
         }
 
         internal void UnsubscribeHost(GameObject host, string eventName)
@@ -210,14 +255,14 @@ namespace Rils.Unity
                 return;
             }
 
-            RilsBehaviour[] behaviours = host.GetComponents<RilsBehaviour>();
-            for (int i = 0; i < behaviours.Length; i++)
+            List<RilsBehaviour> scratch = _goScratchPool[0];
+            scratch.Clear();
+            host.GetComponents(scratch);
+            for (int i = 0; i < scratch.Count; i++)
             {
-                if (behaviours[i] != null)
-                {
-                    UnsubscribeBehaviour(behaviours[i], eventName);
-                }
+                if (scratch[i] != null) UnsubscribeBehaviour(scratch[i], eventName);
             }
+            scratch.Clear();
         }
 
         internal void UnsubscribeAllForHost(GameObject host)
@@ -230,303 +275,466 @@ namespace Rils.Unity
                 return;
             }
 
-            RilsBehaviour[] behaviours = host.GetComponents<RilsBehaviour>();
-            for (int i = 0; i < behaviours.Length; i++)
+            List<RilsBehaviour> scratch = _goScratchPool[0];
+            scratch.Clear();
+            host.GetComponents(scratch);
+            for (int i = 0; i < scratch.Count; i++)
             {
-                if (behaviours[i] != null)
-                {
-                    UnsubscribeBehaviour(behaviours[i]);
-                }
+                if (scratch[i] != null) UnsubscribeBehaviour(scratch[i]);
             }
+            scratch.Clear();
         }
 
         internal void SubscribeBehaviour(RilsBehaviour behaviour, string eventName)
         {
             if (behaviour == null || behaviour.IsReleased || string.IsNullOrEmpty(eventName)) return;
-            if (!_behaviourTopics.TryGetValue(behaviour, out HashSet<string>? topics))
+            TopicEntry topic = GetOrCreateTopic(eventName);
+            if (!_behaviourTopics.TryGetValue(behaviour, out HashSet<TopicEntry>? topics))
             {
-                topics = new HashSet<string>(StringComparer.Ordinal);
+                topics = new HashSet<TopicEntry>();
                 _behaviourTopics[behaviour] = topics;
             }
-            if (!topics.Add(eventName)) return;
-
-            if (!_rilsSubscribers.TryGetValue(eventName, out List<RilsBehaviour>? list))
-            {
-                list = new List<RilsBehaviour>(4);
-                _rilsSubscribers[eventName] = list;
-            }
-            list.Add(behaviour);
+            if (!topics.Add(topic)) return;
+            topic.RilsSubscribers.Add(behaviour);
         }
 
         internal void UnsubscribeBehaviour(RilsBehaviour behaviour, string eventName)
         {
             if (behaviour == null || string.IsNullOrEmpty(eventName)) return;
-            if (_behaviourTopics.TryGetValue(behaviour, out HashSet<string>? topics))
+            if (!_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_behaviourTopics.TryGetValue(behaviour, out HashSet<TopicEntry>? topics))
             {
-                if (!topics.Remove(eventName)) return;
-                if (topics.Count == 0)
-                {
-                    _behaviourTopics.Remove(behaviour);
-                }
+                if (!topics.Remove(topic)) return;
+                if (topics.Count == 0) _behaviourTopics.Remove(behaviour);
             }
-            if (_rilsSubscribers.TryGetValue(eventName, out List<RilsBehaviour>? list))
-            {
-                list.Remove(behaviour);
-                if (list.Count == 0)
-                {
-                    _rilsSubscribers.Remove(eventName);
-                }
-            }
+            topic.RilsSubscribers.Remove(behaviour);
+            PruneTopicIfEmpty(topic);
         }
 
         internal void UnsubscribeBehaviour(RilsBehaviour behaviour)
         {
             if (behaviour == null) return;
-            if (!_behaviourTopics.TryGetValue(behaviour, out HashSet<string>? topics))
+            if (!_behaviourTopics.TryGetValue(behaviour, out HashSet<TopicEntry>? topics)) return;
+            foreach (TopicEntry topic in topics)
             {
-                return;
-            }
-            foreach (string topic in topics)
-            {
-                if (_rilsSubscribers.TryGetValue(topic, out List<RilsBehaviour>? list))
-                {
-                    list.Remove(behaviour);
-                    if (list.Count == 0)
-                    {
-                        _rilsSubscribers.Remove(topic);
-                    }
-                }
+                topic.RilsSubscribers.Remove(behaviour);
+                PruneTopicIfEmpty(topic);
             }
             _behaviourTopics.Remove(behaviour);
         }
 
-        internal void SubscribeManaged(string name, Action handler) => AddManaged(_managedUnit, name, handler);
-        internal void UnsubscribeManaged(string name, Action handler) => RemoveManaged(_managedUnit, name, handler);
-        internal void SubscribeManagedI32(string name, Action<int> handler) => AddManaged(_managedI32, name, handler);
-        internal void UnsubscribeManagedI32(string name, Action<int> handler) => RemoveManaged(_managedI32, name, handler);
-        internal void SubscribeManagedF32(string name, Action<float> handler) => AddManaged(_managedF32, name, handler);
-        internal void UnsubscribeManagedF32(string name, Action<float> handler) => RemoveManaged(_managedF32, name, handler);
-        internal void SubscribeManagedBool(string name, Action<bool> handler) => AddManaged(_managedBool, name, handler);
-        internal void UnsubscribeManagedBool(string name, Action<bool> handler) => RemoveManaged(_managedBool, name, handler);
-        internal void SubscribeManagedStr(string name, Action<string> handler) => AddManaged(_managedStr, name, handler);
-        internal void UnsubscribeManagedStr(string name, Action<string> handler) => RemoveManaged(_managedStr, name, handler);
-        internal void SubscribeManagedVec3(string name, Action<Vector3> handler) => AddManaged(_managedVec3, name, handler);
-        internal void UnsubscribeManagedVec3(string name, Action<Vector3> handler) => RemoveManaged(_managedVec3, name, handler);
-        internal void SubscribeManagedObject(string name, Action<GameObject> handler) => AddManaged(_managedObject, name, handler);
-        internal void UnsubscribeManagedObject(string name, Action<GameObject> handler) => RemoveManaged(_managedObject, name, handler);
+        internal void SubscribeManaged(string name, Action handler) => AddManaged(ref GetOrCreateTopic(name).ManagedUnit, handler);
+        internal void UnsubscribeManaged(string name, Action handler) => RemoveManaged(name, t => t.ManagedUnit, handler);
+        internal void SubscribeManagedI32(string name, Action<int> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedI32, handler);
+        internal void UnsubscribeManagedI32(string name, Action<int> handler) => RemoveManaged(name, t => t.ManagedI32, handler);
+        internal void SubscribeManagedF32(string name, Action<float> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedF32, handler);
+        internal void UnsubscribeManagedF32(string name, Action<float> handler) => RemoveManaged(name, t => t.ManagedF32, handler);
+        internal void SubscribeManagedBool(string name, Action<bool> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedBool, handler);
+        internal void UnsubscribeManagedBool(string name, Action<bool> handler) => RemoveManaged(name, t => t.ManagedBool, handler);
+        internal void SubscribeManagedStr(string name, Action<string> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedStr, handler);
+        internal void UnsubscribeManagedStr(string name, Action<string> handler) => RemoveManaged(name, t => t.ManagedStr, handler);
+        internal void SubscribeManagedVec3(string name, Action<Vector3> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedVec3, handler);
+        internal void UnsubscribeManagedVec3(string name, Action<Vector3> handler) => RemoveManaged(name, t => t.ManagedVec3, handler);
+        internal void SubscribeManagedObject(string name, Action<GameObject> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedObject, handler);
+        internal void UnsubscribeManagedObject(string name, Action<GameObject> handler) => RemoveManaged(name, t => t.ManagedObject, handler);
 
-        internal void Emit(string eventName)
+        // --- Zero-GC Rils-to-Rils/C# Emit entry points (no string allocation when topic is found by UTF-8 bytes) ---
+
+        internal void EmitFromRils(RilsRawValue rawName)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
             try
             {
-                DispatchToSubscribers(eventName, b => DispatchUnit(b, eventName));
-                InvokeManaged(_managedUnit, eventName, h => h());
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.Unit, default);
+                InvokeManagedUnit(topic.ManagedUnit);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitI32(string eventName, int value)
+        internal void EmitI32FromRils(RilsRawValue rawName, int value)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
             try
             {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventI32, payload, "on_event_i32"));
-                InvokeManaged(_managedI32, eventName, h => h(value));
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.I32, RilsValue.From(value));
+                InvokeManagedArg(topic.ManagedI32, value);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitF32(string eventName, float value)
+        internal void EmitF32FromRils(RilsRawValue rawName, float value)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
             try
             {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventF32, payload, "on_event_f32"));
-                InvokeManaged(_managedF32, eventName, h => h(value));
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.F32, RilsValue.From(value));
+                InvokeManagedArg(topic.ManagedF32, value);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitBool(string eventName, bool value)
+        internal void EmitBoolFromRils(RilsRawValue rawName, bool value)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
             try
             {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventBool, payload, "on_event_bool"));
-                InvokeManaged(_managedBool, eventName, h => h(value));
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.Bool, RilsValue.From(value));
+                InvokeManagedArg(topic.ManagedBool, value);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitStr(string eventName, string value)
+        internal void EmitStrFromRils(RilsRawValue rawName, RilsRawValue rawPayload)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
             try
             {
-                RilsValue payload = RilsValue.FromStrRef(value);
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventStr, payload, "on_event_str"));
-                InvokeManaged(_managedStr, eventName, h => h(value));
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.Str, rawPayload.ToBorrowedStrRefValue());
+                if (topic.ManagedStr != null && topic.ManagedStr.Count > 0)
+                {
+                    InvokeManagedArg(topic.ManagedStr, rawPayload.AsStrRef());
+                }
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitVec3(string eventName, Vector3 value)
+        internal void EmitVec3FromRils(RilsRawValue rawName, RilsRawValue rawVec3)
         {
-            if (string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
+            try
+            {
+                DispatchToTopicRils(topic, rawName.ToBorrowedStrRefValue(), EventKind.Vec3, RilsValue.From(rawVec3.AsInlineValue()));
+                if (topic.ManagedVec3 != null && topic.ManagedVec3.Count > 0)
+                {
+                    var vec = new Vector3(rawVec3.GetInlineF32_0(), rawVec3.GetInlineF32_1(), rawVec3.GetInlineF32_2());
+                    InvokeManagedArg(topic.ManagedVec3, vec);
+                }
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void EmitObjectFromRils(RilsRawValue rawName, RilsRawValue rawHandle, GameObject obj)
+        {
+            if (obj == null || !TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (!TryEnterDispatch(topic.Name)) return;
+            try
+            {
+                DispatchToTopicRils(
+                    topic,
+                    rawName.ToBorrowedStrRefValue(),
+                    EventKind.Object,
+                    RilsValue.From(rawHandle.AsHostHandle(_runtime.Handles.SessionId)));
+                InvokeManagedArg(topic.ManagedObject, obj);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        // --- Zero-GC Rils-to-Rils targeted Send entry points (zero string decode, zero GetComponents array) ---
+
+        internal void SendFromRils(GameObject target, RilsRawValue rawName)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Unit, default);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendI32FromRils(GameObject target, RilsRawValue rawName, int value)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.I32, RilsValue.From(value));
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendF32FromRils(GameObject target, RilsRawValue rawName, float value)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.F32, RilsValue.From(value));
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendBoolFromRils(GameObject target, RilsRawValue rawName, bool value)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Bool, RilsValue.From(value));
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendStrFromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawPayload)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Str, rawPayload.ToBorrowedStrRefValue());
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendVec3FromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawVec3)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Vec3, RilsValue.From(rawVec3.AsInlineValue()));
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal void SendObjectFromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawHandle)
+        {
+            if (target == null || !TryEnterDispatch("<send>")) return;
+            try
+            {
+                DispatchToGameObject(
+                    target,
+                    rawName.ToBorrowedStrRefValue(),
+                    EventKind.Object,
+                    RilsValue.From(rawHandle.AsHostHandle(_runtime.Handles.SessionId)));
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        // --- C#-to-Rils/C# Emit & Send entry points (pinned UTF-8 borrowed &str, zero string handles) ---
+
+        internal unsafe void Emit(string eventName)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
+            try
+            {
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.Unit, default);
+                }
+                InvokeManagedUnit(topic.ManagedUnit);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal unsafe void EmitI32(string eventName, int value)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
+            try
+            {
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.I32, RilsValue.From(value));
+                }
+                InvokeManagedArg(topic.ManagedI32, value);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal unsafe void EmitF32(string eventName, float value)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
+            try
+            {
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.F32, RilsValue.From(value));
+                }
+                InvokeManagedArg(topic.ManagedF32, value);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal unsafe void EmitBool(string eventName, bool value)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
+            try
+            {
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.Bool, RilsValue.From(value));
+                }
+                InvokeManagedArg(topic.ManagedBool, value);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal unsafe void EmitStr(string eventName, string value)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
+            try
+            {
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    int maxBytes = Encoding.UTF8.GetMaxByteCount(value.Length);
+                    if (maxBytes <= StackUtf8Limit)
+                    {
+                        byte* stackBuf = stackalloc byte[StackUtf8Limit];
+                        int written = EncodeUtf8(value, stackBuf, StackUtf8Limit);
+                        RilsValue payloadVal = RilsValue.FromBorrowedStrRef((ulong)stackBuf, (ulong)written);
+                        DispatchToTopicRils(topic, nameVal, EventKind.Str, payloadVal);
+                    }
+                    else
+                    {
+                        byte[] heapBuf = Encoding.UTF8.GetBytes(value);
+                        fixed (byte* payloadPtr = heapBuf)
+                        {
+                            RilsValue payloadVal = RilsValue.FromBorrowedStrRef((ulong)payloadPtr, (ulong)heapBuf.Length);
+                            DispatchToTopicRils(topic, nameVal, EventKind.Str, payloadVal);
+                        }
+                    }
+                }
+                InvokeManagedArg(topic.ManagedStr, value);
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        internal unsafe void EmitVec3(string eventName, Vector3 value)
+        {
+            if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
             try
             {
                 RilsValue payload = RilsValue.From(RilsInlineValue.FromF32(value.x, value.y, value.z));
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventVec3, payload, "on_event_vec3"));
-                InvokeManaged(_managedVec3, eventName, h => h(value));
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.Vec3, payload);
+                }
+                InvokeManagedArg(topic.ManagedVec3, value);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void EmitObject(string eventName, GameObject value)
+        internal unsafe void EmitObject(string eventName, GameObject value)
         {
-            if (string.IsNullOrEmpty(eventName) || value == null || !TryEnterDispatch(eventName)) return;
+            if (string.IsNullOrEmpty(eventName) || value == null || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (!TryEnterDispatch(eventName)) return;
             try
             {
                 RilsValue payload = RilsValue.From(_runtime.AcquireObjectHandle(value));
-                DispatchToSubscribers(eventName, b => DispatchPayload(b, eventName, b.Methods!.OnEventObject, payload, "on_event_object"));
-                InvokeManaged(_managedObject, eventName, h => h(value));
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, EventKind.Object, payload);
+                }
+                InvokeManagedArg(topic.ManagedObject, value);
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void Send(GameObject target, string eventName)
+        internal void Send(GameObject target, string eventName) =>
+            SendManagedWithPayload(target, eventName, EventKind.Unit, default);
+
+        internal void SendI32(GameObject target, string eventName, int value) =>
+            SendManagedWithPayload(target, eventName, EventKind.I32, RilsValue.From(value));
+
+        internal void SendF32(GameObject target, string eventName, float value) =>
+            SendManagedWithPayload(target, eventName, EventKind.F32, RilsValue.From(value));
+
+        internal void SendBool(GameObject target, string eventName, bool value) =>
+            SendManagedWithPayload(target, eventName, EventKind.Bool, RilsValue.From(value));
+
+        internal unsafe void SendStr(GameObject target, string eventName, string value)
         {
             if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
             try
             {
-                DispatchToGameObject(target, b => DispatchUnit(b, eventName));
+                int nameMax = Encoding.UTF8.GetMaxByteCount(eventName.Length);
+                int valMax = Encoding.UTF8.GetMaxByteCount(value.Length);
+                if (nameMax <= StackUtf8Limit && valMax <= StackUtf8Limit)
+                {
+                    byte* nameBuf = stackalloc byte[StackUtf8Limit];
+                    byte* valBuf = stackalloc byte[StackUtf8Limit];
+                    int nameLen = EncodeUtf8(eventName, nameBuf, StackUtf8Limit);
+                    int valLen = EncodeUtf8(value, valBuf, StackUtf8Limit);
+                    DispatchToGameObject(
+                        target,
+                        RilsValue.FromBorrowedStrRef((ulong)nameBuf, (ulong)nameLen),
+                        EventKind.Str,
+                        RilsValue.FromBorrowedStrRef((ulong)valBuf, (ulong)valLen));
+                }
+                else
+                {
+                    byte[] nameBytes = Encoding.UTF8.GetBytes(eventName);
+                    byte[] valBytes = Encoding.UTF8.GetBytes(value);
+                    fixed (byte* namePtr = nameBytes)
+                    fixed (byte* valPtr = valBytes)
+                    {
+                        DispatchToGameObject(
+                            target,
+                            RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)nameBytes.Length),
+                            EventKind.Str,
+                            RilsValue.FromBorrowedStrRef((ulong)valPtr, (ulong)valBytes.Length));
+                    }
+                }
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
-        internal void SendI32(GameObject target, string eventName, int value)
-        {
-            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
-            try
-            {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventI32, payload, "on_event_i32"));
-            }
-            finally
-            {
-                _dispatchDepth--;
-            }
-        }
-
-        internal void SendF32(GameObject target, string eventName, float value)
-        {
-            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
-            try
-            {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventF32, payload, "on_event_f32"));
-            }
-            finally
-            {
-                _dispatchDepth--;
-            }
-        }
-
-        internal void SendBool(GameObject target, string eventName, bool value)
-        {
-            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
-            try
-            {
-                RilsValue payload = RilsValue.From(value);
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventBool, payload, "on_event_bool"));
-            }
-            finally
-            {
-                _dispatchDepth--;
-            }
-        }
-
-        internal void SendStr(GameObject target, string eventName, string value)
-        {
-            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
-            try
-            {
-                RilsValue payload = RilsValue.FromStrRef(value);
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventStr, payload, "on_event_str"));
-            }
-            finally
-            {
-                _dispatchDepth--;
-            }
-        }
-
-        internal void SendVec3(GameObject target, string eventName, Vector3 value)
-        {
-            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
-            try
-            {
-                RilsValue payload = RilsValue.From(RilsInlineValue.FromF32(value.x, value.y, value.z));
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventVec3, payload, "on_event_vec3"));
-            }
-            finally
-            {
-                _dispatchDepth--;
-            }
-        }
+        internal void SendVec3(GameObject target, string eventName, Vector3 value) =>
+            SendManagedWithPayload(target, eventName, EventKind.Vec3, RilsValue.From(RilsInlineValue.FromF32(value.x, value.y, value.z)));
 
         internal void SendObject(GameObject target, string eventName, GameObject value)
         {
-            if (target == null || value == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
+            if (value == null) return;
+            SendManagedWithPayload(target, eventName, EventKind.Object, RilsValue.From(_runtime.AcquireObjectHandle(value)));
+        }
+
+        private unsafe void SendManagedWithPayload(GameObject target, string eventName, EventKind kind, RilsValue payload)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
             try
             {
-                RilsValue payload = RilsValue.From(_runtime.AcquireObjectHandle(value));
-                DispatchToGameObject(target, b => DispatchPayload(b, eventName, b.Methods!.OnEventObject, payload, "on_event_object"));
+                int maxBytes = Encoding.UTF8.GetMaxByteCount(eventName.Length);
+                if (maxBytes <= StackUtf8Limit)
+                {
+                    byte* buf = stackalloc byte[StackUtf8Limit];
+                    int len = EncodeUtf8(eventName, buf, StackUtf8Limit);
+                    DispatchToGameObject(target, RilsValue.FromBorrowedStrRef((ulong)buf, (ulong)len), kind, payload);
+                }
+                else
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(eventName);
+                    fixed (byte* ptr = bytes)
+                    {
+                        DispatchToGameObject(target, RilsValue.FromBorrowedStrRef((ulong)ptr, (ulong)bytes.Length), kind, payload);
+                    }
+                }
             }
-            finally
-            {
-                _dispatchDepth--;
-            }
+            finally { _dispatchDepth--; }
         }
 
         internal void Clear()
         {
-            _rilsSubscribers.Clear();
+            _topicsByName.Clear();
+            _topicsByHash.Clear();
             _behaviourTopics.Clear();
-            _managedUnit.Clear();
-            _managedI32.Clear();
-            _managedF32.Clear();
-            _managedBool.Clear();
-            _managedStr.Clear();
-            _managedVec3.Clear();
-            _managedObject.Clear();
+            for (int i = 0; i < MaxDispatchDepth; i++)
+            {
+                _rilsSnapshotPool[i].Clear();
+                _goScratchPool[i].Clear();
+            }
             _dispatchDepth = 0;
         }
 
@@ -542,124 +750,307 @@ namespace Rils.Unity
             return true;
         }
 
-        private void DispatchToSubscribers(string eventName, Action<RilsBehaviour> invoker)
+        private void DispatchToTopicRils(TopicEntry topic, RilsValue nameVal, EventKind kind, RilsValue payload)
         {
-            if (!_rilsSubscribers.TryGetValue(eventName, out List<RilsBehaviour>? list) || list.Count == 0)
+            List<RilsBehaviour> list = topic.RilsSubscribers;
+            int count = list.Count;
+            if (count == 0) return;
+
+            List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
+            snapshot.Clear();
+            for (int i = 0; i < count; i++)
             {
-                return;
+                snapshot.Add(list[i]);
             }
-            RilsBehaviour[] snapshot = list.ToArray();
-            for (int i = 0; i < snapshot.Length; i++)
+
+            try
             {
-                RilsBehaviour b = snapshot[i];
-                if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState || b.Methods == null)
+                for (int i = 0; i < snapshot.Count; i++)
                 {
-                    continue;
-                }
-                invoker(b);
-            }
-        }
-
-        private void DispatchToGameObject(GameObject target, Action<RilsBehaviour> invoker)
-        {
-            RilsBehaviour[] behaviours = target.GetComponents<RilsBehaviour>();
-            for (int i = 0; i < behaviours.Length; i++)
-            {
-                RilsBehaviour b = behaviours[i];
-                if (b == null || b.IsReleased || !b.isActiveAndEnabled)
-                {
-                    continue;
-                }
-                if (!b.EnsureStateCreated() || b.Methods == null || !b.Methods.HasAnyEventHook)
-                {
-                    continue;
-                }
-                invoker(b);
-            }
-        }
-
-        private void DispatchUnit(RilsBehaviour behaviour, string eventName)
-        {
-            if (behaviour.Methods == null || !behaviour.Methods.OnEvent.IsValid || behaviour.Program == null || behaviour.State == null)
-            {
-                return;
-            }
-            behaviour.Program.InvokeEvent2(
-                _runtime.Output,
-                _runtime,
-                behaviour,
-                behaviour.State,
-                behaviour.Methods.OnEvent,
-                behaviour.SelfValue,
-                RilsValue.FromStrRef(eventName),
-                "on_event");
-        }
-
-        private void DispatchPayload(
-            RilsBehaviour behaviour,
-            string eventName,
-            RilsTraitMethodHandle method,
-            RilsValue payload,
-            string methodLabel)
-        {
-            if (!method.IsValid || behaviour.Program == null || behaviour.State == null)
-            {
-                return;
-            }
-            behaviour.Program.InvokeEvent3(
-                _runtime.Output,
-                _runtime,
-                behaviour,
-                behaviour.State,
-                method,
-                behaviour.SelfValue,
-                RilsValue.FromStrRef(eventName),
-                payload,
-                methodLabel);
-        }
-
-        private static void AddManaged<T>(Dictionary<string, List<T>> table, string name, T handler)
-            where T : Delegate
-        {
-            if (!table.TryGetValue(name, out List<T>? list))
-            {
-                list = new List<T>(2);
-                table[name] = list;
-            }
-            if (!list.Contains(handler))
-            {
-                list.Add(handler);
-            }
-        }
-
-        private static void RemoveManaged<T>(Dictionary<string, List<T>> table, string name, T handler)
-            where T : Delegate
-        {
-            if (table.TryGetValue(name, out List<T>? list))
-            {
-                list.Remove(handler);
-                if (list.Count == 0)
-                {
-                    table.Remove(name);
+                    RilsBehaviour b = snapshot[i];
+                    if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState) continue;
+                    InvokeBehaviourEvent(b, nameVal, kind, payload);
                 }
             }
+            finally
+            {
+                snapshot.Clear();
+            }
         }
 
-        private static void InvokeManaged<T>(Dictionary<string, List<T>> table, string name, Action<T> call)
-            where T : Delegate
+        private void DispatchToGameObject(GameObject target, RilsValue nameVal, EventKind kind, RilsValue payload)
         {
-            if (!table.TryGetValue(name, out List<T>? list) || list.Count == 0) return;
-            T[] snapshot = list.ToArray();
-            for (int i = 0; i < snapshot.Length; i++)
+            int goId = target.GetInstanceID();
+            if (_runtime.TryGetBehavioursOnGameObject(goId, out List<RilsBehaviour>? indexed)
+                && indexed != null
+                && indexed.Count > 0)
             {
+                if (indexed.Count == 1)
+                {
+                    RilsBehaviour b = indexed[0];
+                    if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                    {
+                        InvokeBehaviourEvent(b, nameVal, kind, payload);
+                    }
+                    return;
+                }
+
+                List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
+                snapshot.Clear();
+                for (int i = 0; i < indexed.Count; i++) snapshot.Add(indexed[i]);
                 try
                 {
-                    call(snapshot[i]);
+                    for (int i = 0; i < snapshot.Count; i++)
+                    {
+                        RilsBehaviour b = snapshot[i];
+                        if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                        {
+                            InvokeBehaviourEvent(b, nameVal, kind, payload);
+                        }
+                    }
                 }
-                catch (Exception ex)
+                finally
                 {
-                    Debug.LogException(ex);
+                    snapshot.Clear();
                 }
+                return;
+            }
+
+            // Fallback for unawakened GameObjects not yet in `_behavioursByGameObjectId`:
+            // zero-GC `GetComponents(List<T>)` overload lazily creates state (which populates the index).
+            List<RilsBehaviour> scratch = _goScratchPool[_dispatchDepth - 1];
+            scratch.Clear();
+            target.GetComponents(scratch);
+            try
+            {
+                for (int i = 0; i < scratch.Count; i++)
+                {
+                    RilsBehaviour b = scratch[i];
+                    if (b == null || b.IsReleased || !b.isActiveAndEnabled) continue;
+                    if (!b.EnsureStateCreated()) continue;
+                    InvokeBehaviourEvent(b, nameVal, kind, payload);
+                }
+            }
+            finally
+            {
+                scratch.Clear();
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void InvokeBehaviourEvent(RilsBehaviour b, RilsValue nameVal, EventKind kind, RilsValue payload)
+        {
+            RilsUnityRuntime.BehaviourMethodTable? methods = b.Methods;
+            RilsUnityRuntime.LoadedProgram? program = b.Program;
+            RilsScriptValue? state = b.State;
+            if (methods == null || !methods.HasAnyEventHook || program == null || state == null) return;
+
+            switch (kind)
+            {
+                case EventKind.Unit:
+                    if (methods.OnEvent.IsValid)
+                    {
+                        program.InvokeEvent2(_runtime.Output, _runtime, b, state, methods.OnEvent, b.SelfValue, nameVal, "on_event");
+                    }
+                    break;
+                case EventKind.I32:
+                    if (methods.OnEventI32.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventI32, b.SelfValue, nameVal, payload, "on_event_i32");
+                    }
+                    break;
+                case EventKind.F32:
+                    if (methods.OnEventF32.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventF32, b.SelfValue, nameVal, payload, "on_event_f32");
+                    }
+                    break;
+                case EventKind.Bool:
+                    if (methods.OnEventBool.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventBool, b.SelfValue, nameVal, payload, "on_event_bool");
+                    }
+                    break;
+                case EventKind.Str:
+                    if (methods.OnEventStr.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventStr, b.SelfValue, nameVal, payload, "on_event_str");
+                    }
+                    break;
+                case EventKind.Vec3:
+                    if (methods.OnEventVec3.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventVec3, b.SelfValue, nameVal, payload, "on_event_vec3");
+                    }
+                    break;
+                case EventKind.Object:
+                    if (methods.OnEventObject.IsValid)
+                    {
+                        program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventObject, b.SelfValue, nameVal, payload, "on_event_object");
+                    }
+                    break;
+            }
+        }
+
+        private TopicEntry GetOrCreateTopic(string name)
+        {
+            if (_topicsByName.TryGetValue(name, out TopicEntry? existing))
+            {
+                return existing;
+            }
+            byte[] utf8 = Encoding.UTF8.GetBytes(name);
+            ulong hash = HashUtf8(utf8);
+            var created = new TopicEntry(name, utf8, hash);
+            _topicsByName[name] = created;
+            if (!_topicsByHash.TryGetValue(hash, out List<TopicEntry>? bucket))
+            {
+                bucket = new List<TopicEntry>(1);
+                _topicsByHash[hash] = bucket;
+            }
+            bucket.Add(created);
+            return created;
+        }
+
+        private void PruneTopicIfEmpty(TopicEntry topic)
+        {
+            if (!topic.IsEmpty) return;
+            _topicsByName.Remove(topic.Name);
+            if (_topicsByHash.TryGetValue(topic.Utf8Hash, out List<TopicEntry>? bucket))
+            {
+                bucket.Remove(topic);
+                if (bucket.Count == 0) _topicsByHash.Remove(topic.Utf8Hash);
+            }
+        }
+
+        private unsafe bool TryLookupTopicRaw(RilsRawValue rawName, out TopicEntry? topic)
+        {
+            if (_topicsByHash.Count == 0)
+            {
+                topic = null;
+                return false;
+            }
+            if (rawName.IsBorrowedStrRef)
+            {
+                int len = checked((int)rawName.High);
+                if (len == 0)
+                {
+                    topic = null;
+                    return false;
+                }
+                byte* ptr = (byte*)rawName.Low;
+                ulong hash = HashUtf8Ptr(ptr, len);
+                if (_topicsByHash.TryGetValue(hash, out List<TopicEntry>? bucket))
+                {
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        TopicEntry candidate = bucket[i];
+                        if (Utf8Equals(candidate.Utf8Bytes, ptr, len))
+                        {
+                            topic = candidate;
+                            return true;
+                        }
+                    }
+                }
+                topic = null;
+                return false;
+            }
+            string fallbackName = rawName.AsStrRef();
+            return _topicsByName.TryGetValue(fallbackName, out topic);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong HashUtf8(byte[] bytes)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                hash ^= bytes[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe ulong HashUtf8Ptr(byte* ptr, int len)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = 0; i < len; i++)
+            {
+                hash ^= ptr[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe bool Utf8Equals(byte[] expected, byte* ptr, int len)
+        {
+            if (expected.Length != len) return false;
+            for (int i = 0; i < len; i++)
+            {
+                if (expected[i] != ptr[i]) return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe int EncodeUtf8(string text, byte* dst, int capacity)
+        {
+            if (text.Length == 0) return 0;
+            fixed (char* src = text)
+            {
+                return Encoding.UTF8.GetBytes(src, text.Length, dst, capacity);
+            }
+        }
+
+        private static void AddManaged<T>(ref List<T>? list, T handler) where T : Delegate
+        {
+            if (list == null) list = new List<T>(2);
+            if (!list.Contains(handler)) list.Add(handler);
+        }
+
+        private void RemoveManaged<T>(string name, Func<TopicEntry, List<T>?> selector, T handler) where T : Delegate
+        {
+            if (!_topicsByName.TryGetValue(name, out TopicEntry? topic)) return;
+            List<T>? list = selector(topic);
+            if (list != null)
+            {
+                list.Remove(handler);
+                PruneTopicIfEmpty(topic);
+            }
+        }
+
+        private static void InvokeManagedUnit(List<Action>? list)
+        {
+            if (list == null || list.Count == 0) return;
+            if (list.Count == 1)
+            {
+                try { list[0](); }
+                catch (Exception ex) { Debug.LogException(ex); }
+                return;
+            }
+            Action[] snapshot = list.ToArray();
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                try { snapshot[i](); }
+                catch (Exception ex) { Debug.LogException(ex); }
+            }
+        }
+
+        private static void InvokeManagedArg<TArg>(List<Action<TArg>>? list, TArg arg)
+        {
+            if (list == null || list.Count == 0) return;
+            if (list.Count == 1)
+            {
+                try { list[0](arg); }
+                catch (Exception ex) { Debug.LogException(ex); }
+                return;
+            }
+            Action<TArg>[] snapshot = list.ToArray();
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                try { snapshot[i](arg); }
+                catch (Exception ex) { Debug.LogException(ex); }
             }
         }
     }

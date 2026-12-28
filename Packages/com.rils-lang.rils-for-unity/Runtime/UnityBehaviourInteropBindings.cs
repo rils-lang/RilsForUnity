@@ -300,120 +300,93 @@ namespace Rils.Unity
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitDesc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                RilsUnityRuntime.Current?.EventBus.Emit(name);
+                RilsUnityRuntime.Current?.EventBus.EmitFromRils(arguments[0]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitI32Desc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                int value = arguments[1].AsI32();
-                RilsUnityRuntime.Current?.EventBus.EmitI32(name, value);
+                RilsUnityRuntime.Current?.EventBus.EmitI32FromRils(arguments[0], arguments[1].AsI32());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitF32Desc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                float value = arguments[1].AsF32();
-                RilsUnityRuntime.Current?.EventBus.EmitF32(name, value);
+                RilsUnityRuntime.Current?.EventBus.EmitF32FromRils(arguments[0], arguments[1].AsF32());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitBoolDesc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                bool value = arguments[1].AsBool();
-                RilsUnityRuntime.Current?.EventBus.EmitBool(name, value);
+                RilsUnityRuntime.Current?.EventBus.EmitBoolFromRils(arguments[0], arguments[1].AsBool());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitStrDesc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                string value = arguments[1].AsStrRef();
-                RilsUnityRuntime.Current?.EventBus.EmitStr(name, value);
+                RilsUnityRuntime.Current?.EventBus.EmitStrFromRils(arguments[0], arguments[1]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitVec3Desc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
-                RilsRawValue v = arguments[1];
-                Vector3 vec = new Vector3(v.GetInlineF32_0(), v.GetInlineF32_1(), v.GetInlineF32_2());
-                RilsUnityRuntime.Current?.EventBus.EmitVec3(name, vec);
+                RilsUnityRuntime.Current?.EventBus.EmitVec3FromRils(arguments[0], arguments[1]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventEmitObjectDesc, arguments =>
             {
-                string name = arguments[0].AsStrRef();
                 GameObject obj = ResolveGameObject(handles, arguments[1]);
-                RilsUnityRuntime.Current?.EventBus.EmitObject(name, obj);
+                RilsUnityRuntime.Current?.EventBus.EmitObjectFromRils(arguments[0], arguments[1], obj);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendDesc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                RilsUnityRuntime.Current?.EventBus.Send(target, name);
+                RilsUnityRuntime.Current?.EventBus.SendFromRils(target, arguments[1]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendI32Desc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                int value = arguments[2].AsI32();
-                RilsUnityRuntime.Current?.EventBus.SendI32(target, name, value);
+                RilsUnityRuntime.Current?.EventBus.SendI32FromRils(target, arguments[1], arguments[2].AsI32());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendF32Desc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                float value = arguments[2].AsF32();
-                RilsUnityRuntime.Current?.EventBus.SendF32(target, name, value);
+                RilsUnityRuntime.Current?.EventBus.SendF32FromRils(target, arguments[1], arguments[2].AsF32());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendBoolDesc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                bool value = arguments[2].AsBool();
-                RilsUnityRuntime.Current?.EventBus.SendBool(target, name, value);
+                RilsUnityRuntime.Current?.EventBus.SendBoolFromRils(target, arguments[1], arguments[2].AsBool());
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendStrDesc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                string value = arguments[2].AsStrRef();
-                RilsUnityRuntime.Current?.EventBus.SendStr(target, name, value);
+                RilsUnityRuntime.Current?.EventBus.SendStrFromRils(target, arguments[1], arguments[2]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendVec3Desc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                RilsRawValue v = arguments[2];
-                Vector3 vec = new Vector3(v.GetInlineF32_0(), v.GetInlineF32_1(), v.GetInlineF32_2());
-                RilsUnityRuntime.Current?.EventBus.SendVec3(target, name, vec);
+                RilsUnityRuntime.Current?.EventBus.SendVec3FromRils(target, arguments[1], arguments[2]);
                 return RilsRawValue.Unit;
             }));
 
             registry.Register(RilsHostFunction.FromRaw(EventSendObjectDesc, arguments =>
             {
                 GameObject target = ResolveGameObject(handles, arguments[0]);
-                string name = arguments[1].AsStrRef();
-                GameObject obj = ResolveGameObject(handles, arguments[2]);
-                RilsUnityRuntime.Current?.EventBus.SendObject(target, name, obj);
+                RilsUnityRuntime.Current?.EventBus.SendObjectFromRils(target, arguments[1], arguments[2]);
                 return RilsRawValue.Unit;
             }));
         }

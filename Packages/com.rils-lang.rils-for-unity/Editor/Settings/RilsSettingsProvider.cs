@@ -12,6 +12,7 @@ namespace Rils.Unity.Editor
     internal sealed class RilsSettingsProvider : SettingsProvider
     {
         private bool _buildOnPlayMode = true;
+        private bool _autoHotReloadInPlayMode = true;
         private RilsBytecodePruneSetting _editorPruneMode = RilsBytecodePruneSetting.Library;
         private RilsBytecodePruneSetting _playerPruneMode = RilsBytecodePruneSetting.Library;
         private RilsBindingEmissionMode _bindingEmissionMode = RilsBindingEmissionMode.Full;
@@ -53,6 +54,7 @@ namespace Rils.Unity.Editor
         {
             RilsProjectSettings settings = RilsProjectSettings.instance;
             _buildOnPlayMode = settings.BuildOnPlayMode;
+            _autoHotReloadInPlayMode = settings.AutoHotReloadInPlayMode;
             _editorPruneMode = settings.EditorPruneMode;
             _playerPruneMode = settings.PlayerPruneMode;
             _bindingEmissionMode = settings.BindingEmissionMode;
@@ -85,6 +87,11 @@ namespace Rils.Unity.Editor
                     MessageType.None);
 
                 _buildOnPlayMode = EditorGUILayout.Toggle("Build On Enter Play Mode", _buildOnPlayMode);
+                _autoHotReloadInPlayMode = EditorGUILayout.Toggle(
+                    new GUIContent(
+                        "Auto Hot-Reload In Play Mode",
+                        "Automatically recompile changed .rils crates and swap the live VM in-place during Play Mode (preserving behaviour field state, zero Domain Reload)."),
+                    _autoHotReloadInPlayMode);
                 _editorPruneMode = (RilsBytecodePruneSetting)EditorGUILayout.EnumPopup(
                     "Editor Bytecode Prune",
                     _editorPruneMode);
@@ -367,6 +374,7 @@ namespace Rils.Unity.Editor
         {
             RilsProjectSettings settings = RilsProjectSettings.instance;
             settings.BuildOnPlayMode = _buildOnPlayMode;
+            settings.AutoHotReloadInPlayMode = _autoHotReloadInPlayMode;
             settings.EditorPruneMode = _editorPruneMode;
             settings.PlayerPruneMode = _playerPruneMode;
             settings.BindingEmissionMode = _bindingEmissionMode;

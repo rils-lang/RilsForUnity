@@ -1,17 +1,42 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using Rils.CSharp;
 using RilsForUnity;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Debug = UnityEngine.Debug;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
 
 namespace Rils.Unity
 {
+    public readonly struct RilsHotReloadResult
+    {
+        public readonly int ReloadedCount;
+        public readonly int PreservedStateCount;
+        public readonly int FailedCount;
+        public readonly long ElapsedMilliseconds;
+        public readonly string ErrorMessage;
+
+        public RilsHotReloadResult(
+            int reloadedCount,
+            int preservedStateCount,
+            int failedCount,
+            long elapsedMilliseconds,
+            string errorMessage)
+        {
+            ReloadedCount = reloadedCount;
+            PreservedStateCount = preservedStateCount;
+            FailedCount = failedCount;
+            ElapsedMilliseconds = elapsedMilliseconds;
+            ErrorMessage = errorMessage ?? string.Empty;
+        }
+    }
+
     /// Global shared Rils VM runtime for Unity Play Mode and Player sessions.
     /// Owns a single `RilsRuntime`, frozen `RilsHostRegistry`, shared `UnityObjectHandleTable`,
     /// context-aware output router, and cached `RilsModule` + `RilsInstance` per compiled
@@ -752,7 +777,11 @@ namespace Rils.Unity
             _hosts.Freeze();
         }
 
-        public static RilsUnityRuntime? Current => _current;
+        public static RilsUnityRuntime? Current => _current != null && !_current._disposed ? _current : null;
+
+        public static bool HasActiveInstance => _current != null && !_current._disposed;
+
+        public static int HotReloadGeneration => _hotReloadGeneration;
 
         public static bool IsShuttingDown => _shuttingDown;
 
@@ -786,6 +815,30 @@ namespace Rils.Unity
                 for (int i = 0; i < _programList.Count; i++) total += _programList[i].ActiveFixedUpdateCount;
                 return total;
             }
+        }
+
+        private double _lastUpdateMs;
+        private double _lastFixedUpdateMs;
+        private double _lastLateUpdateMs;
+        private static int _hotReloadGeneration;
+
+        public double LastUpdateMs => _lastUpdateMs;
+
+        public double LastFixedUpdateMs => _lastFixedUpdateMs;
+
+        public double LastLateUpdateMs => _lastLateUpdateMs;
+
+        public List<RilsBehaviour> SnapshotActiveBehaviours()
+        {
+            var result = new List<RilsBehaviour>(_behaviours.Count);
+            foreach (RilsBehaviour behaviour in _behaviours)
+            {
+                if (behaviour != null)
+                {
+                    result.Add(behaviour);
+                }
+            }
+            return result;
         }
 
         public int ActiveLateUpdateCount
@@ -1139,12 +1192,93 @@ namespace Rils.Unity
         private void TickLifecyclePhase(TickPhase phase, float deltaTime)
         {
             if (_disposed || _programList.Count == 0) return;
+            long startTicks = Stopwatch.GetTimestamp();
             RilsValue dtValue = RilsValue.From(deltaTime);
             for (int i = 0; i < _programList.Count && !_disposed; i++)
             {
                 LoadedProgram program = _programList[i];
                 program.TickPhaseBatch(phase, _output, dtValue);
             }
+            double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+            switch (phase)
+            {
+                case TickPhase.Update: _lastUpdateMs = elapsedMs; break;
+                case TickPhase.FixedUpdate: _lastFixedUpdateMs = elapsedMs; break;
+                case TickPhase.LateUpdate: _lastLateUpdateMs = elapsedMs; break;
+            }
+        }
+
+        /// Hot-reloads the shared Rils VM session in-place during Play Mode (zero Unity Domain Reload),
+        /// capturing every active `RilsBehaviour`'s live serialized field state before teardown and
+        /// restoring it onto the freshly compiled `.rilsbc` modules.
+        public static RilsHotReloadResult HotReloadInPlace()
+        {
+            var stopwatch = Stopwatch.StartNew();
+            if (_shuttingDown)
+            {
+                return new RilsHotReloadResult(0, 0, 0, 0, "Runtime is shutting down.");
+            }
+
+            RilsUnityRuntime? oldRuntime = _current;
+            if (oldRuntime == null || oldRuntime._disposed)
+            {
+                return new RilsHotReloadResult(0, 0, 0, 0, string.Empty);
+            }
+
+            var liveEntries = new List<(RilsBehaviour Behaviour, Dictionary<string, RilsSerializedFieldValue> Snapshot)>(
+                oldRuntime._behaviours.Count);
+
+            foreach (RilsBehaviour behaviour in oldRuntime._behaviours)
+            {
+                if (behaviour == null || behaviour.IsReleased || behaviour.Entry == null) continue;
+                Dictionary<string, RilsSerializedFieldValue> snap = behaviour.CaptureLiveStateSnapshot();
+                liveEntries.Add((behaviour, snap));
+            }
+
+            // Detach all active behaviours without triggering OnDestroy before disposing the old VM.
+            for (int i = 0; i < liveEntries.Count; i++)
+            {
+                liveEntries[i].Behaviour.DetachForHotReload();
+            }
+
+            _current = null;
+            oldRuntime.Dispose();
+
+            int reloaded = 0;
+            int preserved = 0;
+            int failed = 0;
+            string firstError = string.Empty;
+
+            if (liveEntries.Count > 0)
+            {
+                RilsUnityRuntime newRuntime = GetOrCreate();
+                _hotReloadGeneration++;
+                for (int i = 0; i < liveEntries.Count; i++)
+                {
+                    (RilsBehaviour behaviour, Dictionary<string, RilsSerializedFieldValue> snapshot) = liveEntries[i];
+                    if (behaviour == null) continue;
+                    if (behaviour.ReattachAfterHotReload(newRuntime, snapshot))
+                    {
+                        reloaded++;
+                        if (snapshot.Count > 0) preserved++;
+                    }
+                    else
+                    {
+                        failed++;
+                        if (string.IsNullOrEmpty(firstError) && !string.IsNullOrEmpty(behaviour.LastErrorMessage))
+                        {
+                            firstError = behaviour.LastErrorMessage!;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                _hotReloadGeneration++;
+            }
+
+            stopwatch.Stop();
+            return new RilsHotReloadResult(reloaded, preserved, failed, stopwatch.ElapsedMilliseconds, firstError);
         }
 
         public void PruneDestroyedHandles()

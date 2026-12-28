@@ -21,6 +21,9 @@ namespace Rils.Unity.Editor
         internal readonly bool CacheHit;
         internal readonly bool DiskWritten;
         internal readonly string ErrorMessage;
+        internal readonly string ErrorSourcePath;
+        internal readonly int ErrorLine;
+        internal readonly int ErrorColumn;
 
         internal RilsCrateBuildRecord(
             string artifactKey,
@@ -29,7 +32,10 @@ namespace Rils.Unity.Editor
             long elapsedMilliseconds,
             bool cacheHit,
             bool diskWritten,
-            string errorMessage)
+            string errorMessage,
+            string errorSourcePath = "",
+            int errorLine = 0,
+            int errorColumn = 0)
         {
             ArtifactKey = artifactKey;
             Succeeded = succeeded;
@@ -38,6 +44,9 @@ namespace Rils.Unity.Editor
             CacheHit = cacheHit;
             DiskWritten = diskWritten;
             ErrorMessage = errorMessage;
+            ErrorSourcePath = errorSourcePath ?? string.Empty;
+            ErrorLine = errorLine;
+            ErrorColumn = errorColumn;
         }
     }
 
@@ -341,7 +350,12 @@ namespace Rils.Unity.Editor
                     RilsBatchCompileResult res = results[i];
                     if (!res.Succeeded)
                     {
-                        Debug.LogError($"[RilsBuild] Failed to compile '{job.EntryAssetPath}': {res.Error}");
+                        Exception error = res.Error ?? new InvalidOperationException("Compilation failed");
+                        string formatted = RilsSourceDiagnostics.FormatCompileError(
+                            job.EntryAssetPath,
+                            error,
+                            out RilsSourceLocation? loc);
+                        Debug.LogError(formatted);
                         BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
                             job.ArtifactKey,
                             succeeded: false,
@@ -349,7 +363,10 @@ namespace Rils.Unity.Editor
                             elapsedMilliseconds: res.ElapsedMilliseconds,
                             cacheHit: false,
                             diskWritten: false,
-                            errorMessage: res.Error?.Message ?? "Compilation failed");
+                            errorMessage: error.Message,
+                            errorSourcePath: loc.HasValue ? loc.Value.DisplayPath : job.EntryAssetPath,
+                            errorLine: loc.HasValue ? loc.Value.Line : 0,
+                            errorColumn: loc.HasValue ? loc.Value.Column : 0);
                         failed++;
                         continue;
                     }
@@ -517,7 +534,11 @@ namespace Rils.Unity.Editor
             catch (Exception exception)
             {
                 stopwatch.Stop();
-                Debug.LogError($"[RilsBuild] Failed to compile '{entryAssetPath}': {exception}");
+                string formatted = RilsSourceDiagnostics.FormatCompileError(
+                    entryAssetPath,
+                    exception,
+                    out RilsSourceLocation? loc);
+                Debug.LogError(formatted);
                 var failedRecord = new RilsCrateBuildRecord(
                     artifactKey,
                     succeeded: false,
@@ -525,7 +546,10 @@ namespace Rils.Unity.Editor
                     elapsedMilliseconds: stopwatch.ElapsedMilliseconds,
                     cacheHit: false,
                     diskWritten: false,
-                    errorMessage: exception.Message);
+                    errorMessage: exception.Message,
+                    errorSourcePath: loc.HasValue ? loc.Value.DisplayPath : entryAssetPath,
+                    errorLine: loc.HasValue ? loc.Value.Line : 0,
+                    errorColumn: loc.HasValue ? loc.Value.Column : 0);
                 BuildRecords[artifactKey] = failedRecord;
                 return failedRecord;
             }

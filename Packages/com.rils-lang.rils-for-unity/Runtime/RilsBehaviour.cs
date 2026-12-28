@@ -34,7 +34,42 @@ namespace Rils.Unity
         private int _lateUpdateSlot = -1;
         private byte _pendingTickAddMask;
 
+        internal delegate string? RuntimeErrorFormatter(
+            string behaviourName,
+            string lifecycleHook,
+            Exception exception,
+            out string? sourcePath,
+            out int line);
+
+        internal static RuntimeErrorFormatter? EditorFormatRuntimeError;
+
+        private string? _lastErrorMessage;
+        private string? _lastErrorHook;
+        private string? _lastErrorSourcePath;
+        private int _lastErrorLine;
+
         public RilsEntryAsset? Entry => _entry;
+
+        public string? LastErrorMessage => _lastErrorMessage;
+
+        public string? LastErrorHook => _lastErrorHook;
+
+        public string? LastErrorSourcePath => _lastErrorSourcePath;
+
+        public int LastErrorLine => _lastErrorLine;
+
+        public void ClearLastError()
+        {
+            _lastErrorMessage = null;
+            _lastErrorHook = null;
+            _lastErrorSourcePath = null;
+            _lastErrorLine = 0;
+        }
+
+        public void ClearAllSerializedFieldOverrides()
+        {
+            _serializedFields.Clear();
+        }
 
         public IReadOnlyList<RilsSerializedFieldValue> SerializedFields => _serializedFields;
 
@@ -431,10 +466,26 @@ namespace Rils.Unity
 
         internal void ReportLifecycleError(string functionName, Exception exception)
         {
-            Debug.LogException(
-                new InvalidOperationException(
-                    $"Rils lifecycle function '{functionName}' failed for '{name}'.", exception),
-                this);
+            _lastErrorHook = functionName;
+            _lastErrorMessage = exception.Message;
+            _lastErrorSourcePath = null;
+            _lastErrorLine = 0;
+
+            RuntimeErrorFormatter? formatter = EditorFormatRuntimeError;
+            string? formatted = formatter != null
+                ? formatter(name, functionName, exception, out _lastErrorSourcePath, out _lastErrorLine)
+                : null;
+            if (!string.IsNullOrEmpty(formatted))
+            {
+                Debug.LogError(formatted, this);
+            }
+            else
+            {
+                Debug.LogException(
+                    new InvalidOperationException(
+                        $"Rils lifecycle function '{functionName}' failed for '{name}'.", exception),
+                    this);
+            }
             if (_disableOnError)
             {
                 _program?.UnregisterAllTickPhases(this);
@@ -444,7 +495,10 @@ namespace Rils.Unity
 
         private const int MaxFieldNestingDepth = 8;
 
-        private List<RilsFieldPathOverride> BuildInitialPathOverrides(RilsEntryAsset entry, RilsUnityRuntime runtime)
+        private List<RilsFieldPathOverride> BuildInitialPathOverrides(
+            RilsEntryAsset entry,
+            RilsUnityRuntime runtime,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot = null)
         {
             var overrides = new List<RilsFieldPathOverride>();
             IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
@@ -454,8 +508,36 @@ namespace Rils.Unity
             }
 
             var segments = new List<RilsPathSegment>(4);
-            CollectStructOverrides(entry, runtime, schemas, string.Empty, segments, overrides, 0);
+            CollectStructOverrides(entry, runtime, schemas, string.Empty, segments, overrides, 0, liveSnapshot);
             return overrides;
+        }
+
+        private RilsSerializedFieldValue? FindFieldValue(
+            string key,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot)
+        {
+            if (liveSnapshot != null && liveSnapshot.TryGetValue(key, out RilsSerializedFieldValue? snap))
+            {
+                return snap;
+            }
+            return FindSerializedField(key);
+        }
+
+        private bool HasAnyOverrideWithPrefix(
+            string prefix,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot)
+        {
+            if (liveSnapshot != null)
+            {
+                foreach (KeyValuePair<string, RilsSerializedFieldValue> pair in liveSnapshot)
+                {
+                    if (pair.Value.HasOverride && pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return HasAnyOverrideWithPrefix(prefix);
         }
 
         private void CollectStructOverrides(
@@ -465,7 +547,8 @@ namespace Rils.Unity
             string keyPrefix,
             List<RilsPathSegment> segPrefix,
             List<RilsFieldPathOverride> overrides,
-            int depth)
+            int depth,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot = null)
         {
             if (depth > MaxFieldNestingDepth) return;
 
@@ -486,7 +569,7 @@ namespace Rils.Unity
                 segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
                 try
                 {
-                    CollectFieldOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth);
+                    CollectFieldOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth, liveSnapshot);
                 }
                 finally
                 {
@@ -502,14 +585,15 @@ namespace Rils.Unity
             string fieldKey,
             List<RilsPathSegment> segPrefix,
             List<RilsFieldPathOverride> overrides,
-            int depth)
+            int depth,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot = null)
         {
             if (depth > MaxFieldNestingDepth) return;
 
             RilsCollectionKind colKind = schema.EffectiveCollectionKind;
             if (colKind != RilsCollectionKind.None)
             {
-                RilsSerializedFieldValue? lenStored = FindSerializedField(fieldKey + ".$len");
+                RilsSerializedFieldValue? lenStored = FindFieldValue(fieldKey + ".$len", liveSnapshot);
                 if (lenStored != null && lenStored.HasOverride)
                 {
                     int len = Math.Max(0, lenStored.VecLength);
@@ -532,7 +616,7 @@ namespace Rils.Unity
                                 segPrefix.Add(RilsPathSegment.Field(0));
                                 try
                                 {
-                                    CollectSingleValueOverrides(entry, runtime, mapKeySchema!, elemKey + ".$k", segPrefix, overrides, depth + 1);
+                                    CollectSingleValueOverrides(entry, runtime, mapKeySchema!, elemKey + ".$k", segPrefix, overrides, depth + 1, liveSnapshot);
                                 }
                                 finally
                                 {
@@ -542,7 +626,7 @@ namespace Rils.Unity
                                 segPrefix.Add(RilsPathSegment.Field(1));
                                 try
                                 {
-                                    CollectSingleValueOverrides(entry, runtime, mapValSchema!, elemKey + ".$v", segPrefix, overrides, depth + 1);
+                                    CollectSingleValueOverrides(entry, runtime, mapValSchema!, elemKey + ".$v", segPrefix, overrides, depth + 1, liveSnapshot);
                                 }
                                 finally
                                 {
@@ -551,7 +635,7 @@ namespace Rils.Unity
                             }
                             else
                             {
-                                CollectSingleValueOverrides(entry, runtime, schema, elemKey, segPrefix, overrides, depth + 1);
+                                CollectSingleValueOverrides(entry, runtime, schema, elemKey, segPrefix, overrides, depth + 1, liveSnapshot);
                             }
                         }
                         finally
@@ -563,7 +647,7 @@ namespace Rils.Unity
                 return;
             }
 
-            CollectSingleValueOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth);
+            CollectSingleValueOverrides(entry, runtime, schema, fieldKey, segPrefix, overrides, depth, liveSnapshot);
         }
 
         private void CollectSingleValueOverrides(
@@ -573,7 +657,8 @@ namespace Rils.Unity
             string key,
             List<RilsPathSegment> segPrefix,
             List<RilsFieldPathOverride> overrides,
-            int depth)
+            int depth,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot = null)
         {
             if (depth > MaxFieldNestingDepth) return;
 
@@ -582,14 +667,14 @@ namespace Rils.Unity
                 RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
                 if (nested != null && nested.Fields != null)
                 {
-                    CollectStructOverrides(entry, runtime, nested.Fields, key, segPrefix, overrides, depth + 1);
+                    CollectStructOverrides(entry, runtime, nested.Fields, key, segPrefix, overrides, depth + 1, liveSnapshot);
                 }
                 return;
             }
 
             if (schema.Kind == RilsSerializedFieldKind.UserEnum)
             {
-                RilsSerializedFieldValue? storedEnum = FindSerializedField(key);
+                RilsSerializedFieldValue? storedEnum = FindFieldValue(key, liveSnapshot);
                 RilsSerializedEnumSchema? enumSchema = entry.FindNestedEnum(schema.InnerTypeName);
                 bool hasStored = storedEnum != null && storedEnum.HasOverride;
                 bool isNone = schema.IsOption && (!hasStored || storedEnum!.IsOptionNone);
@@ -608,7 +693,7 @@ namespace Rils.Unity
                     {
                         string variantKeyPrefix = key + ".$v" + activeVariantIdx;
                         // Emit variant tag explicitly before child payload overrides if user edited payloads without changing variant 0.
-                        if (!hasStored && HasAnyOverrideWithPrefix(variantKeyPrefix + "."))
+                        if (!hasStored && HasAnyOverrideWithPrefix(variantKeyPrefix + ".", liveSnapshot))
                         {
                             RilsFieldPathValueKind evKind = schema.IsOption
                                 ? RilsFieldPathValueKind.OptionSomeEnum
@@ -625,13 +710,14 @@ namespace Rils.Unity
                             variantKeyPrefix,
                             segPrefix,
                             overrides,
-                            depth + 1);
+                            depth + 1,
+                            liveSnapshot);
                     }
                 }
                 return;
             }
 
-            CollectLeafOverride(entry, runtime, schema, key, segPrefix, overrides);
+            CollectLeafOverride(entry, runtime, schema, key, segPrefix, overrides, liveSnapshot);
         }
 
         private bool HasAnyOverrideWithPrefix(string prefix)
@@ -653,9 +739,10 @@ namespace Rils.Unity
             RilsSerializedFieldSchema schema,
             string key,
             List<RilsPathSegment> segPrefix,
-            List<RilsFieldPathOverride> overrides)
+            List<RilsFieldPathOverride> overrides,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot = null)
         {
-            RilsSerializedFieldValue? stored = FindSerializedField(key);
+            RilsSerializedFieldValue? stored = FindFieldValue(key, liveSnapshot);
             bool requiredRef = !schema.IsOption && schema.Kind == RilsSerializedFieldKind.UnityObject;
             if (requiredRef)
             {
@@ -749,6 +836,248 @@ namespace Rils.Unity
             _methods = null;
             _program = null;
             _runtime = null;
+        }
+
+        /// Clears the last runtime error and re-enables this behaviour if it was disabled on error.
+        public void RetryAfterError()
+        {
+            ClearLastError();
+            if (_destroyed) return;
+            if (!enabled)
+            {
+                enabled = true;
+            }
+            else if (HasLiveState && _started && isActiveAndEnabled)
+            {
+                RegisterActiveTickPhases();
+            }
+        }
+
+        /// Captures all live serialized field values (including nested structs, enums, and collections)
+        /// from the running VM instance so PlayMode hot-reload preserves in-memory gameplay state.
+        internal Dictionary<string, RilsSerializedFieldValue> CaptureLiveStateSnapshot()
+        {
+            var snapshot = new Dictionary<string, RilsSerializedFieldValue>(StringComparer.Ordinal);
+            if (!HasLiveState || _entry == null || _entry.SerializedFields == null || _entry.SerializedFields.Count == 0)
+            {
+                return snapshot;
+            }
+            var segments = new List<RilsPathSegment>(4);
+            SnapshotStructFields(_entry, _entry.SerializedFields, string.Empty, segments, snapshot, 0);
+            return snapshot;
+        }
+
+        private void SnapshotStructFields(
+            RilsEntryAsset entry,
+            IReadOnlyList<RilsSerializedFieldSchema> schemas,
+            string keyPrefix,
+            List<RilsPathSegment> segPrefix,
+            Dictionary<string, RilsSerializedFieldValue> snapshot,
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+            for (int i = 0; i < schemas.Count; i++)
+            {
+                RilsSerializedFieldSchema schema = schemas[i];
+                if (schema.Kind == RilsSerializedFieldKind.Unsupported) continue;
+                if (schema.EffectiveCollectionKind == RilsCollectionKind.HashMap
+                    && schema.KeyKind == RilsSerializedFieldKind.Unsupported)
+                {
+                    continue;
+                }
+
+                string fieldKey = string.IsNullOrEmpty(keyPrefix)
+                    ? schema.Name
+                    : keyPrefix + "." + schema.Name;
+
+                segPrefix.Add(RilsPathSegment.Field(checked((uint)schema.FieldIndex)));
+                try
+                {
+                    SnapshotField(entry, schema, fieldKey, segPrefix, snapshot, depth);
+                }
+                finally
+                {
+                    segPrefix.RemoveAt(segPrefix.Count - 1);
+                }
+            }
+        }
+
+        private void SnapshotField(
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string fieldKey,
+            List<RilsPathSegment> segPrefix,
+            Dictionary<string, RilsSerializedFieldValue> snapshot,
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+
+            RilsCollectionKind colKind = schema.EffectiveCollectionKind;
+            if (colKind != RilsCollectionKind.None)
+            {
+                if (!TryReadLiveVecLength(segPrefix.ToArray(), out int len)) return;
+                snapshot[fieldKey + ".$len"] = new RilsSerializedFieldValue
+                {
+                    Name = fieldKey + ".$len",
+                    HasOverride = true,
+                    VecLength = len,
+                };
+                RilsSerializedFieldSchema? mapKeySchema = colKind == RilsCollectionKind.HashMap
+                    ? schema.CreateMapKeySchema()
+                    : null;
+                RilsSerializedFieldSchema? mapValSchema = colKind == RilsCollectionKind.HashMap
+                    ? schema.CreateMapValueSchema()
+                    : null;
+
+                for (int elem = 0; elem < len; elem++)
+                {
+                    string elemKey = fieldKey + "[" + elem + "]";
+                    segPrefix.Add(RilsPathSegment.Element(checked((uint)elem)));
+                    try
+                    {
+                        if (colKind == RilsCollectionKind.HashMap)
+                        {
+                            segPrefix.Add(RilsPathSegment.Field(0));
+                            try
+                            {
+                                SnapshotSingleValue(entry, mapKeySchema!, elemKey + ".$k", segPrefix, snapshot, depth + 1);
+                            }
+                            finally
+                            {
+                                segPrefix.RemoveAt(segPrefix.Count - 1);
+                            }
+                            segPrefix.Add(RilsPathSegment.Field(1));
+                            try
+                            {
+                                SnapshotSingleValue(entry, mapValSchema!, elemKey + ".$v", segPrefix, snapshot, depth + 1);
+                            }
+                            finally
+                            {
+                                segPrefix.RemoveAt(segPrefix.Count - 1);
+                            }
+                        }
+                        else
+                        {
+                            SnapshotSingleValue(entry, schema, elemKey, segPrefix, snapshot, depth + 1);
+                        }
+                    }
+                    finally
+                    {
+                        segPrefix.RemoveAt(segPrefix.Count - 1);
+                    }
+                }
+                return;
+            }
+
+            SnapshotSingleValue(entry, schema, fieldKey, segPrefix, snapshot, depth);
+        }
+
+        private void SnapshotSingleValue(
+            RilsEntryAsset entry,
+            RilsSerializedFieldSchema schema,
+            string key,
+            List<RilsPathSegment> segPrefix,
+            Dictionary<string, RilsSerializedFieldValue> snapshot,
+            int depth)
+        {
+            if (depth > MaxFieldNestingDepth) return;
+
+            if (schema.Kind == RilsSerializedFieldKind.UserStruct)
+            {
+                RilsSerializedStructSchema? nested = entry.FindNestedStruct(schema.InnerTypeName);
+                if (nested != null && nested.Fields != null)
+                {
+                    SnapshotStructFields(entry, nested.Fields, key, segPrefix, snapshot, depth + 1);
+                }
+                return;
+            }
+
+            var captured = new RilsSerializedFieldValue { Name = key };
+            if (!TryReadLivePath(segPrefix.ToArray(), schema, captured))
+            {
+                return;
+            }
+            captured.HasOverride = true;
+            snapshot[key] = captured;
+
+            if (schema.Kind == RilsSerializedFieldKind.UserEnum && !(schema.IsOption && captured.IsOptionNone))
+            {
+                RilsSerializedEnumSchema? enumSchema = entry.FindNestedEnum(schema.InnerTypeName);
+                RilsSerializedEnumVariantSchema? variant = enumSchema?.GetVariant(Math.Max(0, captured.EnumVariantIndex));
+                if (variant != null && variant.PayloadFields != null && variant.PayloadFields.Length > 0)
+                {
+                    SnapshotStructFields(
+                        entry,
+                        variant.PayloadFields,
+                        key + ".$v" + Math.Max(0, captured.EnumVariantIndex),
+                        segPrefix,
+                        snapshot,
+                        depth + 1);
+                }
+            }
+        }
+
+        /// Detaches this behaviour from the old VM session before a PlayMode hot-reload
+        /// without destroying the Unity component or invoking `on_destroy`.
+        internal void DetachForHotReload()
+        {
+            _program?.UnregisterAllTickPhases(this);
+            _runtime?.EventBus.UnsubscribeBehaviour(this);
+            if (_state != null)
+            {
+                ulong handle = _state.RawHandle;
+                if (handle != 0UL)
+                {
+                    _runtime?.UnregisterBehaviourHandle(handle, this);
+                }
+                _state.Dispose();
+                _state = null;
+            }
+            _runtime?.UnregisterBehaviour(this);
+            _selfValue = default;
+            _methods = null;
+            _program = null;
+            _runtime = null;
+        }
+
+        /// Rebinds this behaviour onto a freshly hot-reloaded `RilsUnityRuntime` and restores
+        /// its previously captured live field values.
+        internal bool ReattachAfterHotReload(
+            RilsUnityRuntime newRuntime,
+            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot)
+        {
+            if (_destroyed || _entry == null || newRuntime == null) return false;
+
+            try
+            {
+                ClearLastError();
+                _runtime = newRuntime;
+                _runtime.RegisterBehaviour(this);
+                _selfValue = RilsValue.From(_runtime.AcquireObjectHandle(gameObject));
+                _program = _runtime.GetOrLoadProgram(_entry);
+                string runtimeTypeName = _entry.IsProjectBacked ? _entry.CanonicalTypeName : _entry.EntryId;
+                _methods = _program.GetOrResolveBehaviourMethods(runtimeTypeName);
+
+                List<RilsFieldPathOverride> overrides = BuildInitialPathOverrides(_entry, _runtime, liveSnapshot);
+                _state = _program.Instance.CreateValueWithPathOverrides(runtimeTypeName, overrides);
+                _runtime.RegisterBehaviourHandle(_state.RawHandle, this);
+
+                if (_methods.HasAnyPhysicsHook && _physicsRelay == null)
+                {
+                    AttachPhysicsRelay();
+                }
+
+                if (_started && isActiveAndEnabled)
+                {
+                    RegisterActiveTickPhases();
+                }
+                return HasLiveState;
+            }
+            catch (Exception exception)
+            {
+                ReportLifecycleError("hot_reload", exception);
+                return false;
+            }
         }
     }
 }

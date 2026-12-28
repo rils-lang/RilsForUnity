@@ -43,13 +43,23 @@ namespace Rils.Unity.Editor
             RilsEntryAsset? entry = behaviour.Entry;
             if (entry == null)
             {
-                EditorGUILayout.HelpBox("Assign a RilsEntryAsset to configure fields and run this behaviour.", MessageType.Info);
+                EditorGUILayout.HelpBox(
+                    "Assign a RilsEntryAsset (or drag a .rils script / RilsEntryAsset onto this GameObject) to configure fields and run this behaviour.",
+                    MessageType.Info);
                 return;
             }
+
+            DrawBehaviourHeaderToolbar(behaviour, entry);
+            DrawLifecyclePills(entry.LifecycleFlags);
+            DrawErrorBanner(behaviour, entry);
 
             IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
             if (schemas == null || schemas.Count == 0)
             {
+                if (Application.isPlaying && behaviour.HasLiveState)
+                {
+                    Repaint();
+                }
                 return;
             }
 
@@ -910,6 +920,135 @@ namespace Rils.Unity.Editor
                         value.EnumVariantIndex = Math.Max(0, EditorGUILayout.IntField(label, value.EnumVariantIndex));
                     }
                     break;
+                }
+            }
+        }
+
+        private static GUIStyle? _pillStyle;
+
+        private void DrawBehaviourHeaderToolbar(RilsBehaviour behaviour, RilsEntryAsset entry)
+        {
+            EditorGUILayout.Space(2f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(new GUIContent("Open Source", "Open the .rils source file at this behaviour's definition."), EditorStyles.miniButtonLeft, GUILayout.Height(20f)))
+                {
+                    if (RilsSourceDiagnostics.TryFindEntryDefinition(entry, out string fullPath, out int line))
+                    {
+                        RilsExternalEditorLauncher.OpenFileAtLine(fullPath, line, 1);
+                    }
+                    else if (!string.IsNullOrEmpty(entry.SourceName))
+                    {
+                        RilsExternalEditorLauncher.OpenFileAtLine(entry.SourceName, 1, 1);
+                    }
+                }
+
+                if (Application.isPlaying)
+                {
+                    if (GUILayout.Button(new GUIContent("Hot Reload", "Recompile changed .rils crates and hot-reload in Play Mode without Domain Reload (Ctrl+Shift+R)."), EditorStyles.miniButtonMid, GUILayout.Height(20f)))
+                    {
+                        RilsPlayModeHotReloader.TriggerHotReload(force: true);
+                    }
+                }
+                else
+                {
+                    if (GUILayout.Button(new GUIContent("Build Crate", "Incrementally compile this behaviour's crate."), EditorStyles.miniButtonMid, GUILayout.Height(20f)))
+                    {
+                        RilsBytecodePruneSetting prune = RilsProjectSettings.instance.EditorPruneMode;
+                        if (entry.IsProjectBacked && entry.Project != null)
+                        {
+                            RilsCrateBuildPipeline.BuildProjectCrate(entry.Project, prune);
+                        }
+                        else if (!entry.IsProjectBacked)
+                        {
+                            RilsCrateBuildPipeline.BuildStandaloneScript(entry.Script, prune);
+                        }
+                    }
+                }
+
+                using (new EditorGUI.DisabledScope(Application.isPlaying || behaviour.SerializedFields.Count == 0))
+                {
+                    if (GUILayout.Button(new GUIContent("Reset Fields", "Clear all Inspector field overrides and revert to Rils defaults."), EditorStyles.miniButtonRight, GUILayout.Height(20f)))
+                    {
+                        Undo.RecordObject(behaviour, "Reset RilsBehaviour Field Overrides");
+                        behaviour.ClearAllSerializedFieldOverrides();
+                        EditorUtility.SetDirty(behaviour);
+                    }
+                }
+            }
+        }
+
+        private static void DrawLifecyclePills(RilsLifecycleFlags flags)
+        {
+            if (flags == RilsLifecycleFlags.None) return;
+
+            if (_pillStyle == null)
+            {
+                _pillStyle = new GUIStyle(EditorStyles.miniLabel)
+                {
+                    fontSize = 10,
+                    normal = { textColor = new Color(0.62f, 0.82f, 0.96f, 0.95f) },
+                };
+            }
+
+            var hooks = new List<string>(8);
+            if ((flags & RilsLifecycleFlags.Awake) != 0) hooks.Add("awake");
+            if ((flags & RilsLifecycleFlags.OnEnable) != 0) hooks.Add("on_enable");
+            if ((flags & RilsLifecycleFlags.Start) != 0) hooks.Add("start");
+            if ((flags & RilsLifecycleFlags.Update) != 0) hooks.Add("update");
+            if ((flags & RilsLifecycleFlags.FixedUpdate) != 0) hooks.Add("fixed_update");
+            if ((flags & RilsLifecycleFlags.LateUpdate) != 0) hooks.Add("late_update");
+            if ((flags & RilsLifecycleFlags.OnDisable) != 0) hooks.Add("on_disable");
+            if ((flags & RilsLifecycleFlags.OnDestroy) != 0) hooks.Add("on_destroy");
+            if ((flags & RilsLifecycleFlags.PhysicsEvents) != 0) hooks.Add("physics");
+
+            if (hooks.Count > 0)
+            {
+                EditorGUILayout.LabelField("Hooks: " + string.Join(" · ", hooks), _pillStyle);
+            }
+        }
+
+        private static void DrawErrorBanner(RilsBehaviour behaviour, RilsEntryAsset entry)
+        {
+            if (!string.IsNullOrEmpty(behaviour.LastErrorMessage))
+            {
+                EditorGUILayout.Space(2f);
+                string hookLabel = string.IsNullOrEmpty(behaviour.LastErrorHook) ? "runtime" : behaviour.LastErrorHook!;
+                EditorGUILayout.HelpBox($"Runtime error in '{hookLabel}': {behaviour.LastErrorMessage}", MessageType.Error);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (!string.IsNullOrEmpty(behaviour.LastErrorSourcePath) && behaviour.LastErrorLine > 0)
+                    {
+                        if (GUILayout.Button($"Jump to {behaviour.LastErrorSourcePath}:{behaviour.LastErrorLine}", EditorStyles.miniButton))
+                        {
+                            RilsExternalEditorLauncher.OpenFileAtLine(behaviour.LastErrorSourcePath!, behaviour.LastErrorLine, 1);
+                        }
+                    }
+                    if (Application.isPlaying && GUILayout.Button("Clear & Re-enable", EditorStyles.miniButton, GUILayout.Width(120f)))
+                    {
+                        behaviour.RetryAfterError();
+                    }
+                }
+                return;
+            }
+
+            if (!Application.isPlaying &&
+                !string.IsNullOrEmpty(entry.ArtifactKey) &&
+                RilsCrateBuildPipeline.TryGetBuildRecord(entry.ArtifactKey, out RilsCrateBuildRecord rec) &&
+                !rec.Succeeded)
+            {
+                EditorGUILayout.Space(2f);
+                EditorGUILayout.HelpBox($"Last build failed: {rec.ErrorMessage}", MessageType.Error);
+                if (!string.IsNullOrEmpty(rec.ErrorSourcePath))
+                {
+                    int targetLine = rec.ErrorLine > 0 ? rec.ErrorLine : 1;
+                    string label = rec.ErrorLine > 0
+                        ? $"Jump to {rec.ErrorSourcePath}:{rec.ErrorLine}"
+                        : $"Open {rec.ErrorSourcePath}";
+                    if (GUILayout.Button(label, EditorStyles.miniButton))
+                    {
+                        RilsExternalEditorLauncher.OpenFileAtLine(rec.ErrorSourcePath, targetLine, Math.Max(1, rec.ErrorColumn));
+                    }
                 }
             }
         }

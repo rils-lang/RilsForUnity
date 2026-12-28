@@ -35,6 +35,9 @@ namespace Rils.Unity.Editor
         private bool _buildOnPlayMode = true;
 
         [SerializeField]
+        private bool _autoHotReloadInPlayMode = true;
+
+        [SerializeField]
         private RilsBytecodePruneSetting _editorPruneMode = RilsBytecodePruneSetting.None;
 
         [SerializeField]
@@ -62,6 +65,12 @@ namespace Rils.Unity.Editor
         {
             get => _buildOnPlayMode;
             set => _buildOnPlayMode = value;
+        }
+
+        internal bool AutoHotReloadInPlayMode
+        {
+            get => _autoHotReloadInPlayMode;
+            set => _autoHotReloadInPlayMode = value;
         }
 
         internal RilsBytecodePruneSetting EditorPruneMode

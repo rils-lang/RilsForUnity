@@ -12,7 +12,7 @@ namespace Rils.Unity.Editor
     {
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
-        [MenuItem("Rils/Build All Entry Crates", priority = 10)]
+        [MenuItem("Rils/Build All Entry Crates", priority = 21)]
         private static void BuildAllEntryCratesMenu()
         {
             RilsCrateBuildPipeline.BuildAllEntryArtifacts(
@@ -20,13 +20,13 @@ namespace Rils.Unity.Editor
                 logSummary: true);
         }
 
-        [MenuItem("Rils/Clear Rils Build Cache", priority = 11)]
+        [MenuItem("Rils/Clear Build Cache", priority = 22)]
         private static void ClearRilsBuildCacheMenu()
         {
             RilsCrateBuildPipeline.ClearBuildCache();
         }
 
-        [MenuItem("Rils/Sync Crate Dependency Paths", priority = 12)]
+        [MenuItem("Rils/Sync Crate Dependency Paths", priority = 23)]
         private static void SyncCrateDependencyPathsMenu()
         {
             RilsProjectDependencySync.SyncAllCrates(logSummary: true);

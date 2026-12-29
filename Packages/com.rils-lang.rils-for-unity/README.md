@@ -176,7 +176,7 @@ let is_playing = application::is_playing();
 
 `Rils > Generate Unity Bindings` writes one fragment per configured assembly under
 `.rils/manifest/unity/` and project-local static handlers under `Assets/RilsGenerated/Bindings/`.
-`Rils > Check Generated Unity Bindings` verifies both outputs without modifying them. Other tools can add
+`Rils > Internal > Check Generated Unity Bindings` verifies both outputs without modifying them. Other tools can add
 independent `.rilshm` fragments outside the owned `unity` directory. Player builds do not need the project
 manifest directory; generated manifests and C# bindings are ignored by Git, while the local generated C#
 still participates in the Unity build.

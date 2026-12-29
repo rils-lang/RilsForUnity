@@ -10,16 +10,16 @@ namespace Rils.Unity.Editor
 {
     internal static class RilsScriptCreationMenu
     {
-        [MenuItem("Assets/Create/Rils/Empty Script", priority = 80)]
-        private static void CreateEmptyScript()
-        {
-            StartCreating("NewRilsScript.rils", false);
-        }
-
         [MenuItem("Assets/Create/Rils/RilsBehaviour Script", priority = 81)]
         private static void CreateBehaviourScript()
         {
             StartCreating("NewRilsBehaviour.rils", true);
+        }
+
+        [MenuItem("Assets/Create/Rils/Empty Script", priority = 82)]
+        private static void CreateEmptyScript()
+        {
+            StartCreating("NewRilsScript.rils", false);
         }
 
         private static void StartCreating(string defaultName, bool createBehaviour)

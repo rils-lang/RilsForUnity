@@ -33,7 +33,7 @@ Closing uses the running Skills service first and falls back to sending `WM_CLOS
 window for this project. Unity can still show its normal confirmation dialog for unsaved changes.
 
 `bindings` requires the project and Skills service to be open. It invokes the package generator
-against the assemblies configured in `ProjectSettings/RilsSettings.asset` (`Edit -> Project Settings -> Rils`,
+against the assemblies configured in `ProjectSettings/RilsSettings.asset` (`Rils -> Settings`,
 falling back to legacy root `rils.toml` if present), writes Manifest fragments to `.rils/manifest/unity/`,
 and writes direct C# handlers to `Assets/RilsGenerated/Bindings/`. `--check` fails when either local
 output is stale. Before writing C# output, the generator creates `Assets/RilsGenerated/.gitignore`

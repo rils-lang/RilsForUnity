@@ -1,0 +1,559 @@
+/* RilsForUnity shared UI Toolkit workbench stylesheet (Unity 2022.3 compatible — no CSS gap). */
+
+.rils-root {
+    flex-grow: 1;
+    flex-direction: column;
+    font-size: 12px;
+}
+
+.rils-dark {
+    --rils-surface: #2b2b2b;
+    --rils-surface-alt: #323232;
+    --rils-surface-hover: #3b3b3b;
+    --rils-tab-strip-bg: #252525;
+    --rils-tab-active-bg: #353535;
+    --rils-tab-hover-bg: rgba(255, 255, 255, 0.05);
+    --rils-border: #1e1e1e;
+    --rils-border-subtle: #424242;
+    --rils-text: #dcdcdc;
+    --rils-text-muted: #9a9a9a;
+    --rils-accent: #3a79c2;
+    --rils-accent-hover: #498ad6;
+    --rils-btn-bg: #454545;
+    --rils-btn-hover: #545454;
+    --rils-btn-active: #3a3a3a;
+    --rils-btn-border: #606060;
+    --rils-success: #2f8f4e;
+    --rils-success-hover: #39a35c;
+    --rils-ok-bg: rgba(65, 168, 95, 0.18);
+    --rils-ok-text: #6de08c;
+    --rils-warn-bg: rgba(235, 179, 52, 0.18);
+    --rils-warn-text: #f3c456;
+    --rils-err-bg: rgba(224, 79, 79, 0.20);
+    --rils-err-text: #ff7b7b;
+    --rils-info-bg: rgba(74, 144, 226, 0.18);
+    --rils-info-text: #7fb8ff;
+    --rils-pill-neutral-bg: rgba(255, 255, 255, 0.08);
+}
+
+.rils-light {
+    --rils-surface: #e4e4e4;
+    --rils-surface-alt: #dcdcdc;
+    --rils-surface-hover: #d2d2d2;
+    --rils-tab-strip-bg: #cfcfcf;
+    --rils-tab-active-bg: #e8e8e8;
+    --rils-tab-hover-bg: rgba(0, 0, 0, 0.05);
+    --rils-border: #b8b8b8;
+    --rils-border-subtle: #c6c6c6;
+    --rils-text: #1c1c1c;
+    --rils-text-muted: #5e5e5e;
+    --rils-accent: #2c6cb8;
+    --rils-accent-hover: #3579cc;
+    --rils-btn-bg: #f3f3f3;
+    --rils-btn-hover: #ffffff;
+    --rils-btn-active: #d4d4d4;
+    --rils-btn-border: #9f9f9f;
+    --rils-success: #248042;
+    --rils-success-hover: #2c964f;
+    --rils-ok-bg: rgba(34, 139, 64, 0.14);
+    --rils-ok-text: #1b7a38;
+    --rils-warn-bg: rgba(196, 136, 12, 0.16);
+    --rils-warn-text: #8f5f00;
+    --rils-err-bg: rgba(204, 48, 48, 0.14);
+    --rils-err-text: #b32626;
+    --rils-info-bg: rgba(44, 108, 184, 0.14);
+    --rils-info-text: #1e5799;
+    --rils-pill-neutral-bg: rgba(0, 0, 0, 0.07);
+}
+
+/* --- Top Header & Toolbars --- */
+.rils-toolbar {
+    flex-direction: row;
+    align-items: center;
+    padding: 7px 10px;
+    background-color: var(--rils-surface-alt);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--rils-border);
+}
+
+.rils-action-btn {
+    height: 26px;
+    padding-left: 12px;
+    padding-right: 12px;
+    margin-right: 6px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: var(--rils-btn-border);
+    background-color: var(--rils-btn-bg);
+    color: var(--rils-text);
+    font-size: 12px;
+    -unity-font-style: bold;
+}
+
+.rils-action-btn:hover {
+    background-color: var(--rils-btn-hover);
+}
+
+.rils-action-btn:active {
+    background-color: var(--rils-btn-active);
+}
+
+.rils-action-btn:disabled {
+    opacity: 0.45;
+}
+
+.rils-action-btn--primary {
+    background-color: var(--rils-accent);
+    border-color: var(--rils-accent-hover);
+    color: #ffffff;
+}
+
+.rils-action-btn--primary:hover {
+    background-color: var(--rils-accent-hover);
+}
+
+.rils-action-btn--success {
+    background-color: var(--rils-success);
+    border-color: var(--rils-success-hover);
+    color: #ffffff;
+}
+
+.rils-action-btn--success:hover {
+    background-color: var(--rils-success-hover);
+}
+
+.rils-toggle-chip {
+    height: 26px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: var(--rils-btn-border);
+    background-color: var(--rils-btn-bg);
+    color: var(--rils-text-muted);
+    font-size: 11px;
+    -unity-font-style: bold;
+}
+
+.rils-toggle-chip:hover {
+    background-color: var(--rils-btn-hover);
+    color: var(--rils-text);
+}
+
+.rils-toggle-chip--on {
+    background-color: var(--rils-ok-bg);
+    border-color: var(--rils-ok-text);
+    color: var(--rils-ok-text);
+}
+
+.rils-toggle-chip--on:hover {
+    background-color: var(--rils-ok-bg);
+    color: var(--rils-ok-text);
+}
+
+.rils-toolbar-spacer {
+    flex-grow: 1;
+}
+
+.rils-header-bar {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+    background-color: var(--rils-surface-alt);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--rils-border);
+}
+
+.rils-header-title {
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: var(--rils-text);
+    margin-right: 8px;
+}
+
+.rils-header-subtitle {
+    font-size: 11px;
+    color: var(--rils-text-muted);
+}
+
+/* --- Underline Tab Bar --- */
+.rils-tab-bar {
+    flex-direction: row;
+    align-items: flex-end;
+    min-height: 32px;
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 0;
+    padding-bottom: 0;
+    background-color: var(--rils-tab-strip-bg);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--rils-border);
+}
+
+.rils-tab-btn {
+    flex-shrink: 0;
+    height: 31px;
+    padding-left: 14px;
+    padding-right: 14px;
+    margin-left: 0;
+    margin-right: 2px;
+    margin-top: 0;
+    margin-bottom: -1px;
+    border-radius: 0;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    border-left-width: 0;
+    border-right-width: 0;
+    border-top-width: 0;
+    border-bottom-width: 2px;
+    border-bottom-color: transparent;
+    background-color: transparent;
+    color: var(--rils-text-muted);
+    font-size: 12px;
+    -unity-font-style: normal;
+}
+
+.rils-tab-btn:hover {
+    background-color: var(--rils-tab-hover-bg);
+    color: var(--rils-text);
+}
+
+.rils-tab-btn--active {
+    background-color: var(--rils-tab-active-bg);
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+    border-left-color: var(--rils-border-subtle);
+    border-right-color: var(--rils-border-subtle);
+    border-top-color: var(--rils-border-subtle);
+    border-bottom-width: 2px;
+    border-bottom-color: var(--rils-accent-hover);
+    color: var(--rils-text);
+    -unity-font-style: bold;
+}
+
+.rils-tab-btn--active:hover {
+    background-color: var(--rils-tab-active-bg);
+    color: var(--rils-text);
+}
+
+.rils-tab-tools {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    justify-content: flex-end;
+    align-items: center;
+    margin-left: 8px;
+    padding-top: 4px;
+    padding-bottom: 5px;
+}
+
+.rils-tab-tools > .rils-btn-sm {
+    flex-shrink: 0;
+}
+
+/* --- Main Scroll Content --- */
+.rils-content-scroll {
+    flex-grow: 1;
+    padding: 10px 12px;
+}
+
+.rils-section-title {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: var(--rils-text);
+    margin-bottom: 6px;
+}
+
+.rils-card {
+    background-color: var(--rils-surface-alt);
+    border-width: 1px;
+    border-color: var(--rils-border);
+    border-radius: 5px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+}
+
+.rils-card-header {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.rils-card-title {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: var(--rils-text);
+}
+
+.rils-muted {
+    color: var(--rils-text-muted);
+    font-size: 11px;
+}
+
+.rils-description {
+    color: var(--rils-text-muted);
+    font-size: 11px;
+    white-space: normal;
+    margin-bottom: 8px;
+}
+
+/* --- Form Fields --- */
+.rils-field {
+    margin-bottom: 4px;
+}
+
+.rils-field > .unity-base-field__label {
+    min-width: 195px;
+}
+
+.rils-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.rils-row-actions {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 6px;
+}
+
+/* --- List Items --- */
+.rils-list-row {
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: var(--rils-border-subtle);
+    background-color: var(--rils-surface);
+}
+
+.rils-list-row:hover {
+    background-color: var(--rils-surface-hover);
+}
+
+.rils-list-name {
+    -unity-font-style: bold;
+    color: var(--rils-text);
+    min-width: 150px;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-right: 8px;
+}
+
+.rils-list-secondary {
+    color: var(--rils-text-muted);
+    min-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-right: 8px;
+}
+
+.rils-list-status {
+    flex-grow: 1;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-right: 8px;
+}
+
+/* --- Badges / Pills --- */
+.rils-badge {
+    font-size: 10px;
+    -unity-font-style: bold;
+    padding: 2px 6px;
+    border-radius: 3px;
+    margin-right: 6px;
+    background-color: var(--rils-pill-neutral-bg);
+    color: var(--rils-text);
+}
+
+.rils-badge--ok {
+    background-color: var(--rils-ok-bg);
+    color: var(--rils-ok-text);
+}
+
+.rils-badge--warn {
+    background-color: var(--rils-warn-bg);
+    color: var(--rils-warn-text);
+}
+
+.rils-badge--err {
+    background-color: var(--rils-err-bg);
+    color: var(--rils-err-text);
+}
+
+.rils-badge--info {
+    background-color: var(--rils-info-bg);
+    color: var(--rils-info-text);
+}
+
+/* --- Buttons --- */
+.rils-btn {
+    height: 24px;
+    padding-left: 10px;
+    padding-right: 10px;
+    margin-right: 6px;
+    border-radius: 3px;
+}
+
+.rils-btn-sm {
+    height: 20px;
+    font-size: 11px;
+    padding-left: 7px;
+    padding-right: 7px;
+    margin-left: 3px;
+    border-radius: 3px;
+}
+
+.rils-btn-primary {
+    background-color: var(--rils-accent);
+    border-color: var(--rils-accent);
+    color: #ffffff;
+    -unity-font-style: bold;
+}
+
+.rils-btn-primary:hover {
+    background-color: var(--rils-accent-hover);
+}
+
+.rils-btn-danger {
+    background-color: var(--rils-err-bg);
+    color: var(--rils-err-text);
+}
+
+/* --- Metric Tiles (PlayMode Monitor) --- */
+.rils-metrics-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.rils-metric-tile {
+    flex-grow: 1;
+    min-width: 120px;
+    padding: 8px 10px;
+    margin-right: 6px;
+    margin-bottom: 6px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: var(--rils-border);
+    background-color: var(--rils-surface-alt);
+}
+
+.rils-metric-label {
+    font-size: 10px;
+    color: var(--rils-text-muted);
+    margin-bottom: 2px;
+}
+
+.rils-metric-value {
+    font-size: 16px;
+    -unity-font-style: bold;
+    color: var(--rils-text);
+}
+
+.rils-metric-sub {
+    font-size: 10px;
+    color: var(--rils-text-muted);
+    margin-top: 2px;
+}
+
+/* --- Diagnostics Error Card --- */
+.rils-diag-card {
+    background-color: var(--rils-err-bg);
+    border-width: 1px;
+    border-color: var(--rils-err-text);
+    border-radius: 4px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+}
+
+.rils-diag-title {
+    -unity-font-style: bold;
+    color: var(--rils-err-text);
+    margin-bottom: 3px;
+}
+
+.rils-diag-msg {
+    color: var(--rils-text);
+    font-size: 11px;
+    white-space: normal;
+    margin-bottom: 6px;
+}
+
+/* --- Assemblies Checklist (Settings Window) --- */
+.rils-assembly-toolbar {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.rils-assembly-scroll {
+    min-height: 200px;
+    max-height: 360px;
+    flex-grow: 1;
+    border-width: 1px;
+    border-color: var(--rils-border);
+    border-radius: 4px;
+    background-color: var(--rils-surface);
+    padding: 6px 8px;
+}
+
+.rils-assembly-row {
+    flex-direction: row;
+    align-items: center;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    padding-left: 4px;
+    padding-right: 4px;
+    border-radius: 3px;
+}
+
+.rils-assembly-row:hover {
+    background-color: var(--rils-surface-hover);
+}
+
+.rils-assembly-toggle {
+    flex-grow: 1;
+    margin-right: 6px;
+}
+
+.rils-assembly-count {
+    font-size: 11px;
+    color: var(--rils-text-muted);
+    min-width: 66px;
+    -unity-text-align: middle-right;
+}
+
+/* --- Sticky Footer Bar --- */
+.rils-footer {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+    background-color: var(--rils-surface-alt);
+    border-top-width: 1px;
+    border-top-color: var(--rils-border);
+}
+
+.rils-search {
+    flex-grow: 1;
+    flex-shrink: 1;
+    width: auto;
+    min-width: 48px;
+    max-width: 220px;
+    margin-right: 6px;
+}
+
+.rils-search .unity-search-field-base__text-field {
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.rils-helpbox {
+    margin-bottom: 8px;
+}

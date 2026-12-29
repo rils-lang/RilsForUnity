@@ -38,13 +38,13 @@ namespace Rils.Unity.Editor
             }
         }
 
-        [MenuItem("Rils/Hot Reload Scripts %#r", priority = 5)]
+        [MenuItem("Rils/Hot Reload Scripts %#r", priority = 20)]
         private static void HotReloadFromMenu()
         {
             TriggerHotReload(force: true);
         }
 
-        [MenuItem("Rils/Hot Reload Scripts %#r", validate = true)]
+        [MenuItem("Rils/Hot Reload Scripts %#r", validate = true, priority = 20)]
         private static bool ValidateHotReloadFromMenu() => EditorApplication.isPlaying;
 
         private static void OnPlayModeStateChanged(PlayModeStateChange change)

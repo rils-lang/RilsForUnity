@@ -7,7 +7,7 @@ namespace Rils.Unity.Editor
         private const string PluginPath =
             "Packages/com.rils-lang.rils-for-unity/Runtime/Rils.CSharp/Internal/x86_64/rils_capi.dll";
 
-        [MenuItem("Rils/Setup Windows x64 Plugin")]
+        [MenuItem("Rils/Internal/Setup Windows x64 Plugin", priority = 201)]
         private static void ConfigureWindowsPlugin()
         {
             PluginImporter importer = AssetImporter.GetAtPath(PluginPath) as PluginImporter;

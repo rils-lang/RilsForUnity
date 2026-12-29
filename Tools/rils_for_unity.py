@@ -351,7 +351,11 @@ def generate_bindings(arguments: argparse.Namespace) -> int:
     status_path = PROJECT_DIR / ".rils" / "generated" / "unity-bindings-status.json"
     if status_path.is_file():
         status_path.unlink()
-    menu_path = "Rils/Check Generated Unity Bindings" if arguments.check else "Rils/Generate Unity Bindings"
+    menu_path = (
+        "Rils/Internal/Check Generated Unity Bindings"
+        if arguments.check
+        else "Rils/Generate Unity Bindings"
+    )
     try:
         result = _request_json(
             f"http://127.0.0.1:{port}/skill/editor_execute_menu",

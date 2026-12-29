@@ -280,16 +280,24 @@ namespace RilsForUnity.Tests
         }
 
         [Test]
-        public void DashboardWindowInstantiatesCleanly()
+        public void DashboardAndSettingsUiToolkitWindowsBuildCleanly()
         {
-            var window = ScriptableObject.CreateInstance<RilsDashboardWindow>();
+            var dashboard = ScriptableObject.CreateInstance<RilsDashboardWindow>();
+            var settings = ScriptableObject.CreateInstance<RilsSettingsWindow>();
             try
             {
-                Assert.That(window, Is.Not.Null);
+                dashboard.CreateGUI();
+                Assert.That(dashboard.rootVisualElement.childCount, Is.GreaterThan(0));
+                Assert.That(dashboard.rootVisualElement.ClassListContains("rils-root"), Is.True);
+
+                settings.CreateGUI();
+                Assert.That(settings.rootVisualElement.childCount, Is.GreaterThan(0));
+                Assert.That(settings.rootVisualElement.ClassListContains("rils-root"), Is.True);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(window);
+                UnityEngine.Object.DestroyImmediate(dashboard);
+                UnityEngine.Object.DestroyImmediate(settings);
             }
         }
     }

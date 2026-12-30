@@ -266,6 +266,8 @@ namespace Rils.Unity
             private readonly Queue<Action> _deferred = new Queue<Action>();
             private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
                 new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
+            private readonly Dictionary<(string EntryId, string EventType), RilsTraitMethodHandle> _typedEventMethods =
+                new Dictionary<(string EntryId, string EventType), RilsTraitMethodHandle>();
             private readonly TickBatchQueue[] _queues =
             {
                 new TickBatchQueue(),
@@ -448,6 +450,66 @@ namespace Rils.Unity
                     return default;
                 }
                 return Instance.IsTraitMethodNoop(handle) ? default : handle;
+            }
+
+            /// Lazily resolves and caches `OnEvent<eventTypeName>::on_event(&mut self, host, &E)`
+            /// for a given behaviour `entryId`. Returns an invalid handle (also cached) when the
+            /// behaviour does not implement `OnEvent<eventTypeName>`.
+            internal RilsTraitMethodHandle GetOrResolveTypedEventMethod(string entryId, string eventTypeName)
+            {
+                var key = (entryId, eventTypeName);
+                if (_typedEventMethods.TryGetValue(key, out RilsTraitMethodHandle cached))
+                {
+                    return cached;
+                }
+                RilsTraitMethodHandle resolved = default;
+                if (Instance.TryResolveTraitMethodWithRefPayload(
+                        entryId,
+                        $"OnEvent<{eventTypeName}>",
+                        "on_event",
+                        SingleGameObjectArgs,
+                        out RilsTraitMethodHandle handle)
+                    && !Instance.IsTraitMethodNoop(handle))
+                {
+                    resolved = handle;
+                }
+                _typedEventMethods[key] = resolved;
+                return resolved;
+            }
+
+            /// Zero-copy invocation of `OnEvent<E>::on_event(&mut self, host, &E)`.
+            internal void InvokeTypedEvent(
+                RilsUnityOutput output,
+                RilsUnityRuntime runtime,
+                RilsBehaviour behaviour,
+                RilsScriptValue state,
+                RilsTraitMethodHandle method,
+                RilsValue hostValue,
+                ulong payloadHandle,
+                string eventTypeName)
+            {
+                if (_disposed) return;
+                _activeCallDepth++;
+                _owner.EnterVmCall();
+                try
+                {
+                    using (runtime.PushActiveBehaviour(behaviour))
+                    using (output.PushContext(behaviour))
+                    {
+                        state.CallMethodWithRefPayload(method, hostValue, payloadHandle);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    behaviour.ReportLifecycleError($"OnEvent<{eventTypeName}>::on_event", exception);
+                }
+                finally
+                {
+                    _activeCallDepth--;
+                    _owner.ExitVmCall();
+                }
+
+                DrainDeferred();
             }
 
             /// Zero-GC fast path for 1-argument `RilsBehaviour` lifecycle hooks (`awake`/`start`/`on_destroy`).
@@ -822,6 +884,33 @@ namespace Rils.Unity
         public int LoadedCrateCount => _loadedCrates.Count;
 
         public RilsInstance? SharedCrateSession => _crateSession?.Instance;
+
+        /// Returns the active `RilsInstance` suitable for creating or inspecting typed event payloads
+        /// (prefers the shared single-VM crate session, falling back to the first loaded standalone program).
+        internal RilsInstance? ResolveEventInstance(string? eventTypeName = null)
+        {
+            if (_crateSession != null && !_crateSession.Instance.IsDisposed)
+            {
+                if (string.IsNullOrEmpty(eventTypeName)
+                    || _crateSession.Instance.TryGetTypeFieldsJson(eventTypeName!, out _))
+                {
+                    return _crateSession.Instance;
+                }
+            }
+            for (int i = 0; i < _programList.Count; i++)
+            {
+                RilsInstance inst = _programList[i].Instance;
+                if (inst.IsDisposed) continue;
+                if (string.IsNullOrEmpty(eventTypeName)
+                    || inst.TryGetTypeFieldsJson(eventTypeName!, out _))
+                {
+                    return inst;
+                }
+            }
+            return _crateSession != null && !_crateSession.Instance.IsDisposed
+                ? _crateSession.Instance
+                : (_programList.Count > 0 && !_programList[0].Instance.IsDisposed ? _programList[0].Instance : null);
+        }
 
         public int ActiveBehaviourCount => _behaviours.Count;
 

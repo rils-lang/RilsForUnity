@@ -1269,6 +1269,223 @@ namespace Rils.CSharp
             }
         }
 
+        /// Attempts to resolve a ref-payload trait method (e.g. `OnEvent<E>::on_event(&mut self, host, &E)`)
+        /// without throwing if the target does not implement the trait or method.
+        public unsafe bool TryResolveTraitMethodWithRefPayload(
+            string targetType,
+            string traitName,
+            string methodName,
+            RilsHostParameter[] prefixArgumentTypes,
+            out RilsTraitMethodHandle handle)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            if (traitName == null) throw new ArgumentNullException(nameof(traitName));
+            if (methodName == null) throw new ArgumentNullException(nameof(methodName));
+            if (prefixArgumentTypes == null) throw new ArgumentNullException(nameof(prefixArgumentTypes));
+            EnsureUsable();
+            handle = default;
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            byte[] traitBytes = Encoding.UTF8.GetBytes(traitName);
+            byte[] methodBytes = Encoding.UTF8.GetBytes(methodName);
+            var nativeTypes = new NativeHostParameter[prefixArgumentTypes.Length];
+            var logicalTypes = new byte[prefixArgumentTypes.Length][];
+            var pins = new GCHandle[prefixArgumentTypes.Length];
+            for (int index = 0; index < prefixArgumentTypes.Length; index++)
+            {
+                string? logicalType = prefixArgumentTypes[index].LogicalTypeName;
+                logicalTypes[index] = logicalType == null
+                    ? Array.Empty<byte>()
+                    : Encoding.UTF8.GetBytes(logicalType);
+                byte* logicalPointer = null;
+                if (logicalTypes[index].Length != 0)
+                {
+                    pins[index] = GCHandle.Alloc(logicalTypes[index], GCHandleType.Pinned);
+                    logicalPointer = (byte*)pins[index].AddrOfPinnedObject();
+                }
+                nativeTypes[index] = new NativeHostParameter
+                {
+                    LogicalType = NativeInterop.Slice(logicalPointer, logicalTypes[index].Length),
+                    TransportTag = prefixArgumentTypes[index].Tag,
+                };
+            }
+            try
+            {
+                fixed (byte* targetPointer = targetBytes)
+                fixed (byte* traitPointer = traitBytes)
+                fixed (byte* methodPointer = methodBytes)
+                fixed (NativeHostParameter* typePointer = nativeTypes)
+                {
+                    int status = NativeMethods.TraitMethodResolveWithRefPayload(
+                        _runtime.Handle,
+                        _handle,
+                        NativeInterop.Slice(targetPointer, targetBytes.Length),
+                        NativeInterop.Slice(traitPointer, traitBytes.Length),
+                        NativeInterop.Slice(methodPointer, methodBytes.Length),
+                        prefixArgumentTypes.Length == 0 ? null : typePointer,
+                        new UIntPtr(checked((uint)nativeTypes.Length)),
+                        out ulong methodHandle);
+                    if (status != (int)RilsStatus.Ok)
+                    {
+                        return false;
+                    }
+                    handle = new RilsTraitMethodHandle(this, methodHandle);
+                    return true;
+                }
+            }
+            finally
+            {
+                for (int index = 0; index < pins.Length; index++)
+                {
+                    if (pins[index].IsAllocated) pins[index].Free();
+                }
+            }
+        }
+
+        /// Queries the JSON struct/enum field metadata document for `targetType` resolved against
+        /// this instance's merged linked module (works for both single-module and multi-crate session VMs).
+        public unsafe bool TryGetTypeFieldsJson(string targetType, out string json)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            EnsureUsable();
+            json = string.Empty;
+            if (targetType.Length == 0) return false;
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            fixed (byte* targetPtr = targetBytes)
+            {
+                NativeSlice targetSlice = NativeInterop.Slice(targetPtr, targetBytes.Length);
+                int sizeStatus = NativeMethods.InstanceTypeFieldsJsonSize(
+                    _runtime.Handle,
+                    _handle,
+                    targetSlice,
+                    out UIntPtr nativeSize);
+                if (sizeStatus != (int)RilsStatus.Ok)
+                {
+                    return false;
+                }
+                int byteLen = checked((int)nativeSize.ToUInt64());
+                if (byteLen == 0)
+                {
+                    json = string.Empty;
+                    return true;
+                }
+                var buffer = new byte[byteLen];
+                fixed (byte* bufferPtr = buffer)
+                {
+                    NativeInterop.Check(NativeMethods.InstanceWriteTypeFieldsJson(
+                        _runtime.Handle,
+                        _handle,
+                        targetSlice,
+                        bufferPtr,
+                        new UIntPtr(checked((uint)buffer.Length)),
+                        out UIntPtr written));
+                    json = Encoding.UTF8.GetString(buffer, 0, checked((int)written.ToUInt64()));
+                    return true;
+                }
+            }
+        }
+
+        /// Creates a raw native script value handle for struct or enum `targetType` with nested path overrides.
+        /// Caller is responsible for freeing the handle via `DestroyScriptValueHandle`.
+        public unsafe ulong CreateRawValueWithPathOverrides(
+            string targetType,
+            IReadOnlyList<RilsFieldPathOverride> overrides)
+        {
+            if (targetType == null) throw new ArgumentNullException(nameof(targetType));
+            if (overrides == null) throw new ArgumentNullException(nameof(overrides));
+            EnsureUsable();
+
+            byte[] targetBytes = Encoding.UTF8.GetBytes(targetType);
+            int count = overrides.Count;
+            var nativeOverrides = new NativeFieldPathOverride[count];
+            var pins = new GCHandle[count];
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    RilsFieldPathOverride ov = overrides[i];
+                    RilsPathSegment[] segments = ov.Segments ?? Array.Empty<RilsPathSegment>();
+                    RilsPathSegment* segPtr = null;
+                    if (segments.Length > 0)
+                    {
+                        pins[i] = GCHandle.Alloc(segments, GCHandleType.Pinned);
+                        segPtr = (RilsPathSegment*)pins[i].AddrOfPinnedObject();
+                    }
+                    nativeOverrides[i] = new NativeFieldPathOverride
+                    {
+                        Segments = segPtr,
+                        SegmentCount = new UIntPtr(checked((uint)segments.Length)),
+                        ValueKind = ov.ValueKind,
+                        EnumVariant = ov.EnumVariant,
+                        VecLen = new UIntPtr(checked((uint)ov.VecLen)),
+                        Value = ov.ValueKind == RilsFieldPathValueKind.Value || ov.ValueKind == RilsFieldPathValueKind.OptionSome
+                            ? ov.Value.ToNative()
+                            : default,
+                    };
+                }
+
+                fixed (byte* targetPointer = targetBytes)
+                fixed (NativeFieldPathOverride* overridePointer = nativeOverrides)
+                {
+                    NativeInterop.Check(NativeMethods.ScriptValueCreateWithPathOverrides(
+                        _runtime.Handle,
+                        _handle,
+                        NativeInterop.Slice(targetPointer, targetBytes.Length),
+                        count == 0 ? null : overridePointer,
+                        new UIntPtr(checked((uint)count)),
+                        out ulong valueHandle));
+                    return valueHandle;
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < pins.Length; i++)
+                {
+                    if (pins[i].IsAllocated) pins[i].Free();
+                }
+            }
+        }
+
+        /// Reads a nested field, enum variant, `Option<T>`, or collection length from a raw native script value handle.
+        public unsafe RilsValue GetPathByHandle(
+            ulong rawValueHandle,
+            ReadOnlySpan<RilsPathSegment> segments,
+            out RilsFieldPathValueKind valueKind,
+            out uint enumVariant,
+            out int vecLen)
+        {
+            EnsureUsable();
+            fixed (RilsPathSegment* segPtr = segments)
+            {
+                NativeInterop.Check(NativeMethods.ScriptValueGetPath(
+                    _runtime.Handle,
+                    _handle,
+                    rawValueHandle,
+                    segments.Length == 0 ? null : segPtr,
+                    new UIntPtr(checked((uint)segments.Length)),
+                    out valueKind,
+                    out enumVariant,
+                    out UIntPtr nativeVecLen,
+                    out NativeValue nativeVal));
+                vecLen = checked((int)nativeVecLen.ToUInt64());
+                return valueKind == RilsFieldPathValueKind.Value || valueKind == RilsFieldPathValueKind.OptionSome
+                    ? RilsValue.FromNative(nativeVal)
+                    : RilsValue.Unit;
+            }
+        }
+
+        /// Destroys a raw native script value handle (such as one boxed by `core::script::box_value` or
+        /// created via `CreateRawValueWithPathOverrides`). Silently ignores already-disposed runtimes.
+        public void DestroyScriptValueHandle(ulong rawValueHandle)
+        {
+            if (rawValueHandle == 0 || _handle == 0 || _runtime.IsDisposed)
+            {
+                return;
+            }
+            NativeMethods.ScriptValueDestroy(_runtime.Handle, rawValueHandle);
+        }
+
         /// Returns `true` when `method` compiles to a pure side-effect-free empty unit return.
         public bool IsTraitMethodNoop(RilsTraitMethodHandle method)
         {
@@ -1808,6 +2025,53 @@ namespace Rils.CSharp
                 method.Handle,
                 count == 0 ? null : nativeArgs,
                 new UIntPtr(checked((uint)count)),
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved ref-payload trait method with 1 prefix argument
+        /// and a borrowed immutable `&E` payload handle (e.g. `OnEvent<E>::on_event(&mut self, host, &event)`).
+        public unsafe RilsValue CallMethodWithRefPayload(
+            RilsTraitMethodHandle method,
+            RilsValue arg0,
+            ulong payloadHandle)
+        {
+            EnsureUsableForMethod(method);
+            NativeValue nativeArg0 = arg0.ToNative();
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethodWithRefPayload(
+                _instance.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                &nativeArg0,
+                new UIntPtr(1),
+                payloadHandle,
+                out NativeValue result));
+            return RilsValue.FromNative(result);
+        }
+
+        /// Zero-GC invocation of a pre-resolved ref-payload trait method with an arbitrary prefix span
+        /// and a borrowed immutable `&E` payload handle.
+        public unsafe RilsValue CallMethodWithRefPayload(
+            RilsTraitMethodHandle method,
+            ReadOnlySpan<RilsValue> prefixArguments,
+            ulong payloadHandle)
+        {
+            EnsureUsableForMethod(method);
+            int count = prefixArguments.Length;
+            NativeValue* nativeArgs = stackalloc NativeValue[count == 0 ? 1 : count];
+            for (int index = 0; index < count; index++)
+            {
+                nativeArgs[index] = prefixArguments[index].ToNative();
+            }
+            NativeInterop.Check(NativeMethods.ScriptValueCallMethodWithRefPayload(
+                _instance.Runtime.Handle,
+                _instance.Handle,
+                _handle,
+                method.Handle,
+                count == 0 ? null : nativeArgs,
+                new UIntPtr(checked((uint)count)),
+                payloadHandle,
                 out NativeValue result));
             return RilsValue.FromNative(result);
         }

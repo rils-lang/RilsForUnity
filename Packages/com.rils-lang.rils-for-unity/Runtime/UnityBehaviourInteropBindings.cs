@@ -87,6 +87,30 @@ namespace Rils.Unity
             UnitParam,
             new[] { GameObjectParam });
 
+        private static readonly RilsHostFunctionDescriptor EventSubscribeTypedDesc = MakeDesc(
+            "RilsForUnity.Interop:event_subscribe_typed(GameObject,&str)",
+            "unity_interop::event_subscribe_typed",
+            UnitParam,
+            new[] { GameObjectParam, StrRefParam });
+
+        private static readonly RilsHostFunctionDescriptor EventUnsubscribeTypedDesc = MakeDesc(
+            "RilsForUnity.Interop:event_unsubscribe_typed(GameObject,&str)",
+            "unity_interop::event_unsubscribe_typed",
+            UnitParam,
+            new[] { GameObjectParam, StrRefParam });
+
+        private static readonly RilsHostFunctionDescriptor EventEmitTypedDesc = MakeDesc(
+            "RilsForUnity.Interop:event_emit_typed(&str,u64)",
+            "unity_interop::event_emit_typed",
+            UnitParam,
+            new[] { StrRefParam, U64Param });
+
+        private static readonly RilsHostFunctionDescriptor EventSendTypedDesc = MakeDesc(
+            "RilsForUnity.Interop:event_send_typed(GameObject,&str,u64)",
+            "unity_interop::event_send_typed",
+            UnitParam,
+            new[] { GameObjectParam, StrRefParam, U64Param });
+
         private static readonly RilsHostFunctionDescriptor EventEmitDesc = MakeDesc(
             "RilsForUnity.Interop:event_emit(&str)",
             "unity_interop::event_emit",
@@ -181,6 +205,10 @@ namespace Rils.Unity
             EventSubscribeDesc,
             EventUnsubscribeDesc,
             EventUnsubscribeAllDesc,
+            EventSubscribeTypedDesc,
+            EventUnsubscribeTypedDesc,
+            EventEmitTypedDesc,
+            EventSendTypedDesc,
             EventEmitDesc,
             EventEmitI32Desc,
             EventEmitF32Desc,
@@ -295,6 +323,35 @@ namespace Rils.Unity
             {
                 GameObject host = ResolveGameObject(handles, arguments[0]);
                 RilsUnityRuntime.Current?.EventBus.UnsubscribeAllForHost(host);
+                return RilsRawValue.Unit;
+            }));
+
+            registry.Register(RilsHostFunction.FromRaw(EventSubscribeTypedDesc, arguments =>
+            {
+                GameObject host = ResolveGameObject(handles, arguments[0]);
+                string eventTypeName = arguments[1].AsStrRef();
+                RilsUnityRuntime.Current?.EventBus.SubscribeTypedHost(host, eventTypeName);
+                return RilsRawValue.Unit;
+            }));
+
+            registry.Register(RilsHostFunction.FromRaw(EventUnsubscribeTypedDesc, arguments =>
+            {
+                GameObject host = ResolveGameObject(handles, arguments[0]);
+                string eventTypeName = arguments[1].AsStrRef();
+                RilsUnityRuntime.Current?.EventBus.UnsubscribeTypedHost(host, eventTypeName);
+                return RilsRawValue.Unit;
+            }));
+
+            registry.Register(RilsHostFunction.FromRaw(EventEmitTypedDesc, arguments =>
+            {
+                RilsUnityRuntime.Current?.EventBus.EmitTypedFromRils(arguments[0], arguments[1].AsU64());
+                return RilsRawValue.Unit;
+            }));
+
+            registry.Register(RilsHostFunction.FromRaw(EventSendTypedDesc, arguments =>
+            {
+                GameObject target = ResolveGameObject(handles, arguments[0]);
+                RilsUnityRuntime.Current?.EventBus.SendTypedFromRils(target, arguments[1], arguments[2].AsU64());
                 return RilsRawValue.Unit;
             }));
 

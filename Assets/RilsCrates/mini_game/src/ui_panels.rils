@@ -2,7 +2,7 @@ use rils_for_unity::{behaviour, events};
 use unity_engine::ui::{Image, Slider, Text};
 use unity_engine::{Color, GameObject, RectTransform, Vector2};
 
-use crate::game_flow::{EVT_ORB_SCORED, EVT_PHASE_CHANGED, GameFlow};
+use crate::game_flow::{GameFlow, OrbScoredEvent, PhaseChangedEvent};
 use crate::state::GamePhase;
 use crate::tween;
 
@@ -239,8 +239,8 @@ impl UiPanels {
 
 impl RilsBehaviour for UiPanels {
     fn awake(&mut self, host: GameObject) {
-        events::subscribe(host, EVT_PHASE_CHANGED);
-        events::subscribe(host, EVT_ORB_SCORED);
+        events::subscribe::<PhaseChangedEvent>(host);
+        events::subscribe::<OrbScoredEvent>(host);
     }
 
     fn start(&mut self, host: GameObject) {
@@ -265,13 +265,15 @@ impl RilsBehaviour for UiPanels {
     }
 }
 
-impl RilsEventReceiver for UiPanels {
-    fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
-        if name == EVT_PHASE_CHANGED {
-            self.apply_phase(GamePhase::from_code(value));
-        } else if name == EVT_ORB_SCORED {
-            self.orb_hit_t = 1.0;
-            self.score_pop_t = 1.0;
-        }
+impl OnEvent<PhaseChangedEvent> for UiPanels {
+    fn on_event(&mut self, _host: GameObject, event: &PhaseChangedEvent) {
+        self.apply_phase(event.phase);
+    }
+}
+
+impl OnEvent<OrbScoredEvent> for UiPanels {
+    fn on_event(&mut self, _host: GameObject, _event: &OrbScoredEvent) {
+        self.orb_hit_t = 1.0;
+        self.score_pop_t = 1.0;
     }
 }

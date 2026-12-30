@@ -1,7 +1,55 @@
-/// Optional decoupled event & targeted message receiver contract for `RilsBehaviour` types.
+/// Strongly-typed event receiver contract for `RilsBehaviour` types.
+///
+/// A single `RilsBehaviour` may implement `OnEvent<E>` multiple times for different
+/// event types `E`. Events are borrowed immutably as `&E` with zero copies, so pure
+/// Rils event types do not require `Copy`, `Clone`, or `Default`.
+///
+/// Mark an event struct or enum with `#[derive(Default)]` and `#[unity(event)]` to
+/// also generate a strongly-typed C# struct/enum for bidirectional `RilsEventBus.Emit<T>`
+/// and `RilsEventBus.Subscribe<T>` interop.
+pub trait OnEvent<E> {
+    fn on_event(&mut self, host: unity_engine::GameObject, event: &E);
+}
+
+/// Subscribes the current `RilsBehaviour` (or all active `OnEvent<E>` behaviours on `host`)
+/// to global typed events of type `E`. Subscriptions are automatically cleaned up on
+/// `on_disable` and `on_destroy`.
+pub fn subscribe<E>(host: unity_engine::GameObject) {
+    unity_interop::event_subscribe_typed(host, core::script::type_name::<E>());
+}
+
+/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from typed event `E`.
+pub fn unsubscribe<E>(host: unity_engine::GameObject) {
+    unity_interop::event_unsubscribe_typed(host, core::script::type_name::<E>());
+}
+
+/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from all global
+/// events (both typed `OnEvent<E>` and legacy `events::named` subscriptions).
+pub fn unsubscribe_all(host: unity_engine::GameObject) {
+    unity_interop::event_unsubscribe_all(host);
+}
+
+/// Broadcasts a strongly-typed event `event: E` to all Rils `OnEvent<E>` subscribers
+/// and C# subscribers across any crates. Automatically deferred when emitted inside a
+/// running Rils callback to prevent borrow conflicts.
+pub fn emit<E>(event: E) {
+    let payload = core::script::box_value::<E>(event);
+    unity_interop::event_emit_typed(core::script::type_name::<E>(), payload);
+}
+
+/// Sends a strongly-typed event `event: E` directly to all active `OnEvent<E>` behaviours
+/// attached to `target` without requiring `subscribe`. Automatically deferred when sent
+/// inside a running Rils callback.
+pub fn send<E>(target: unity_engine::GameObject, event: E) {
+    let payload = core::script::box_value::<E>(event);
+    unity_interop::event_send_typed(target, core::script::type_name::<E>(), payload);
+}
+
+/// Lightweight string-keyed event & targeted message receiver contract for `RilsBehaviour` types.
 ///
 /// Every hook provides an empty default body and is elided at link time when
 /// not overridden, keeping non-listening behaviours zero-overhead.
+/// For structured data events, prefer implementing `OnEvent<E>`.
 pub trait RilsEventReceiver {
     fn on_event(&mut self, _host: unity_engine::GameObject, _name: &str) {}
     fn on_event_i32(&mut self, _host: unity_engine::GameObject, _name: &str, _value: i32) {}
@@ -12,89 +60,91 @@ pub trait RilsEventReceiver {
     fn on_event_object(&mut self, _host: unity_engine::GameObject, _name: &str, _value: unity_engine::GameObject) {}
 }
 
-/// Subscribes the current `RilsBehaviour` (or all `RilsEventReceiver` behaviours on `host`)
-/// to global events named `name`. Subscriptions are automatically cleaned up on `on_disable`
-/// and `on_destroy`.
-pub fn subscribe(host: unity_engine::GameObject, name: &str) {
-    unity_interop::event_subscribe(host, name);
-}
+/// Legacy string-keyed primitive event bus functions paired with `RilsEventReceiver`.
+pub mod named {
+    /// Subscribes the current `RilsBehaviour` (or all `RilsEventReceiver` behaviours on `host`)
+    /// to global string events named `name`.
+    pub fn subscribe(host: unity_engine::GameObject, name: &str) {
+        unity_interop::event_subscribe(host, name);
+    }
 
-/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from `name`.
-pub fn unsubscribe(host: unity_engine::GameObject, name: &str) {
-    unity_interop::event_unsubscribe(host, name);
-}
+    /// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from `name`.
+    pub fn unsubscribe(host: unity_engine::GameObject, name: &str) {
+        unity_interop::event_unsubscribe(host, name);
+    }
 
-/// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from all global events.
-pub fn unsubscribe_all(host: unity_engine::GameObject) {
-    unity_interop::event_unsubscribe_all(host);
-}
+    /// Unsubscribes the current `RilsBehaviour` (or all behaviours on `host`) from all global events.
+    pub fn unsubscribe_all(host: unity_engine::GameObject) {
+        unity_interop::event_unsubscribe_all(host);
+    }
 
-/// Broadcasts a payload-less global event to all Rils and C# subscribers of `name`.
-pub fn emit(name: &str) {
-    unity_interop::event_emit(name);
-}
+    /// Broadcasts a payload-less global string event to all Rils and C# subscribers of `name`.
+    pub fn emit(name: &str) {
+        unity_interop::event_emit(name);
+    }
 
-/// Broadcasts a global event with an `i32` payload.
-pub fn emit_i32(name: &str, value: i32) {
-    unity_interop::event_emit_i32(name, value);
-}
+    /// Broadcasts a global string event with an `i32` payload.
+    pub fn emit_i32(name: &str, value: i32) {
+        unity_interop::event_emit_i32(name, value);
+    }
 
-/// Broadcasts a global event with an `f32` payload.
-pub fn emit_f32(name: &str, value: f32) {
-    unity_interop::event_emit_f32(name, value);
-}
+    /// Broadcasts a global string event with an `f32` payload.
+    pub fn emit_f32(name: &str, value: f32) {
+        unity_interop::event_emit_f32(name, value);
+    }
 
-/// Broadcasts a global event with a `bool` payload.
-pub fn emit_bool(name: &str, value: bool) {
-    unity_interop::event_emit_bool(name, value);
-}
+    /// Broadcasts a global string event with a `bool` payload.
+    pub fn emit_bool(name: &str, value: bool) {
+        unity_interop::event_emit_bool(name, value);
+    }
 
-/// Broadcasts a global event with a `&str` payload.
-pub fn emit_str(name: &str, value: &str) {
-    unity_interop::event_emit_str(name, value);
-}
+    /// Broadcasts a global string event with a `&str` payload.
+    pub fn emit_str(name: &str, value: &str) {
+        unity_interop::event_emit_str(name, value);
+    }
 
-/// Broadcasts a global event with a `Vector3` payload.
-pub fn emit_vec3(name: &str, value: unity_engine::Vector3) {
-    unity_interop::event_emit_vec3(name, value);
-}
+    /// Broadcasts a global string event with a `Vector3` payload.
+    pub fn emit_vec3(name: &str, value: unity_engine::Vector3) {
+        unity_interop::event_emit_vec3(name, value);
+    }
 
-/// Broadcasts a global event with a `GameObject` payload.
-pub fn emit_object(name: &str, value: unity_engine::GameObject) {
-    unity_interop::event_emit_object(name, value);
-}
+    /// Broadcasts a global string event with a `GameObject` payload.
+    pub fn emit_object(name: &str, value: unity_engine::GameObject) {
+        unity_interop::event_emit_object(name, value);
+    }
 
-/// Sends a targeted message directly to all active `RilsEventReceiver` behaviours on `target`.
-pub fn send(target: unity_engine::GameObject, name: &str) {
-    unity_interop::event_send(target, name);
-}
+    /// Sends a targeted string message directly to all active `RilsEventReceiver` behaviours on `target`.
+    pub fn send(target: unity_engine::GameObject, name: &str) {
+        unity_interop::event_send(target, name);
+    }
 
-/// Sends a targeted message with an `i32` payload to `target`.
-pub fn send_i32(target: unity_engine::GameObject, name: &str, value: i32) {
-    unity_interop::event_send_i32(target, name, value);
-}
+    /// Sends a targeted string message with an `i32` payload to `target`.
+    pub fn send_i32(target: unity_engine::GameObject, name: &str, value: i32) {
+        unity_interop::event_send_i32(target, name, value);
+    }
 
-/// Sends a targeted message with an `f32` payload to `target`.
-pub fn send_f32(target: unity_engine::GameObject, name: &str, value: f32) {
-    unity_interop::event_send_f32(target, name, value);
-}
+    /// Sends a targeted string message with an `f32` payload to `target`.
+    pub fn send_f32(target: unity_engine::GameObject, name: &str, value: f32) {
+        unity_interop::event_send_f32(target, name, value);
+    }
 
-/// Sends a targeted message with a `bool` payload to `target`.
-pub fn send_bool(target: unity_engine::GameObject, name: &str, value: bool) {
-    unity_interop::event_send_bool(target, name, value);
-}
+    /// Sends a targeted string message with a `bool` payload to `target`.
+    pub fn send_bool(target: unity_engine::GameObject, name: &str, value: bool) {
+        unity_interop::event_send_bool(target, name, value);
+    }
 
-/// Sends a targeted message with a `&str` payload to `target`.
-pub fn send_str(target: unity_engine::GameObject, name: &str, value: &str) {
-    unity_interop::event_send_str(target, name, value);
-}
+    /// Sends a targeted string message with a `&str` payload to `target`.
+    pub fn send_str(target: unity_engine::GameObject, name: &str, value: &str) {
+        unity_interop::event_send_str(target, name, value);
+    }
 
-/// Sends a targeted message with a `Vector3` payload to `target`.
-pub fn send_vec3(target: unity_engine::GameObject, name: &str, value: unity_engine::Vector3) {
-    unity_interop::event_send_vec3(target, name, value);
-}
+    /// Sends a targeted string message with a `Vector3` payload to `target`.
+    pub fn send_vec3(target: unity_engine::GameObject, name: &str, value: unity_engine::Vector3) {
+        unity_interop::event_send_vec3(target, name, value);
+    }
 
-/// Sends a targeted message with a `GameObject` payload to `target`.
-pub fn send_object(target: unity_engine::GameObject, name: &str, value: unity_engine::GameObject) {
-    unity_interop::event_send_object(target, name, value);
+    /// Sends a targeted string message with a `GameObject` payload to `target`.
+    pub fn send_object(target: unity_engine::GameObject, name: &str, value: unity_engine::GameObject) {
+        unity_interop::event_send_object(target, name, value);
+    }
 }

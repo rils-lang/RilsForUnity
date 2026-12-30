@@ -639,6 +639,12 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_call")]
     internal static extern int InstanceCall(ulong @runtime, ulong @instance, NativeSlice @function_name, NativeValue* @arguments, UIntPtr @argument_count, out NativeValue @out_value);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_type_fields_json_size")]
+    internal static extern int InstanceTypeFieldsJsonSize(ulong @runtime, ulong @instance, NativeSlice @target, out UIntPtr @out_size);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_write_type_fields_json")]
+    internal static extern int InstanceWriteTypeFieldsJson(ulong @runtime, ulong @instance, NativeSlice @target, byte* @buffer, UIntPtr @buffer_capacity, out UIntPtr @out_written);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_create_default")]
     internal static extern int ScriptValueCreateDefault(ulong @runtime, ulong @instance, NativeSlice @target, out ulong @out_value);
 
@@ -672,8 +678,14 @@ internal static unsafe class NativeMethods
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_trait_method_resolve")]
     internal static extern int TraitMethodResolve(ulong @runtime, ulong @instance, NativeSlice @target, NativeSlice @trait_name, NativeSlice @method_name, NativeHostParameter* @argument_types, UIntPtr @argument_count, out ulong @out_method);
 
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_trait_method_resolve_with_ref_payload")]
+    internal static extern int TraitMethodResolveWithRefPayload(ulong @runtime, ulong @instance, NativeSlice @target, NativeSlice @trait_name, NativeSlice @method_name, NativeHostParameter* @prefix_argument_types, UIntPtr @prefix_argument_count, out ulong @out_method);
+
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_method")]
     internal static extern int ScriptValueCallMethod(ulong @runtime, ulong @instance, ulong @value, ulong @method, NativeValue* @arguments, UIntPtr @argument_count, out NativeValue @out_value);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_script_value_call_method_with_ref_payload")]
+    internal static extern int ScriptValueCallMethodWithRefPayload(ulong @runtime, ulong @instance, ulong @value, ulong @method, NativeValue* @prefix_arguments, UIntPtr @prefix_argument_count, ulong @payload, out NativeValue @out_value);
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_instance_call_method_batch2")]
     internal static extern int InstanceCallMethodBatch2(ulong @runtime, ulong @instance, NativeBatchCallItem2* @items, UIntPtr @count, NativeValue @shared_arg1, out UIntPtr @out_failed_index);

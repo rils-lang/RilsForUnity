@@ -9,8 +9,19 @@ pub const EVT_UI_ORB_HIT: &str = "mini_game/ui_orb_hit";
 pub const EVT_UI_RETRY: &str = "mini_game/ui_retry";
 pub const EVT_UI_TITLE: &str = "mini_game/ui_title";
 
-pub const EVT_PHASE_CHANGED: &str = "mini_game/phase_changed";
-pub const EVT_ORB_SCORED: &str = "mini_game/orb_scored";
+#[derive(Default)]
+#[unity(event)]
+pub struct PhaseChangedEvent {
+    pub phase: GamePhase,
+}
+
+#[derive(Default)]
+#[unity(event)]
+pub struct OrbScoredEvent {
+    pub gained: i32,
+    pub total_score: i32,
+    pub combo: i32,
+}
 
 #[unity(serializable)]
 pub struct GameFlow {
@@ -70,7 +81,7 @@ impl GameFlow {
         self.combo_timer = 0.0;
         self.time_left = self.config.round_seconds;
         self.target_pos = Vector2::new(0.0, 0.0);
-        events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Playing.to_code());
+        events::emit(PhaseChangedEvent { phase: GamePhase::Playing });
     }
 
     fn return_to_title(&mut self) {
@@ -78,7 +89,7 @@ impl GameFlow {
         self.combo = 0;
         self.combo_timer = 0.0;
         self.time_left = self.config.round_seconds;
-        events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Title.to_code());
+        events::emit(PhaseChangedEvent { phase: GamePhase::Title });
     }
 
     fn handle_orb_hit(&mut self) {
@@ -102,16 +113,20 @@ impl GameFlow {
         let ny = tween::next_signed_unit(&mut self.rng_seed) * self.config.move_range_y;
         self.target_pos = Vector2::new(nx, ny);
 
-        events::emit_i32(EVT_ORB_SCORED, gained);
+        events::emit(OrbScoredEvent {
+            gained: gained,
+            total_score: self.score,
+            combo: self.combo,
+        });
     }
 }
 
 impl RilsBehaviour for GameFlow {
     fn awake(&mut self, host: GameObject) {
-        events::subscribe(host, EVT_UI_START);
-        events::subscribe(host, EVT_UI_ORB_HIT);
-        events::subscribe(host, EVT_UI_RETRY);
-        events::subscribe(host, EVT_UI_TITLE);
+        events::named::subscribe(host, EVT_UI_START);
+        events::named::subscribe(host, EVT_UI_ORB_HIT);
+        events::named::subscribe(host, EVT_UI_RETRY);
+        events::named::subscribe(host, EVT_UI_TITLE);
     }
 
     fn start(&mut self, _host: GameObject) {
@@ -133,7 +148,7 @@ impl RilsBehaviour for GameFlow {
         if self.time_left <= 0.0 {
             self.time_left = 0.0;
             self.phase = GamePhase::Result;
-            events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Result.to_code());
+            events::emit(PhaseChangedEvent { phase: GamePhase::Result });
         }
     }
 }

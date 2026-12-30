@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rils.CSharp;
+using RilsForUnity;
 using UnityEngine;
 
 namespace Rils.Unity
@@ -203,6 +204,72 @@ namespace Rils.Unity
 
         public static void FlushDeferred() =>
             RilsUnityRuntime.Current?.EventBus.FlushDeferred();
+
+        // --- Tier 1: Zero-recompile dynamic C# <-> Rils typed event API ---
+
+        public static void SubscribeRaw(string eventTypeName, RilsRawEventHandler handler)
+        {
+            if (string.IsNullOrEmpty(eventTypeName) || handler == null) return;
+            RilsUnityRuntime.GetOrCreate().EventBus.SubscribeTypedRaw(eventTypeName, handler);
+        }
+
+        public static void UnsubscribeRaw(string eventTypeName, RilsRawEventHandler handler)
+        {
+            if (string.IsNullOrEmpty(eventTypeName) || handler == null) return;
+            RilsUnityRuntime.Current?.EventBus.UnsubscribeTypedRaw(eventTypeName, handler);
+        }
+
+        public static void EmitRaw(string eventTypeName, Action<RilsEventBuilder>? configure = null) =>
+            RilsUnityRuntime.Current?.EventBus.EmitTypedRaw(eventTypeName, configure, forceDeferred: false);
+
+        public static void EmitDeferredRaw(string eventTypeName, Action<RilsEventBuilder>? configure = null) =>
+            RilsUnityRuntime.Current?.EventBus.EmitTypedRaw(eventTypeName, configure, forceDeferred: true);
+
+        public static void SendRaw(GameObject target, string eventTypeName, Action<RilsEventBuilder>? configure = null) =>
+            RilsUnityRuntime.Current?.EventBus.SendTypedRaw(target, eventTypeName, configure, forceDeferred: false);
+
+        public static void SendDeferredRaw(GameObject target, string eventTypeName, Action<RilsEventBuilder>? configure = null) =>
+            RilsUnityRuntime.Current?.EventBus.SendTypedRaw(target, eventTypeName, configure, forceDeferred: true);
+
+        // --- Tier 2: Strongly-typed `#[unity(event)]` C# <-> Rils API ---
+
+        public static void Subscribe<T>(Action<T> handler) where T : struct, IRilsEvent
+        {
+            if (handler == null) return;
+            IRilsEventCodec<T> codec = RilsEventCodecRegistry.GetRequired<T>();
+            RilsUnityRuntime.GetOrCreate().EventBus.SubscribeTypedManaged(codec, handler);
+        }
+
+        public static void Unsubscribe<T>(Action<T> handler) where T : struct, IRilsEvent
+        {
+            if (handler == null) return;
+            if (!RilsEventCodecRegistry.TryGet<T>(out IRilsEventCodec<T>? codec) || codec == null) return;
+            RilsUnityRuntime.Current?.EventBus.UnsubscribeTypedManaged(codec, handler);
+        }
+
+        public static void Emit<T>(in T evt) where T : struct, IRilsEvent
+        {
+            IRilsEventCodec<T> codec = RilsEventCodecRegistry.GetRequired<T>();
+            RilsUnityRuntime.Current?.EventBus.EmitTypedManaged(codec, in evt, forceDeferred: false);
+        }
+
+        public static void EmitDeferred<T>(in T evt) where T : struct, IRilsEvent
+        {
+            IRilsEventCodec<T> codec = RilsEventCodecRegistry.GetRequired<T>();
+            RilsUnityRuntime.Current?.EventBus.EmitTypedManaged(codec, in evt, forceDeferred: true);
+        }
+
+        public static void Send<T>(GameObject target, in T evt) where T : struct, IRilsEvent
+        {
+            IRilsEventCodec<T> codec = RilsEventCodecRegistry.GetRequired<T>();
+            RilsUnityRuntime.Current?.EventBus.SendTypedManaged(target, codec, in evt, forceDeferred: false);
+        }
+
+        public static void SendDeferred<T>(GameObject target, in T evt) where T : struct, IRilsEvent
+        {
+            IRilsEventCodec<T> codec = RilsEventCodecRegistry.GetRequired<T>();
+            RilsUnityRuntime.Current?.EventBus.SendTypedManaged(target, codec, in evt, forceDeferred: true);
+        }
     }
 
     internal sealed class RilsEventBusState
@@ -215,6 +282,10 @@ namespace Rils.Unity
         {
             public bool IsSend;
             public TopicEntry? Topic;
+            public TypedTopicEntry? TypedTopic;
+            public string? TypedTypeName;
+            public ulong PayloadHandle;
+            public RilsInstance? PayloadInstance;
             public GameObject? TargetGo;
             public int NameOffset;
             public int NameLength;
@@ -237,6 +308,77 @@ namespace Rils.Unity
             Str = 4,
             Vec3 = 5,
             Object = 6,
+            Typed = 7,
+        }
+
+        private interface ITypedManagedGroup
+        {
+            bool IsEmpty { get; }
+            void Dispatch(RilsInstance instance, ulong payloadHandle, UnityObjectHandleTable handles);
+        }
+
+        private sealed class TypedManagedGroup<T> : ITypedManagedGroup where T : struct, IRilsEvent
+        {
+            internal readonly IRilsEventCodec<T> Codec;
+            internal readonly List<Action<T>> Handlers = new List<Action<T>>(2);
+
+            internal TypedManagedGroup(IRilsEventCodec<T> codec)
+            {
+                Codec = codec;
+            }
+
+            public bool IsEmpty => Handlers.Count == 0;
+
+            public void Dispatch(RilsInstance instance, ulong payloadHandle, UnityObjectHandleTable handles)
+            {
+                if (Handlers.Count == 0) return;
+                T decoded;
+                try
+                {
+                    decoded = Codec.ReadFrom(instance, payloadHandle, handles);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex);
+                    return;
+                }
+
+                if (Handlers.Count == 1)
+                {
+                    try { Handlers[0](decoded); }
+                    catch (Exception ex) { Debug.LogException(ex); }
+                    return;
+                }
+
+                Action<T>[] snapshot = Handlers.ToArray();
+                for (int i = 0; i < snapshot.Length; i++)
+                {
+                    try { snapshot[i](decoded); }
+                    catch (Exception ex) { Debug.LogException(ex); }
+                }
+            }
+        }
+
+        private sealed class TypedTopicEntry
+        {
+            internal readonly string TypeName;
+            internal readonly byte[] Utf8Bytes;
+            internal readonly ulong Utf8Hash;
+            internal readonly List<RilsBehaviour> RilsSubscribers = new List<RilsBehaviour>(4);
+            internal List<RilsRawEventHandler>? RawManagedHandlers;
+            internal Dictionary<Type, ITypedManagedGroup>? TypedManagedGroups;
+
+            internal TypedTopicEntry(string typeName, byte[] utf8Bytes, ulong utf8Hash)
+            {
+                TypeName = typeName;
+                Utf8Bytes = utf8Bytes;
+                Utf8Hash = utf8Hash;
+            }
+
+            internal bool IsEmpty =>
+                RilsSubscribers.Count == 0
+                && (RawManagedHandlers == null || RawManagedHandlers.Count == 0)
+                && (TypedManagedGroups == null || TypedManagedGroups.Count == 0);
         }
 
         private sealed class TopicEntry
@@ -279,6 +421,15 @@ namespace Rils.Unity
             new Dictionary<ulong, List<TopicEntry>>();
         private readonly Dictionary<RilsBehaviour, HashSet<TopicEntry>> _behaviourTopics =
             new Dictionary<RilsBehaviour, HashSet<TopicEntry>>();
+
+        private readonly Dictionary<string, TypedTopicEntry> _typedTopicsByName =
+            new Dictionary<string, TypedTopicEntry>(StringComparer.Ordinal);
+        private readonly Dictionary<ulong, List<TypedTopicEntry>> _typedTopicsByHash =
+            new Dictionary<ulong, List<TypedTopicEntry>>();
+        private readonly Dictionary<RilsBehaviour, HashSet<TypedTopicEntry>> _behaviourTypedTopics =
+            new Dictionary<RilsBehaviour, HashSet<TypedTopicEntry>>();
+        private readonly Dictionary<(RilsInstance Instance, string TypeName), RilsEventTypeSchema> _schemaCache =
+            new Dictionary<(RilsInstance Instance, string TypeName), RilsEventTypeSchema>();
 
         // Depth-indexed reusable snapshot lists eliminate `ToArray()` and closure allocations during dispatch.
         private readonly List<RilsBehaviour>[] _rilsSnapshotPool = new List<RilsBehaviour>[MaxDispatchDepth];
@@ -398,13 +549,607 @@ namespace Rils.Unity
         internal void UnsubscribeBehaviour(RilsBehaviour behaviour)
         {
             if (behaviour == null) return;
-            if (!_behaviourTopics.TryGetValue(behaviour, out HashSet<TopicEntry>? topics)) return;
-            foreach (TopicEntry topic in topics)
+            if (_behaviourTopics.TryGetValue(behaviour, out HashSet<TopicEntry>? topics))
             {
-                topic.RilsSubscribers.Remove(behaviour);
-                PruneTopicIfEmpty(topic);
+                foreach (TopicEntry topic in topics)
+                {
+                    topic.RilsSubscribers.Remove(behaviour);
+                    PruneTopicIfEmpty(topic);
+                }
+                _behaviourTopics.Remove(behaviour);
             }
-            _behaviourTopics.Remove(behaviour);
+            if (_behaviourTypedTopics.TryGetValue(behaviour, out HashSet<TypedTopicEntry>? typedTopics))
+            {
+                foreach (TypedTopicEntry topic in typedTopics)
+                {
+                    topic.RilsSubscribers.Remove(behaviour);
+                    PruneTypedTopicIfEmpty(topic);
+                }
+                _behaviourTypedTopics.Remove(behaviour);
+            }
+        }
+
+        // --- Strongly-typed `OnEvent<E>` & C# Tier 1 / Tier 2 event bus operations ---
+
+        internal void SubscribeTypedHost(GameObject host, string eventTypeName)
+        {
+            if (host == null || string.IsNullOrEmpty(eventTypeName)) return;
+            RilsBehaviour? active = _runtime.ActiveBehaviour;
+            if (active != null && !active.IsReleased && ReferenceEquals(active.gameObject, host))
+            {
+                SubscribeTypedBehaviour(active, eventTypeName);
+                return;
+            }
+
+            List<RilsBehaviour> scratch = _goScratchPool[0];
+            scratch.Clear();
+            host.GetComponents(scratch);
+            for (int i = 0; i < scratch.Count; i++)
+            {
+                RilsBehaviour b = scratch[i];
+                if (b != null
+                    && !b.IsReleased
+                    && b.EnsureStateCreated()
+                    && b.Program != null
+                    && b.Entry != null
+                    && b.Program.GetOrResolveTypedEventMethod(
+                        b.Entry.IsProjectBacked ? b.Entry.CanonicalTypeName : b.Entry.EntryId,
+                        eventTypeName).IsValid)
+                {
+                    SubscribeTypedBehaviour(b, eventTypeName);
+                }
+            }
+            scratch.Clear();
+        }
+
+        internal void UnsubscribeTypedHost(GameObject host, string eventTypeName)
+        {
+            if (host == null || string.IsNullOrEmpty(eventTypeName)) return;
+            RilsBehaviour? active = _runtime.ActiveBehaviour;
+            if (active != null && ReferenceEquals(active.gameObject, host))
+            {
+                UnsubscribeTypedBehaviour(active, eventTypeName);
+                return;
+            }
+
+            List<RilsBehaviour> scratch = _goScratchPool[0];
+            scratch.Clear();
+            host.GetComponents(scratch);
+            for (int i = 0; i < scratch.Count; i++)
+            {
+                if (scratch[i] != null) UnsubscribeTypedBehaviour(scratch[i], eventTypeName);
+            }
+            scratch.Clear();
+        }
+
+        internal void SubscribeTypedBehaviour(RilsBehaviour behaviour, string eventTypeName)
+        {
+            if (behaviour == null || behaviour.IsReleased || string.IsNullOrEmpty(eventTypeName)) return;
+            TypedTopicEntry topic = GetOrCreateTypedTopic(eventTypeName);
+            if (!_behaviourTypedTopics.TryGetValue(behaviour, out HashSet<TypedTopicEntry>? topics))
+            {
+                topics = new HashSet<TypedTopicEntry>();
+                _behaviourTypedTopics[behaviour] = topics;
+            }
+            if (!topics.Add(topic)) return;
+            topic.RilsSubscribers.Add(behaviour);
+        }
+
+        internal void UnsubscribeTypedBehaviour(RilsBehaviour behaviour, string eventTypeName)
+        {
+            if (behaviour == null || string.IsNullOrEmpty(eventTypeName)) return;
+            if (!_typedTopicsByName.TryGetValue(eventTypeName, out TypedTopicEntry? topic)) return;
+            if (_behaviourTypedTopics.TryGetValue(behaviour, out HashSet<TypedTopicEntry>? topics))
+            {
+                if (!topics.Remove(topic)) return;
+                if (topics.Count == 0) _behaviourTypedTopics.Remove(behaviour);
+            }
+            topic.RilsSubscribers.Remove(behaviour);
+            PruneTypedTopicIfEmpty(topic);
+        }
+
+        internal void SubscribeTypedRaw(string eventTypeName, RilsRawEventHandler handler)
+        {
+            TypedTopicEntry topic = GetOrCreateTypedTopic(eventTypeName);
+            if (topic.RawManagedHandlers == null) topic.RawManagedHandlers = new List<RilsRawEventHandler>(2);
+            if (!topic.RawManagedHandlers.Contains(handler)) topic.RawManagedHandlers.Add(handler);
+        }
+
+        internal void UnsubscribeTypedRaw(string eventTypeName, RilsRawEventHandler handler)
+        {
+            if (!_typedTopicsByName.TryGetValue(eventTypeName, out TypedTopicEntry? topic)) return;
+            if (topic.RawManagedHandlers != null)
+            {
+                topic.RawManagedHandlers.Remove(handler);
+                PruneTypedTopicIfEmpty(topic);
+            }
+        }
+
+        internal void SubscribeTypedManaged<T>(IRilsEventCodec<T> codec, Action<T> handler) where T : struct, IRilsEvent
+        {
+            TypedTopicEntry topic = GetOrCreateTypedTopic(codec.RilsTypeName);
+            if (topic.TypedManagedGroups == null)
+            {
+                topic.TypedManagedGroups = new Dictionary<Type, ITypedManagedGroup>(1);
+            }
+            if (!topic.TypedManagedGroups.TryGetValue(typeof(T), out ITypedManagedGroup? existing))
+            {
+                var created = new TypedManagedGroup<T>(codec);
+                topic.TypedManagedGroups[typeof(T)] = created;
+                created.Handlers.Add(handler);
+                return;
+            }
+            var group = (TypedManagedGroup<T>)existing;
+            if (!group.Handlers.Contains(handler)) group.Handlers.Add(handler);
+        }
+
+        internal void UnsubscribeTypedManaged<T>(IRilsEventCodec<T> codec, Action<T> handler) where T : struct, IRilsEvent
+        {
+            if (!_typedTopicsByName.TryGetValue(codec.RilsTypeName, out TypedTopicEntry? topic)) return;
+            if (topic.TypedManagedGroups == null
+                || !topic.TypedManagedGroups.TryGetValue(typeof(T), out ITypedManagedGroup? existing))
+            {
+                return;
+            }
+            var group = (TypedManagedGroup<T>)existing;
+            group.Handlers.Remove(handler);
+            if (group.IsEmpty)
+            {
+                topic.TypedManagedGroups.Remove(typeof(T));
+                PruneTypedTopicIfEmpty(topic);
+            }
+        }
+
+        internal void EmitTypedFromRils(RilsRawValue rawTypeName, ulong payloadHandle)
+        {
+            if (payloadHandle == 0) return;
+            RilsInstance? instance = _runtime.ActiveBehaviour?.Program?.Instance
+                ?? _runtime.ResolveEventInstance();
+            if (!TryLookupTypedTopicRaw(rawTypeName, out TypedTopicEntry? topic) || topic == null || topic.IsEmpty)
+            {
+                instance?.DestroyScriptValueHandle(payloadHandle);
+                return;
+            }
+            if (instance == null || instance.IsDisposed)
+            {
+                return;
+            }
+            if (_runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = false,
+                    Kind = EventKind.Typed,
+                    TypedTopic = topic,
+                    TypedTypeName = topic.TypeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToTopicAndDestroy(topic, instance, payloadHandle);
+        }
+
+        internal void SendTypedFromRils(GameObject target, RilsRawValue rawTypeName, ulong payloadHandle)
+        {
+            if (payloadHandle == 0) return;
+            RilsInstance? instance = _runtime.ActiveBehaviour?.Program?.Instance
+                ?? _runtime.ResolveEventInstance();
+            if (target == null || instance == null || instance.IsDisposed)
+            {
+                instance?.DestroyScriptValueHandle(payloadHandle);
+                return;
+            }
+            string typeName = TryLookupTypedTopicRaw(rawTypeName, out TypedTopicEntry? existing) && existing != null
+                ? existing.TypeName
+                : rawTypeName.AsStrRef();
+            if (_runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = true,
+                    Kind = EventKind.Typed,
+                    TargetGo = target,
+                    TypedTypeName = typeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToGameObjectAndDestroy(target, typeName, instance, payloadHandle);
+        }
+
+        internal void EmitTypedRaw(string eventTypeName, Action<RilsEventBuilder>? configure, bool forceDeferred)
+        {
+            if (string.IsNullOrEmpty(eventTypeName)) return;
+            if (!_typedTopicsByName.TryGetValue(eventTypeName, out TypedTopicEntry? topic) || topic.IsEmpty)
+            {
+                return;
+            }
+            RilsInstance? instance = _runtime.ResolveEventInstance(eventTypeName);
+            if (instance == null || instance.IsDisposed) return;
+
+            ulong payloadHandle = BuildRawTypedPayload(instance, eventTypeName, configure);
+            if (payloadHandle == 0) return;
+            if (forceDeferred || _runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = false,
+                    Kind = EventKind.Typed,
+                    TypedTopic = topic,
+                    TypedTypeName = eventTypeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToTopicAndDestroy(topic, instance, payloadHandle);
+        }
+
+        internal void SendTypedRaw(GameObject target, string eventTypeName, Action<RilsEventBuilder>? configure, bool forceDeferred)
+        {
+            if (target == null || string.IsNullOrEmpty(eventTypeName)) return;
+            RilsInstance? instance = _runtime.ResolveEventInstance(eventTypeName);
+            if (instance == null || instance.IsDisposed) return;
+
+            ulong payloadHandle = BuildRawTypedPayload(instance, eventTypeName, configure);
+            if (payloadHandle == 0) return;
+            if (forceDeferred || _runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = true,
+                    Kind = EventKind.Typed,
+                    TargetGo = target,
+                    TypedTypeName = eventTypeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToGameObjectAndDestroy(target, eventTypeName, instance, payloadHandle);
+        }
+
+        internal void EmitTypedManaged<T>(IRilsEventCodec<T> codec, in T evt, bool forceDeferred) where T : struct, IRilsEvent
+        {
+            string eventTypeName = codec.RilsTypeName;
+            if (!_typedTopicsByName.TryGetValue(eventTypeName, out TypedTopicEntry? topic) || topic.IsEmpty)
+            {
+                return;
+            }
+            RilsInstance? instance = _runtime.ResolveEventInstance(eventTypeName);
+            if (instance == null || instance.IsDisposed) return;
+
+            ulong payloadHandle = codec.WriteTo(instance, in evt, _runtime.Handles);
+            if (payloadHandle == 0) return;
+            if (forceDeferred || _runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = false,
+                    Kind = EventKind.Typed,
+                    TypedTopic = topic,
+                    TypedTypeName = eventTypeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToTopicAndDestroy(topic, instance, payloadHandle);
+        }
+
+        internal void SendTypedManaged<T>(GameObject target, IRilsEventCodec<T> codec, in T evt, bool forceDeferred) where T : struct, IRilsEvent
+        {
+            if (target == null) return;
+            string eventTypeName = codec.RilsTypeName;
+            RilsInstance? instance = _runtime.ResolveEventInstance(eventTypeName);
+            if (instance == null || instance.IsDisposed) return;
+
+            ulong payloadHandle = codec.WriteTo(instance, in evt, _runtime.Handles);
+            if (payloadHandle == 0) return;
+            if (forceDeferred || _runtime.IsExecutingRils)
+            {
+                _deferredWrite.Add(new QueuedEvent
+                {
+                    IsSend = true,
+                    Kind = EventKind.Typed,
+                    TargetGo = target,
+                    TypedTypeName = eventTypeName,
+                    PayloadHandle = payloadHandle,
+                    PayloadInstance = instance,
+                });
+                return;
+            }
+            DispatchTypedToGameObjectAndDestroy(target, eventTypeName, instance, payloadHandle);
+        }
+
+        private ulong BuildRawTypedPayload(RilsInstance instance, string eventTypeName, Action<RilsEventBuilder>? configure)
+        {
+            RilsEventTypeSchema schema = GetOrParseTypeSchema(instance, eventTypeName);
+            var overrides = new List<RilsFieldPathOverride>(4);
+            if (configure != null)
+            {
+                var builder = new RilsEventBuilder(
+                    schema,
+                    schema.RootStruct,
+                    schema.RootEnum,
+                    _runtime.Handles,
+                    Array.Empty<RilsPathSegment>(),
+                    overrides);
+                configure(builder);
+            }
+            return instance.CreateRawValueWithPathOverrides(eventTypeName, overrides);
+        }
+
+        private RilsEventTypeSchema GetOrParseTypeSchema(RilsInstance instance, string eventTypeName)
+        {
+            var key = (instance, eventTypeName);
+            if (_schemaCache.TryGetValue(key, out RilsEventTypeSchema? cached))
+            {
+                return cached;
+            }
+            if (!instance.TryGetTypeFieldsJson(eventTypeName, out string json) || string.IsNullOrEmpty(json))
+            {
+                throw new InvalidOperationException(
+                    $"Rils event type '{eventTypeName}' was not found in the active Rils instance.");
+            }
+            RilsEventTypeSchema parsed = RilsEventTypeSchema.Parse(json);
+            _schemaCache[key] = parsed;
+            return parsed;
+        }
+
+        private void DispatchTypedToTopicAndDestroy(TypedTopicEntry topic, RilsInstance instance, ulong payloadHandle)
+        {
+            try
+            {
+                if (instance.IsDisposed || topic.IsEmpty) return;
+                if (!TryEnterDispatch(topic.TypeName)) return;
+                try
+                {
+                    // 1. Dispatch zero-copy `&E` to all subscribed Rils `OnEvent<E>` behaviours.
+                    List<RilsBehaviour> list = topic.RilsSubscribers;
+                    int count = list.Count;
+                    if (count > 0)
+                    {
+                        List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
+                        snapshot.Clear();
+                        for (int i = 0; i < count; i++) snapshot.Add(list[i]);
+                        try
+                        {
+                            for (int i = 0; i < snapshot.Count; i++)
+                            {
+                                RilsBehaviour b = snapshot[i];
+                                if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState) continue;
+                                InvokeBehaviourTypedEvent(b, topic.TypeName, payloadHandle);
+                            }
+                        }
+                        finally { snapshot.Clear(); }
+                    }
+
+                    // 2. Dispatch Tier 1 zero-alloc `RilsEventView` to C# `SubscribeRaw` handlers.
+                    if (topic.RawManagedHandlers != null && topic.RawManagedHandlers.Count > 0)
+                    {
+                        RilsEventTypeSchema schema = GetOrParseTypeSchema(instance, topic.TypeName);
+                        var view = new RilsEventView(
+                            instance,
+                            payloadHandle,
+                            _runtime.Handles,
+                            schema,
+                            schema.RootStruct,
+                            schema.RootEnum,
+                            Array.Empty<RilsPathSegment>());
+                        if (topic.RawManagedHandlers.Count == 1)
+                        {
+                            try { topic.RawManagedHandlers[0](in view); }
+                            catch (Exception ex) { Debug.LogException(ex); }
+                        }
+                        else
+                        {
+                            RilsRawEventHandler[] snapshot = topic.RawManagedHandlers.ToArray();
+                            for (int i = 0; i < snapshot.Length; i++)
+                            {
+                                try { snapshot[i](in view); }
+                                catch (Exception ex) { Debug.LogException(ex); }
+                            }
+                        }
+                    }
+
+                    // 3. Dispatch Tier 2 strongly-typed `Subscribe<T>` handlers (decoded once per T).
+                    if (topic.TypedManagedGroups != null && topic.TypedManagedGroups.Count > 0)
+                    {
+                        if (topic.TypedManagedGroups.Count == 1)
+                        {
+                            foreach (ITypedManagedGroup group in topic.TypedManagedGroups.Values)
+                            {
+                                group.Dispatch(instance, payloadHandle, _runtime.Handles);
+                            }
+                        }
+                        else
+                        {
+                            var groups = new List<ITypedManagedGroup>(topic.TypedManagedGroups.Values);
+                            for (int i = 0; i < groups.Count; i++)
+                            {
+                                groups[i].Dispatch(instance, payloadHandle, _runtime.Handles);
+                            }
+                        }
+                    }
+                }
+                finally { _dispatchDepth--; }
+            }
+            finally
+            {
+                instance.DestroyScriptValueHandle(payloadHandle);
+            }
+        }
+
+        private void DispatchTypedToGameObjectAndDestroy(
+            GameObject target,
+            string eventTypeName,
+            RilsInstance instance,
+            ulong payloadHandle)
+        {
+            try
+            {
+                if (target == null || instance.IsDisposed) return;
+                if (!TryEnterDispatch(eventTypeName)) return;
+                try
+                {
+                    int goId = target.GetInstanceID();
+                    if (_runtime.TryGetBehavioursOnGameObject(goId, out List<RilsBehaviour>? indexed)
+                        && indexed != null
+                        && indexed.Count > 0)
+                    {
+                        if (indexed.Count == 1)
+                        {
+                            RilsBehaviour b = indexed[0];
+                            if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                            {
+                                InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                            }
+                            return;
+                        }
+
+                        List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
+                        snapshot.Clear();
+                        for (int i = 0; i < indexed.Count; i++) snapshot.Add(indexed[i]);
+                        try
+                        {
+                            for (int i = 0; i < snapshot.Count; i++)
+                            {
+                                RilsBehaviour b = snapshot[i];
+                                if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                                {
+                                    InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                                }
+                            }
+                        }
+                        finally { snapshot.Clear(); }
+                        return;
+                    }
+
+                    List<RilsBehaviour> scratch = _goScratchPool[_dispatchDepth - 1];
+                    scratch.Clear();
+                    target.GetComponents(scratch);
+                    try
+                    {
+                        for (int i = 0; i < scratch.Count; i++)
+                        {
+                            RilsBehaviour b = scratch[i];
+                            if (b == null || b.IsReleased || !b.isActiveAndEnabled) continue;
+                            if (!b.EnsureStateCreated()) continue;
+                            InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                        }
+                    }
+                    finally { scratch.Clear(); }
+                }
+                finally { _dispatchDepth--; }
+            }
+            finally
+            {
+                instance.DestroyScriptValueHandle(payloadHandle);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void InvokeBehaviourTypedEvent(RilsBehaviour b, string eventTypeName, ulong payloadHandle)
+        {
+            RilsUnityRuntime.LoadedProgram? program = b.Program;
+            RilsScriptValue? state = b.State;
+            RilsEntryAsset? entry = b.Entry;
+            if (program == null || state == null || entry == null) return;
+
+            string runtimeTypeName = entry.IsProjectBacked ? entry.CanonicalTypeName : entry.EntryId;
+            RilsTraitMethodHandle method = program.GetOrResolveTypedEventMethod(runtimeTypeName, eventTypeName);
+            if (!method.IsValid) return;
+
+            program.InvokeTypedEvent(
+                _runtime.Output,
+                _runtime,
+                b,
+                state,
+                method,
+                b.SelfValue,
+                payloadHandle,
+                eventTypeName);
+        }
+
+        private TypedTopicEntry GetOrCreateTypedTopic(string eventTypeName)
+        {
+            if (_typedTopicsByName.TryGetValue(eventTypeName, out TypedTopicEntry? existing))
+            {
+                return existing;
+            }
+            byte[] utf8 = Encoding.UTF8.GetBytes(eventTypeName);
+            ulong hash = HashUtf8(utf8);
+            var created = new TypedTopicEntry(eventTypeName, utf8, hash);
+            _typedTopicsByName[eventTypeName] = created;
+            if (!_typedTopicsByHash.TryGetValue(hash, out List<TypedTopicEntry>? bucket))
+            {
+                bucket = new List<TypedTopicEntry>(1);
+                _typedTopicsByHash[hash] = bucket;
+            }
+            bucket.Add(created);
+            return created;
+        }
+
+        private void PruneTypedTopicIfEmpty(TypedTopicEntry topic)
+        {
+            if (!topic.IsEmpty) return;
+            _typedTopicsByName.Remove(topic.TypeName);
+            if (_typedTopicsByHash.TryGetValue(topic.Utf8Hash, out List<TypedTopicEntry>? bucket))
+            {
+                bucket.Remove(topic);
+                if (bucket.Count == 0) _typedTopicsByHash.Remove(topic.Utf8Hash);
+            }
+        }
+
+        private unsafe bool TryLookupTypedTopicRaw(RilsRawValue rawTypeName, out TypedTopicEntry? topic)
+        {
+            if (_typedTopicsByHash.Count == 0)
+            {
+                topic = null;
+                return false;
+            }
+            if (rawTypeName.IsBorrowedStrRef)
+            {
+                int len = checked((int)rawTypeName.High);
+                if (len == 0)
+                {
+                    topic = null;
+                    return false;
+                }
+                byte* ptr = (byte*)rawTypeName.Low;
+                ulong hash = HashUtf8Ptr(ptr, len);
+                if (_typedTopicsByHash.TryGetValue(hash, out List<TypedTopicEntry>? bucket))
+                {
+                    for (int i = 0; i < bucket.Count; i++)
+                    {
+                        TypedTopicEntry candidate = bucket[i];
+                        if (Utf8Equals(candidate.Utf8Bytes, ptr, len))
+                        {
+                            topic = candidate;
+                            return true;
+                        }
+                    }
+                }
+                topic = null;
+                return false;
+            }
+            string fallback = rawTypeName.AsStrRef();
+            return _typedTopicsByName.TryGetValue(fallback, out topic);
+        }
+
+        private static void ReleaseQueuedTypedPayloads(List<QueuedEvent> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                QueuedEvent ev = list[i];
+                if (ev.Kind == EventKind.Typed && ev.PayloadHandle != 0)
+                {
+                    ev.PayloadInstance?.DestroyScriptValueHandle(ev.PayloadHandle);
+                }
+            }
         }
 
         internal void SubscribeManaged(string name, Action handler) => AddManaged(ref GetOrCreateTopic(name).ManagedUnit, handler);
@@ -1045,6 +1790,7 @@ namespace Rils.Unity
                         Debug.LogError(
                             $"RilsEventBus exceeded maximum deferred flush waves ({MaxFlushWaves}); " +
                             $"dropping {_deferredWrite.Count} queued event(s) to prevent infinite event loops.");
+                        ReleaseQueuedTypedPayloads(_deferredWrite);
                         _deferredWrite.Clear();
                         _arenaWriteLen = 0;
                         break;
@@ -1077,6 +1823,30 @@ namespace Rils.Unity
 
         private unsafe void DispatchQueuedEvent(in QueuedEvent ev, byte* arenaPtr)
         {
+            if (ev.Kind == EventKind.Typed)
+            {
+                if (ev.PayloadHandle == 0) return;
+                RilsInstance? instance = ev.PayloadInstance;
+                if (instance == null || instance.IsDisposed) return;
+                if (ev.IsSend)
+                {
+                    DispatchTypedToGameObjectAndDestroy(
+                        ev.TargetGo!,
+                        ev.TypedTypeName ?? string.Empty,
+                        instance,
+                        ev.PayloadHandle);
+                }
+                else if (ev.TypedTopic != null)
+                {
+                    DispatchTypedToTopicAndDestroy(ev.TypedTopic, instance, ev.PayloadHandle);
+                }
+                else
+                {
+                    instance.DestroyScriptValueHandle(ev.PayloadHandle);
+                }
+                return;
+            }
+
             if (ev.IsSend)
             {
                 if (ev.TargetGo == null) return;
@@ -1295,9 +2065,15 @@ namespace Rils.Unity
 
         internal void Clear()
         {
+            ReleaseQueuedTypedPayloads(_deferredWrite);
+            ReleaseQueuedTypedPayloads(_deferredRead);
             _topicsByName.Clear();
             _topicsByHash.Clear();
             _behaviourTopics.Clear();
+            _typedTopicsByName.Clear();
+            _typedTopicsByHash.Clear();
+            _behaviourTypedTopics.Clear();
+            _schemaCache.Clear();
             for (int i = 0; i < MaxDispatchDepth; i++)
             {
                 _rilsSnapshotPool[i].Clear();

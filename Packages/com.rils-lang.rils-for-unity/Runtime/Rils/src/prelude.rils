@@ -5,4 +5,4 @@
 // `rils_for_unity::behaviour::*` and `rils_for_unity::events::*` so analyzers
 // and IDEs can show their declarations and documentation.
 pub use crate::behaviour::{BehaviourRef, RilsBehaviour, RilsPhysicsBehaviour};
-pub use crate::events::RilsEventReceiver;
+pub use crate::events::{OnEvent, RilsEventReceiver};

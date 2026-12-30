@@ -9,3 +9,7 @@ prelude = "src/prelude.rils"
 [[attribute_rules]]
 attribute = "unity(serializable)"
 requires = ["Default"]
+
+[[attribute_rules]]
+attribute = "unity(event)"
+requires = ["Default"]

@@ -26,6 +26,7 @@ namespace Rils.Unity.Editor
             try
             {
                 UnityBindingGenerationResult result = Generate(check: false);
+                UnityEventCodeGenerator.GenerateAll(refreshAssetDatabase: false);
                 WriteStatus(success: true, "generated");
                 RilsEditorCompilerSession.Reset();
                 RilsEditorDynamicHostBinder.InvalidateCache();
@@ -216,7 +217,7 @@ namespace Rils.Unity.Editor
                     $"Cannot create an ignore rule for generated C# output '{outputRoot}'.");
 
             string path = Path.Combine(generatedRoot, ".gitignore");
-            string rule = "/" + generatedDirectoryName.Replace('\\', '/') + "/\n";
+            string rule = "/" + generatedDirectoryName.Replace('\\', '/') + "/\n/Events/\n";
             byte[] expected = Utf8.GetBytes(GeneratedOutputGitIgnoreHeader + rule);
             if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(expected))
             {

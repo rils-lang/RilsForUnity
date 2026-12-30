@@ -73,7 +73,13 @@ namespace Rils.Unity.Editor
     [InitializeOnLoad]
     internal static class RilsEditorCompilerSession
     {
-        private static readonly string[] BehaviourKeepTraits = { "RilsBehaviour", "RilsPhysicsBehaviour" };
+        private static readonly string[] BehaviourKeepTraits =
+        {
+            "RilsBehaviour",
+            "RilsPhysicsBehaviour",
+            "RilsEventReceiver",
+            "OnEvent",
+        };
         private static readonly object SessionLock = new object();
 
         // Match Rust's 8 MB default stack so deeply nested AST/type recursion never overflows on Windows.

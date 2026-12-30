@@ -1,0 +1,58 @@
+use unity_engine::{Color, Vector2, Vector3};
+
+pub fn clamp01(t: f32) -> f32 {
+    if t < 0.0 {
+        0.0
+    } else if t > 1.0 {
+        1.0
+    } else {
+        t
+    }
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * clamp01(t)
+}
+
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - clamp01(t);
+    1.0 - u * u * u
+}
+
+pub fn ease_out_back(t: f32) -> f32 {
+    let x = clamp01(t) - 1.0;
+    let c1 = 1.70158;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * x * x * x + c1 * x * x
+}
+
+pub fn pulse_scale(time: f32, speed: f32, amplitude: f32) -> f32 {
+    1.0 + (time * speed).sin() * amplitude
+}
+
+pub fn uniform_scale(s: f32) -> Vector3 {
+    Vector3::new(s, s, 1.0)
+}
+
+pub fn vec2_lerp(a: Vector2, b: Vector2, t: f32) -> Vector2 {
+    Vector2::lerp(a, b, clamp01(t))
+}
+
+pub fn color_lerp(a: Color, b: Color, t: f32) -> Color {
+    Color::lerp(a, b, clamp01(t))
+}
+
+/// Tiny deterministic xorshift32 returning a float in `[-1.0, 1.0]`.
+pub fn next_signed_unit(seed: &mut u32) -> f32 {
+    let mut x = *seed;
+    if x == 0u32 {
+        x = 0x6D2B79F5u32;
+    }
+    x ^= x << 13u32;
+    x ^= x >> 17u32;
+    x ^= x << 5u32;
+    *seed = x;
+    let low = u16::try_from(x & 0xFFFFu32).unwrap_or(0u16);
+    let unit = f32::from(low) / 65535.0;
+    unit * 2.0 - 1.0
+}

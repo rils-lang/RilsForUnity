@@ -1,0 +1,58 @@
+#[unity(serializable)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum GamePhase {
+    Title,
+    Playing,
+    Result,
+}
+
+impl Default for GamePhase {
+    fn default() -> GamePhase {
+        GamePhase::Title
+    }
+}
+
+impl GamePhase {
+    pub fn to_code(self) -> i32 {
+        match self {
+            GamePhase::Title => 0,
+            GamePhase::Playing => 1,
+            GamePhase::Result => 2,
+        }
+    }
+
+    pub fn from_code(code: i32) -> GamePhase {
+        match code {
+            1 => GamePhase::Playing,
+            2 => GamePhase::Result,
+            _ => GamePhase::Title,
+        }
+    }
+}
+
+#[unity(serializable)]
+#[derive(Clone)]
+pub struct GameConfig {
+    #[unity(range(5.0, 60.0))]
+    pub round_seconds: f32,
+    #[unity(range(1, 100))]
+    pub base_points: i32,
+    #[unity(range(0.3, 4.0))]
+    pub combo_window: f32,
+    #[unity(range(40.0, 320.0))]
+    pub move_range_x: f32,
+    #[unity(range(40.0, 200.0))]
+    pub move_range_y: f32,
+}
+
+impl Default for GameConfig {
+    fn default() -> GameConfig {
+        GameConfig {
+            round_seconds: 15.0,
+            base_points: 10,
+            combo_window: 1.5,
+            move_range_x: 200.0,
+            move_range_y: 110.0,
+        }
+    }
+}

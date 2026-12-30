@@ -1,0 +1,287 @@
+use rils_for_unity::{behaviour, events};
+use unity_engine::ui::{Image, Slider, Text};
+use unity_engine::{Color, GameObject, RectTransform, Vector2};
+
+use crate::game_flow::{EVT_ORB_SCORED, EVT_PHASE_CHANGED, GameFlow};
+use crate::state::GamePhase;
+use crate::tween;
+
+#[unity(serializable)]
+pub struct UiPanels {
+    #[unity(header = "Panels")]
+    pub title_panel: Option<GameObject>,
+    pub hud_panel: Option<GameObject>,
+    pub result_panel: Option<GameObject>,
+
+    #[unity(header = "Title")]
+    pub title_start_btn: Option<RectTransform>,
+
+    #[unity(header = "HUD")]
+    pub orb_rect: Option<RectTransform>,
+    pub orb_image: Option<Image>,
+    pub score_rect: Option<RectTransform>,
+    pub score_text: Option<Text>,
+    pub combo_text: Option<Text>,
+    pub timer_text: Option<Text>,
+    pub timer_slider: Option<Slider>,
+
+    #[unity(header = "Result")]
+    pub result_card: Option<RectTransform>,
+    pub result_score_text: Option<Text>,
+    pub result_best_text: Option<Text>,
+
+    #[unity(header = "Animation")]
+    #[unity(range(0.1, 0.8))]
+    pub panel_pop_duration: f32,
+    #[unity(range(4.0, 24.0))]
+    pub orb_move_speed: f32,
+    pub orb_base_color: Color,
+    pub orb_flash_color: Color,
+
+    #[unity(skip)]
+    flow: Option<BehaviourRef<GameFlow>>,
+    #[unity(skip)]
+    phase: GamePhase,
+    #[unity(skip)]
+    elapsed: f32,
+    #[unity(skip)]
+    panel_anim_t: f32,
+    #[unity(skip)]
+    orb_hit_t: f32,
+    #[unity(skip)]
+    score_pop_t: f32,
+    #[unity(skip)]
+    displayed_ratio: f32,
+    #[unity(skip)]
+    last_score: i32,
+    #[unity(skip)]
+    last_combo: i32,
+    #[unity(skip)]
+    last_tenth_sec: f32,
+}
+
+impl Default for UiPanels {
+    fn default() -> UiPanels {
+        UiPanels {
+            title_panel: None,
+            hud_panel: None,
+            result_panel: None,
+            title_start_btn: None,
+            orb_rect: None,
+            orb_image: None,
+            score_rect: None,
+            score_text: None,
+            combo_text: None,
+            timer_text: None,
+            timer_slider: None,
+            result_card: None,
+            result_score_text: None,
+            result_best_text: None,
+            panel_pop_duration: 0.28,
+            orb_move_speed: 14.0,
+            orb_base_color: Color::new(0.24, 0.72, 1.0, 1.0),
+            orb_flash_color: Color::new(1.0, 0.94, 0.65, 1.0),
+            flow: None,
+            phase: GamePhase::Title,
+            elapsed: 0.0,
+            panel_anim_t: 1.0,
+            orb_hit_t: 0.0,
+            score_pop_t: 0.0,
+            displayed_ratio: 1.0,
+            last_score: -1,
+            last_combo: -1,
+            last_tenth_sec: -1.0,
+        }
+    }
+}
+
+impl UiPanels {
+    fn apply_phase(&mut self, next: GamePhase) {
+        self.phase = next;
+        self.panel_anim_t = 0.0;
+
+        if let Some(go) = self.title_panel {
+            go.set_active(next == GamePhase::Title);
+        }
+        if let Some(go) = self.hud_panel {
+            go.set_active(next == GamePhase::Playing);
+        }
+        if let Some(go) = self.result_panel {
+            go.set_active(next == GamePhase::Result);
+        }
+
+        if next == GamePhase::Playing {
+            self.orb_hit_t = 0.0;
+            self.score_pop_t = 0.0;
+            self.displayed_ratio = 1.0;
+            self.last_score = -1;
+            self.last_combo = -1;
+            self.last_tenth_sec = -1.0;
+            if let Some(mut rect) = self.orb_rect {
+                rect.set_anchored_position(Vector2::new(0.0, 0.0));
+                rect.set_local_scale(tween::uniform_scale(1.0));
+            }
+            if let Some(mut img) = self.orb_image {
+                img.set_color(self.orb_base_color);
+            }
+        } else if next == GamePhase::Result {
+            self.refresh_result_texts();
+            if let Some(mut card) = self.result_card {
+                card.set_local_scale(tween::uniform_scale(0.6));
+            }
+        }
+    }
+
+    fn refresh_result_texts(&mut self) {
+        let Some(flow) = self.flow else {
+            return;
+        };
+        let score = flow.read(|f: &GameFlow| f.score);
+        let best = flow.read(|f: &GameFlow| f.best_score);
+        if let Some(mut txt) = self.result_score_text {
+            let s = format!("SCORE  {}", score);
+            txt.set_text(&s);
+        }
+        if let Some(mut txt) = self.result_best_text {
+            let s = format!("BEST  {}", best);
+            txt.set_text(&s);
+        }
+    }
+
+    fn update_title(&mut self) {
+        if let Some(mut btn) = self.title_start_btn {
+            let s = tween::pulse_scale(self.elapsed, 3.2, 0.045);
+            btn.set_local_scale(tween::uniform_scale(s));
+        }
+    }
+
+    fn update_playing(&mut self, dt: f32) {
+        let Some(flow) = self.flow else {
+            return;
+        };
+        let (score, combo, time_left, ratio, target_pos) = flow.read(|f: &GameFlow| {
+            (
+                f.score,
+                f.combo,
+                f.time_left,
+                f.time_ratio(),
+                f.current_target_pos(),
+            )
+        });
+
+        // Update texts only when values change.
+        if score != self.last_score {
+            self.last_score = score;
+            if let Some(mut txt) = self.score_text {
+                let s = format!("{}", score);
+                txt.set_text(&s);
+            }
+        }
+        if combo != self.last_combo {
+            self.last_combo = combo;
+            if let Some(mut txt) = self.combo_text {
+                if combo > 1 {
+                    let s = format!("x{} COMBO", combo);
+                    txt.set_text(&s);
+                } else {
+                    txt.set_text("");
+                }
+            }
+        }
+        let tenth = (time_left * 10.0).floor();
+        if tenth != self.last_tenth_sec {
+            self.last_tenth_sec = tenth;
+            if let Some(mut txt) = self.timer_text {
+                let s = format!("{:.1}s", time_left);
+                txt.set_text(&s);
+            }
+        }
+
+        // Smooth timer bar.
+        self.displayed_ratio = tween::lerp(self.displayed_ratio, ratio, dt * 14.0);
+        if let Some(mut slider) = self.timer_slider {
+            slider.set_normalized_value(self.displayed_ratio);
+        }
+
+        // Orb smooth reposition + pulse + hit bounce & flash.
+        if self.orb_hit_t > 0.0 {
+            self.orb_hit_t = tween::clamp01(self.orb_hit_t - dt * 5.0);
+        }
+        if let Some(mut rect) = self.orb_rect {
+            let cur = rect.anchored_position();
+            let next_pos = tween::vec2_lerp(cur, target_pos, dt * self.orb_move_speed);
+            rect.set_anchored_position(next_pos);
+
+            let pulse = tween::pulse_scale(self.elapsed, 4.5, 0.04);
+            let bounce = self.orb_hit_t * 0.28;
+            rect.set_local_scale(tween::uniform_scale(pulse + bounce));
+        }
+        if let Some(mut img) = self.orb_image {
+            let col = tween::color_lerp(self.orb_base_color, self.orb_flash_color, self.orb_hit_t);
+            img.set_color(col);
+        }
+
+        // Score text pop on hit.
+        if self.score_pop_t > 0.0 {
+            self.score_pop_t = tween::clamp01(self.score_pop_t - dt * 6.0);
+            if let Some(mut rect) = self.score_rect {
+                let s = 1.0 + self.score_pop_t * 0.22;
+                rect.set_local_scale(tween::uniform_scale(s));
+            }
+        }
+    }
+
+    fn update_result(&mut self, dt: f32) {
+        if self.panel_anim_t < 1.0 {
+            let dur = if self.panel_pop_duration > 0.01 {
+                self.panel_pop_duration
+            } else {
+                0.28
+            };
+            self.panel_anim_t = tween::clamp01(self.panel_anim_t + dt / dur);
+            if let Some(mut card) = self.result_card {
+                let s = 0.6 + 0.4 * tween::ease_out_back(self.panel_anim_t);
+                card.set_local_scale(tween::uniform_scale(s));
+            }
+        }
+    }
+}
+
+impl RilsBehaviour for UiPanels {
+    fn awake(&mut self, host: GameObject) {
+        events::subscribe(host, EVT_PHASE_CHANGED);
+        events::subscribe(host, EVT_ORB_SCORED);
+    }
+
+    fn start(&mut self, host: GameObject) {
+        self.flow = behaviour::get::<GameFlow>(host);
+        if self.flow.is_none() {
+            self.flow = behaviour::get_in_parent::<GameFlow>(host, true);
+        }
+        let initial = match self.flow {
+            Some(f) => f.read(|g: &GameFlow| g.phase),
+            None => GamePhase::Title,
+        };
+        self.apply_phase(initial);
+    }
+
+    fn update(&mut self, _host: GameObject, dt: f32) {
+        self.elapsed += dt;
+        match self.phase {
+            GamePhase::Title => self.update_title(),
+            GamePhase::Playing => self.update_playing(dt),
+            GamePhase::Result => self.update_result(dt),
+        }
+    }
+}
+
+impl RilsEventReceiver for UiPanels {
+    fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
+        if name == EVT_PHASE_CHANGED {
+            self.apply_phase(GamePhase::from_code(value));
+        } else if name == EVT_ORB_SCORED {
+            self.orb_hit_t = 1.0;
+            self.score_pop_t = 1.0;
+        }
+    }
+}

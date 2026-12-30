@@ -1,0 +1,154 @@
+use rils_for_unity::events;
+use unity_engine::{GameObject, Vector2};
+
+use crate::state::{GameConfig, GamePhase};
+use crate::tween;
+
+pub const EVT_UI_START: &str = "mini_game/ui_start";
+pub const EVT_UI_ORB_HIT: &str = "mini_game/ui_orb_hit";
+pub const EVT_UI_RETRY: &str = "mini_game/ui_retry";
+pub const EVT_UI_TITLE: &str = "mini_game/ui_title";
+
+pub const EVT_PHASE_CHANGED: &str = "mini_game/phase_changed";
+pub const EVT_ORB_SCORED: &str = "mini_game/orb_scored";
+
+#[unity(serializable)]
+pub struct GameFlow {
+    #[unity(header = "Gameplay Config")]
+    pub config: GameConfig,
+
+    #[unity(header = "Runtime State (Read Only)", readonly)]
+    pub phase: GamePhase,
+    #[unity(readonly)]
+    pub score: i32,
+    #[unity(readonly)]
+    pub combo: i32,
+    #[unity(readonly)]
+    pub best_score: i32,
+    #[unity(readonly)]
+    pub time_left: f32,
+
+    #[unity(skip)]
+    combo_timer: f32,
+    #[unity(skip)]
+    rng_seed: u32,
+    #[unity(skip)]
+    target_pos: Vector2,
+}
+
+impl Default for GameFlow {
+    fn default() -> GameFlow {
+        let cfg = GameConfig::default();
+        GameFlow {
+            time_left: cfg.round_seconds,
+            config: cfg,
+            phase: GamePhase::Title,
+            score: 0,
+            combo: 0,
+            best_score: 0,
+            combo_timer: 0.0,
+            rng_seed: 20261230u32,
+            target_pos: Vector2::new(0.0, 0.0),
+        }
+    }
+}
+
+impl GameFlow {
+    pub fn time_ratio(&self) -> f32 {
+        if self.config.round_seconds <= 0.001 {
+            0.0
+        } else {
+            tween::clamp01(self.time_left / self.config.round_seconds)
+        }
+    }
+
+    pub fn current_target_pos(&self) -> Vector2 {
+        self.target_pos
+    }
+
+    fn start_round(&mut self) {
+        self.phase = GamePhase::Playing;
+        self.score = 0;
+        self.combo = 0;
+        self.combo_timer = 0.0;
+        self.time_left = self.config.round_seconds;
+        self.target_pos = Vector2::new(0.0, 0.0);
+        events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Playing.to_code());
+    }
+
+    fn return_to_title(&mut self) {
+        self.phase = GamePhase::Title;
+        self.combo = 0;
+        self.combo_timer = 0.0;
+        self.time_left = self.config.round_seconds;
+        events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Title.to_code());
+    }
+
+    fn handle_orb_hit(&mut self) {
+        if self.phase != GamePhase::Playing {
+            return;
+        }
+        if self.combo_timer > 0.0 {
+            self.combo += 1;
+        } else {
+            self.combo = 1;
+        }
+        self.combo_timer = self.config.combo_window;
+
+        let gained = self.config.base_points * self.combo;
+        self.score += gained;
+        if self.score > self.best_score {
+            self.best_score = self.score;
+        }
+
+        let nx = tween::next_signed_unit(&mut self.rng_seed) * self.config.move_range_x;
+        let ny = tween::next_signed_unit(&mut self.rng_seed) * self.config.move_range_y;
+        self.target_pos = Vector2::new(nx, ny);
+
+        events::emit_i32(EVT_ORB_SCORED, gained);
+    }
+}
+
+impl RilsBehaviour for GameFlow {
+    fn awake(&mut self, host: GameObject) {
+        events::subscribe(host, EVT_UI_START);
+        events::subscribe(host, EVT_UI_ORB_HIT);
+        events::subscribe(host, EVT_UI_RETRY);
+        events::subscribe(host, EVT_UI_TITLE);
+    }
+
+    fn start(&mut self, _host: GameObject) {
+        self.return_to_title();
+    }
+
+    fn update(&mut self, _host: GameObject, dt: f32) {
+        if self.phase != GamePhase::Playing {
+            return;
+        }
+        if self.combo_timer > 0.0 {
+            self.combo_timer -= dt;
+            if self.combo_timer <= 0.0 {
+                self.combo_timer = 0.0;
+                self.combo = 0;
+            }
+        }
+        self.time_left -= dt;
+        if self.time_left <= 0.0 {
+            self.time_left = 0.0;
+            self.phase = GamePhase::Result;
+            events::emit_i32(EVT_PHASE_CHANGED, GamePhase::Result.to_code());
+        }
+    }
+}
+
+impl RilsEventReceiver for GameFlow {
+    fn on_event(&mut self, _host: GameObject, name: &str) {
+        if name == EVT_UI_START || name == EVT_UI_RETRY {
+            self.start_round();
+        } else if name == EVT_UI_ORB_HIT {
+            self.handle_orb_hit();
+        } else if name == EVT_UI_TITLE {
+            self.return_to_title();
+        }
+    }
+}

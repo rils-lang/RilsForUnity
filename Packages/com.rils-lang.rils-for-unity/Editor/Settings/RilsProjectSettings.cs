@@ -35,6 +35,12 @@ namespace Rils.Unity.Editor
         private bool _buildOnPlayMode = true;
 
         [SerializeField]
+        private bool _autoCompileInEditMode = true;
+
+        [SerializeField]
+        private bool _blockPlayModeOnCompileErrors = true;
+
+        [SerializeField]
         private bool _autoHotReloadInPlayMode = true;
 
         [SerializeField]
@@ -65,6 +71,18 @@ namespace Rils.Unity.Editor
         {
             get => _buildOnPlayMode;
             set => _buildOnPlayMode = value;
+        }
+
+        internal bool AutoCompileInEditMode
+        {
+            get => _autoCompileInEditMode;
+            set => _autoCompileInEditMode = value;
+        }
+
+        internal bool BlockPlayModeOnCompileErrors
+        {
+            get => _blockPlayModeOnCompileErrors;
+            set => _blockPlayModeOnCompileErrors = value;
         }
 
         internal bool AutoHotReloadInPlayMode

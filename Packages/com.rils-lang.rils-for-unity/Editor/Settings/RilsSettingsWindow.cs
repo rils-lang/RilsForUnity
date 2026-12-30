@@ -15,6 +15,8 @@ namespace Rils.Unity.Editor
     internal sealed class RilsSettingsWindow : EditorWindow
     {
         private bool _buildOnPlayMode = true;
+        private bool _autoCompileInEditMode = true;
+        private bool _blockPlayModeOnCompileErrors = true;
         private bool _autoHotReloadInPlayMode = true;
         private RilsBytecodePruneSetting _editorPruneMode = RilsBytecodePruneSetting.Library;
         private RilsBytecodePruneSetting _playerPruneMode = RilsBytecodePruneSetting.Library;
@@ -40,6 +42,8 @@ namespace Rils.Unity.Editor
         private ScrollView? _assemblyListScroll;
 
         private Toggle? _buildOnPlayToggle;
+        private Toggle? _autoCompileInEditModeToggle;
+        private Toggle? _blockPlayModeOnCompileErrorsToggle;
         private Toggle? _autoHotReloadToggle;
         private EnumField? _editorPruneField;
         private EnumField? _playerPruneField;
@@ -205,6 +209,30 @@ namespace Rils.Unity.Editor
                 MarkDirty();
             });
             card.Add(_buildOnPlayToggle);
+
+            _autoCompileInEditModeToggle = new Toggle("Auto Compile In Edit Mode")
+            {
+                tooltip = "Incrementally recompile edited .rils crates in Edit Mode so compile errors stay sticky in the Unity Console until fixed.",
+            };
+            _autoCompileInEditModeToggle.AddToClassList("rils-field");
+            _autoCompileInEditModeToggle.RegisterValueChangedCallback(evt =>
+            {
+                _autoCompileInEditMode = evt.newValue;
+                MarkDirty();
+            });
+            card.Add(_autoCompileInEditModeToggle);
+
+            _blockPlayModeOnCompileErrorsToggle = new Toggle("Block Play Mode On Compile Errors")
+            {
+                tooltip = "Prevent entering Play Mode while any Rils crate or script has unresolved compile errors (matching C# compiler behavior).",
+            };
+            _blockPlayModeOnCompileErrorsToggle.AddToClassList("rils-field");
+            _blockPlayModeOnCompileErrorsToggle.RegisterValueChangedCallback(evt =>
+            {
+                _blockPlayModeOnCompileErrors = evt.newValue;
+                MarkDirty();
+            });
+            card.Add(_blockPlayModeOnCompileErrorsToggle);
 
             _autoHotReloadToggle = new Toggle("Auto Hot-Reload In Play Mode")
             {
@@ -554,6 +582,8 @@ namespace Rils.Unity.Editor
         private void SyncUiFromModel()
         {
             _buildOnPlayToggle?.SetValueWithoutNotify(_buildOnPlayMode);
+            _autoCompileInEditModeToggle?.SetValueWithoutNotify(_autoCompileInEditMode);
+            _blockPlayModeOnCompileErrorsToggle?.SetValueWithoutNotify(_blockPlayModeOnCompileErrors);
             _autoHotReloadToggle?.SetValueWithoutNotify(_autoHotReloadInPlayMode);
             _editorPruneField?.SetValueWithoutNotify(_editorPruneMode);
             _playerPruneField?.SetValueWithoutNotify(_playerPruneMode);
@@ -675,6 +705,8 @@ namespace Rils.Unity.Editor
         {
             RilsProjectSettings settings = RilsProjectSettings.instance;
             _buildOnPlayMode = settings.BuildOnPlayMode;
+            _autoCompileInEditMode = settings.AutoCompileInEditMode;
+            _blockPlayModeOnCompileErrors = settings.BlockPlayModeOnCompileErrors;
             _autoHotReloadInPlayMode = settings.AutoHotReloadInPlayMode;
             _editorPruneMode = settings.EditorPruneMode;
             _playerPruneMode = settings.PlayerPruneMode;
@@ -698,6 +730,8 @@ namespace Rils.Unity.Editor
         {
             RilsProjectSettings settings = RilsProjectSettings.instance;
             settings.BuildOnPlayMode = _buildOnPlayMode;
+            settings.AutoCompileInEditMode = _autoCompileInEditMode;
+            settings.BlockPlayModeOnCompileErrors = _blockPlayModeOnCompileErrors;
             settings.AutoHotReloadInPlayMode = _autoHotReloadInPlayMode;
             settings.EditorPruneMode = _editorPruneMode;
             settings.PlayerPruneMode = _playerPruneMode;

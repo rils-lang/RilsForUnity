@@ -10,6 +10,7 @@ using Rils.Unity;
 using Rils.Unity.Editor;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace RilsForUnity.Tests
 {
@@ -359,6 +360,121 @@ namespace RilsForUnity.Tests
             finally
             {
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+            }
+        }
+
+        [Test]
+        public void StickyCompileErrorsPersistAcrossDomainReloadBlockPlayModeAndClearOnFix()
+        {
+            string unique = $"_TmpStickyErr_{Guid.NewGuid():N}";
+            string rootAssetDir = $"Assets/{unique}";
+            string crateAssetDir = $"{rootAssetDir}/sticky_err_crate";
+            string manifestAssetPath = $"{crateAssetDir}/rils.toml";
+            string libAssetPath = $"{crateAssetDir}/src/lib.rils";
+            string manifestFull = RilsProjectManifest.ResolveAssetFullPath(manifestAssetPath);
+            string libFull = RilsProjectManifest.ResolveAssetFullPath(libAssetPath);
+
+            Assert.That(RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(out _, out string builtInFull), Is.True);
+            string relBuiltIn = RilsProjectManifest.ComputeRelativeDirectoryPath(manifestFull, builtInFull);
+
+            bool prevBlock = RilsProjectSettings.instance.BlockPlayModeOnCompileErrors;
+            bool prevBuildOnPlay = RilsProjectSettings.instance.BuildOnPlayMode;
+            bool prevIgnoreLogs = LogAssert.ignoreFailingMessages;
+            string storePath = RilsCompileErrorStore.StoreFullPath;
+            string? previousStoreJson = File.Exists(storePath) ? File.ReadAllText(storePath, new UTF8Encoding(false)) : null;
+
+            try
+            {
+                LogAssert.ignoreFailingMessages = true;
+                RilsCompileErrorStore.ClearAll();
+                RilsProjectSettings.instance.BlockPlayModeOnCompileErrors = true;
+                RilsProjectSettings.instance.BuildOnPlayMode = false;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(libFull)!);
+                var utf8 = new UTF8Encoding(false);
+                File.WriteAllText(
+                    manifestFull,
+                    $"[project]\nname = \"sticky_err_crate\"\nsrc = [\"src\"]\n\n" +
+                    $"[dependencies.rils_for_unity]\npath = \"{relBuiltIn}\"\nprelude = true\n",
+                    utf8);
+                File.WriteAllText(
+                    libFull,
+                    "use unity_engine::*;\n" +
+                    "#[derive(Default)]\n" +
+                    "pub struct BrokenAgent {}\n" +
+                    "impl RilsBehaviour for BrokenAgent {\n" +
+                    "    fn start(&mut self, _host: GameObject) {\n" +
+                    "        let bad: i32 = \"not_an_int\";\n" +
+                    "    }\n" +
+                    "}\n",
+                    utf8);
+
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                var projectAsset = AssetDatabase.LoadAssetAtPath<RilsProjectAsset>(manifestAssetPath);
+                Assert.That(projectAsset, Is.Not.Null);
+
+                // 1. Compile broken crate and verify compile error is recorded persistently.
+                RilsCrateBuildRecord failRec = RilsCrateBuildPipeline.BuildProjectCrate(
+                    projectAsset!,
+                    RilsBytecodePruneSetting.None);
+                Assert.That(failRec.Succeeded, Is.False);
+                Assert.That(RilsCompileErrorStore.HasErrors, Is.True);
+                Assert.That(RilsCompileErrorStore.TryGetError(manifestAssetPath, out RilsCompileErrorEntry err), Is.True);
+                Assert.That(err.Line, Is.EqualTo(6));
+                StringAssert.Contains("lib.rils", err.FormattedMessage);
+
+                // 2. Simulate Domain Reload: reset in-memory store and confirm disk persistence + Play Mode gate.
+                RilsCompileErrorStore.ResetInMemoryForTests();
+                Assert.That(RilsCompileErrorStore.HasErrors, Is.True);
+                Assert.That(
+                    RilsCrateBuildPipeline.TryGetBuildRecord("sticky_err_crate.rilsbc", out RilsCrateBuildRecord rec),
+                    Is.True);
+                Assert.That(rec.Succeeded, Is.False);
+                Assert.That(rec.ErrorLine, Is.EqualTo(6));
+
+                // Play Mode gate blocks entry from persisted store.
+                Assert.That(RilsCrateBuildPipeline.EvaluatePlayModeGate(out string blockReason), Is.True);
+                StringAssert.Contains("All Rils compiler errors have to be fixed", blockReason);
+
+                // 3. Fix the Rils source and recompile: sticky error clears automatically and unblocks Play Mode!
+                File.WriteAllText(
+                    libFull,
+                    "use unity_engine::*;\n" +
+                    "#[derive(Default)]\n" +
+                    "pub struct BrokenAgent {}\n" +
+                    "impl RilsBehaviour for BrokenAgent {\n" +
+                    "    fn start(&mut self, _host: GameObject) {\n" +
+                    "        let ok: i32 = 42;\n" +
+                    "        let _ = ok;\n" +
+                    "    }\n" +
+                    "}\n",
+                    utf8);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+                RilsCrateBuildRecord okRec = RilsCrateBuildPipeline.BuildProjectCrate(
+                    projectAsset!,
+                    RilsBytecodePruneSetting.None);
+                Assert.That(okRec.Succeeded, Is.True);
+                Assert.That(RilsCompileErrorStore.TryGetError(manifestAssetPath, out _), Is.False);
+                Assert.That(RilsCrateBuildPipeline.EvaluatePlayModeGate(out _), Is.False);
+            }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = prevIgnoreLogs;
+                RilsProjectSettings.instance.BlockPlayModeOnCompileErrors = prevBlock;
+                RilsProjectSettings.instance.BuildOnPlayMode = prevBuildOnPlay;
+                RilsCompileErrorStore.ClearAll();
+                if (previousStoreJson != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(storePath)!);
+                    File.WriteAllText(storePath, previousStoreJson, new UTF8Encoding(false));
+                }
+                RilsCompileErrorStore.ResetInMemoryForTests();
+                if (AssetDatabase.IsValidFolder(rootAssetDir))
+                {
+                    AssetDatabase.DeleteAsset(rootAssetDir);
+                    AssetDatabase.Refresh();
+                }
             }
         }
     }

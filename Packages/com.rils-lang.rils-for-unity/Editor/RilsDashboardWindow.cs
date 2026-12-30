@@ -49,6 +49,7 @@ namespace Rils.Unity.Editor
         private VisualElement? _diagnosticsListContainer;
 
         // PlayMode tab elements
+        private HelpBox? _stickyCompileErrorBanner;
         private HelpBox? _notPlayingBanner;
         private VisualElement? _playModeLiveContainer;
         private Label? _metricBehavioursValue;
@@ -75,6 +76,7 @@ namespace Rils.Unity.Editor
         private void OnEnable()
         {
             RilsPlayModeHotReloader.ReloadCompleted += OnHotReloadCompleted;
+            RilsCompileErrorStore.ErrorsChanged += OnCompileErrorsChanged;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             EditorApplication.projectChanged += OnProjectChanged;
         }
@@ -82,8 +84,18 @@ namespace Rils.Unity.Editor
         private void OnDisable()
         {
             RilsPlayModeHotReloader.ReloadCompleted -= OnHotReloadCompleted;
+            RilsCompileErrorStore.ErrorsChanged -= OnCompileErrorsChanged;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.projectChanged -= OnProjectChanged;
+        }
+
+        private void OnCompileErrorsChanged()
+        {
+            if (rootVisualElement.childCount > 0)
+            {
+                UpdateTabLabels();
+                RebuildCratesTab();
+            }
         }
 
         private void OnFocus()
@@ -101,6 +113,15 @@ namespace Rils.Unity.Editor
             RilsUiToolkitTheme.Apply(root);
 
             root.Add(BuildTopToolbar());
+
+            _stickyCompileErrorBanner = new HelpBox(string.Empty, HelpBoxMessageType.Error);
+            _stickyCompileErrorBanner.AddToClassList("rils-helpbox");
+            _stickyCompileErrorBanner.style.marginLeft = 10;
+            _stickyCompileErrorBanner.style.marginRight = 10;
+            _stickyCompileErrorBanner.style.marginTop = 6;
+            _stickyCompileErrorBanner.style.display = DisplayStyle.None;
+            root.Add(_stickyCompileErrorBanner);
+
             root.Add(BuildTabAndSearchBar());
 
             var scroll = new ScrollView(ScrollViewMode.Vertical);
@@ -408,9 +429,29 @@ namespace Rils.Unity.Editor
 
         private void UpdateTabLabels()
         {
+            int errorCount = RilsCompileErrorStore.ErrorCount;
+            if (_stickyCompileErrorBanner != null)
+            {
+                if (errorCount > 0)
+                {
+                    _stickyCompileErrorBanner.text =
+                        $"{errorCount} Rils compile error(s) active. Errors stay sticky in Console until fixed" +
+                        (RilsProjectSettings.instance.BlockPlayModeOnCompileErrors
+                            ? " (Play Mode entry is blocked)."
+                            : ".");
+                    _stickyCompileErrorBanner.style.display = DisplayStyle.Flex;
+                }
+                else
+                {
+                    _stickyCompileErrorBanner.style.display = DisplayStyle.None;
+                }
+            }
             if (_cratesTabBtn != null)
             {
-                _cratesTabBtn.text = $"Crates & Diagnostics ({_cachedCrates.Count + _cachedStandaloneScripts.Count})";
+                int total = _cachedCrates.Count + _cachedStandaloneScripts.Count;
+                _cratesTabBtn.text = errorCount > 0
+                    ? $"Crates & Diagnostics ({total} · {errorCount} err)"
+                    : $"Crates & Diagnostics ({total})";
             }
             if (_playModeTabBtn != null)
             {
@@ -557,36 +598,34 @@ namespace Rils.Unity.Editor
             nameLabel.AddToClassList("rils-list-name");
             row.Add(nameLabel);
 
-            if (!crate.HasEntries)
+            bool hasRecord = RilsCrateBuildPipeline.TryGetBuildRecord(crate.ArtifactKey, out RilsCrateBuildRecord rec);
+            if (hasRecord && !rec.Succeeded)
+            {
+                row.Add(RilsUiToolkitTheme.CreateBadge("FAILED", "rils-badge--err"));
+                var err = new Label(rec.ErrorMessage);
+                err.AddToClassList("rils-list-status");
+                err.AddToClassList("rils-muted");
+                row.Add(err);
+                failedRecords.Add((crate.ProjectName, rec));
+            }
+            else if (!crate.HasEntries)
             {
                 var status = new Label("Library crate (linked into dependents)");
                 status.AddToClassList("rils-list-status");
                 status.AddToClassList("rils-muted");
                 row.Add(status);
             }
-            else if (RilsCrateBuildPipeline.TryGetBuildRecord(crate.ArtifactKey, out RilsCrateBuildRecord rec))
+            else if (hasRecord)
             {
-                if (rec.Succeeded)
-                {
-                    row.Add(RilsUiToolkitTheme.CreateBadge(
-                        rec.CacheHit ? "CACHED" : "OK",
-                        "rils-badge--ok"));
-                    var info = new Label(rec.CacheHit
-                        ? $"{rec.BytecodeLength / 1024.0:F1} KB"
-                        : $"{rec.ElapsedMilliseconds} ms · {rec.BytecodeLength / 1024.0:F1} KB");
-                    info.AddToClassList("rils-list-status");
-                    info.AddToClassList("rils-muted");
-                    row.Add(info);
-                }
-                else
-                {
-                    row.Add(RilsUiToolkitTheme.CreateBadge("FAILED", "rils-badge--err"));
-                    var err = new Label(rec.ErrorMessage);
-                    err.AddToClassList("rils-list-status");
-                    err.AddToClassList("rils-muted");
-                    row.Add(err);
-                    failedRecords.Add((crate.ProjectName, rec));
-                }
+                row.Add(RilsUiToolkitTheme.CreateBadge(
+                    rec.CacheHit ? "CACHED" : "OK",
+                    "rils-badge--ok"));
+                var info = new Label(rec.CacheHit
+                    ? $"{rec.BytecodeLength / 1024.0:F1} KB"
+                    : $"{rec.ElapsedMilliseconds} ms · {rec.BytecodeLength / 1024.0:F1} KB");
+                info.AddToClassList("rils-list-status");
+                info.AddToClassList("rils-muted");
+                row.Add(info);
             }
             else
             {

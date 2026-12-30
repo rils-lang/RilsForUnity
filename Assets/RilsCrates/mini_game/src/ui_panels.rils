@@ -38,25 +38,15 @@ pub struct UiPanels {
     pub orb_base_color: Color,
     pub orb_flash_color: Color,
 
-    #[unity(skip)]
     flow: Option<BehaviourRef<GameFlow>>,
-    #[unity(skip)]
     phase: GamePhase,
-    #[unity(skip)]
     elapsed: f32,
-    #[unity(skip)]
     panel_anim_t: f32,
-    #[unity(skip)]
     orb_hit_t: f32,
-    #[unity(skip)]
     score_pop_t: f32,
-    #[unity(skip)]
     displayed_ratio: f32,
-    #[unity(skip)]
     last_score: i32,
-    #[unity(skip)]
     last_combo: i32,
-    #[unity(skip)]
     last_tenth_sec: f32,
 }
 

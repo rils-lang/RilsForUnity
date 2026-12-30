@@ -15,19 +15,22 @@ namespace Rils.Unity.Editor
         internal IReadOnlyList<RilsSerializedFieldSchema> SerializedFields { get; }
         internal IReadOnlyList<RilsSerializedStructSchema> NestedStructs { get; }
         internal IReadOnlyList<RilsSerializedEnumSchema> NestedEnums { get; }
+        internal IReadOnlyList<string> MissingDefaultTypes { get; }
 
         internal RilsBehaviourScannedEntry(
             string entryId,
             RilsLifecycleFlags lifecycleFlags,
             IReadOnlyList<RilsSerializedFieldSchema> serializedFields,
             IReadOnlyList<RilsSerializedStructSchema> nestedStructs,
-            IReadOnlyList<RilsSerializedEnumSchema> nestedEnums)
+            IReadOnlyList<RilsSerializedEnumSchema> nestedEnums,
+            IReadOnlyList<string>? missingDefaultTypes = null)
         {
             EntryId = entryId;
             LifecycleFlags = lifecycleFlags;
             SerializedFields = serializedFields;
             NestedStructs = nestedStructs;
             NestedEnums = nestedEnums;
+            MissingDefaultTypes = missingDefaultTypes ?? Array.Empty<string>();
         }
     }
 
@@ -84,6 +87,7 @@ namespace Rils.Unity.Editor
             internal string ShortName = string.Empty;
             internal string ModulePrefix = string.Empty;
             internal bool IsSerializable;
+            internal bool HasDefault;
             internal List<RawEnumVariantDef> Variants = new List<RawEnumVariantDef>();
             internal Dictionary<string, string> Imports = new Dictionary<string, string>(StringComparer.Ordinal);
         }
@@ -93,6 +97,8 @@ namespace Rils.Unity.Editor
             internal readonly Dictionary<string, RilsLifecycleFlags> Entries =
                 new Dictionary<string, RilsLifecycleFlags>(StringComparer.Ordinal);
             internal readonly HashSet<string> PhysicsTargets =
+                new HashSet<string>(StringComparer.Ordinal);
+            internal readonly HashSet<string> DefaultTargets =
                 new HashSet<string>(StringComparer.Ordinal);
             internal readonly Dictionary<string, RawStructDef> StructsByQualified =
                 new Dictionary<string, RawStructDef>(StringComparer.Ordinal);
@@ -267,6 +273,26 @@ namespace Rils.Unity.Editor
 
         private static IReadOnlyList<RilsBehaviourScannedEntry> FinalizeEntries(ScanWorld world)
         {
+            // Propagate cross-module `impl Default for T` discovered anywhere in the scanned world.
+            foreach (RawStructDef def in world.StructsByQualified.Values)
+            {
+                if (!def.HasDefault
+                    && (world.DefaultTargets.Contains(def.QualifiedName)
+                        || world.DefaultTargets.Contains(def.ShortName)))
+                {
+                    def.HasDefault = true;
+                }
+            }
+            foreach (RawEnumDef def in world.EnumsByQualified.Values)
+            {
+                if (!def.HasDefault
+                    && (world.DefaultTargets.Contains(def.QualifiedName)
+                        || world.DefaultTargets.Contains(def.ShortName)))
+                {
+                    def.HasDefault = true;
+                }
+            }
+
             var list = new List<RilsBehaviourScannedEntry>(world.Entries.Count);
             foreach (string entryId in world.Entries.Keys)
             {
@@ -280,10 +306,16 @@ namespace Rils.Unity.Editor
                 var nestedEnums = new List<RilsSerializedEnumSchema>();
                 var visitedStructs = new HashSet<string>(StringComparer.Ordinal);
                 var visitedEnums = new HashSet<string>(StringComparer.Ordinal);
+                var missingDefaults = new List<string>();
+                var seenMissingDefaults = new HashSet<string>(StringComparer.Ordinal);
 
                 IReadOnlyList<RilsSerializedFieldSchema> rootFields = Array.Empty<RilsSerializedFieldSchema>();
                 if (world.StructsByQualified.TryGetValue(entryId, out RawStructDef? rootDef))
                 {
+                    if (rootDef.IsSerializable && !rootDef.HasDefault && seenMissingDefaults.Add(rootDef.QualifiedName))
+                    {
+                        missingDefaults.Add(rootDef.QualifiedName);
+                    }
                     visitedStructs.Add(rootDef.QualifiedName);
                     rootFields = BuildFieldsAndCollectGraph(
                         rootDef.Fields,
@@ -295,7 +327,9 @@ namespace Rils.Unity.Editor
                         visitedStructs,
                         visitedEnums,
                         nestedStructs,
-                        nestedEnums);
+                        nestedEnums,
+                        missingDefaults,
+                        seenMissingDefaults);
                 }
 
                 list.Add(new RilsBehaviourScannedEntry(
@@ -303,7 +337,8 @@ namespace Rils.Unity.Editor
                     flags,
                     rootFields,
                     nestedStructs,
-                    nestedEnums));
+                    nestedEnums,
+                    missingDefaults));
             }
             list.Sort((a, b) => string.CompareOrdinal(a.EntryId, b.EntryId));
             return list;
@@ -319,7 +354,9 @@ namespace Rils.Unity.Editor
             HashSet<string> visitedStructs,
             HashSet<string> visitedEnums,
             List<RilsSerializedStructSchema> nestedStructs,
-            List<RilsSerializedEnumSchema> nestedEnums)
+            List<RilsSerializedEnumSchema> nestedEnums,
+            List<string> missingDefaults,
+            HashSet<string> seenMissingDefaults)
         {
             var result = new List<RilsSerializedFieldSchema>();
             for (int i = 0; i < rawFields.Count; i++)
@@ -355,6 +392,8 @@ namespace Rils.Unity.Editor
                         visitedEnums,
                         nestedStructs,
                         nestedEnums,
+                        missingDefaults,
+                        seenMissingDefaults,
                         out keyIsOption,
                         out keyInnerType,
                         out keyKind);
@@ -384,6 +423,8 @@ namespace Rils.Unity.Editor
                     visitedEnums,
                     nestedStructs,
                     nestedEnums,
+                    missingDefaults,
+                    seenMissingDefaults,
                     out bool isOption,
                     out string canonicalInner,
                     out RilsSerializedFieldKind kind);
@@ -432,6 +473,8 @@ namespace Rils.Unity.Editor
             HashSet<string> visitedEnums,
             List<RilsSerializedStructSchema> nestedStructs,
             List<RilsSerializedEnumSchema> nestedEnums,
+            List<string> missingDefaults,
+            HashSet<string> seenMissingDefaults,
             out bool isOption,
             out string canonicalInner,
             out RilsSerializedFieldKind kind)
@@ -445,7 +488,22 @@ namespace Rils.Unity.Editor
                 ? ResolveEnum(resolvedLeaf, modulePrefix, imports, world)
                 : null;
 
-            bool serializableStruct = targetStruct != null && targetStruct.IsSerializable;
+            if (targetStruct != null && targetStruct.IsSerializable && !targetStruct.HasDefault)
+            {
+                if (seenMissingDefaults.Add(targetStruct.QualifiedName))
+                {
+                    missingDefaults.Add(targetStruct.QualifiedName);
+                }
+            }
+            if (targetEnum != null && targetEnum.IsSerializable && !targetEnum.HasDefault)
+            {
+                if (seenMissingDefaults.Add(targetEnum.QualifiedName))
+                {
+                    missingDefaults.Add(targetEnum.QualifiedName);
+                }
+            }
+
+            bool serializableStruct = targetStruct != null && targetStruct.IsSerializable && targetStruct.HasDefault;
             bool serializableEnum = targetEnum != null && IsEnumSerializable(targetEnum);
 
             kind = RilsSerializedFieldSchema.ClassifyLeafType(
@@ -474,7 +532,9 @@ namespace Rils.Unity.Editor
                     visitedStructs,
                     visitedEnums,
                     nestedStructs,
-                    nestedEnums);
+                    nestedEnums,
+                    missingDefaults,
+                    seenMissingDefaults);
                 nestedStructs.Add(new RilsSerializedStructSchema
                 {
                     TypeName = targetStruct.QualifiedName,
@@ -508,7 +568,9 @@ namespace Rils.Unity.Editor
                             visitedStructs,
                             visitedEnums,
                             nestedStructs,
-                            nestedEnums)
+                            nestedEnums,
+                            missingDefaults,
+                            seenMissingDefaults)
                         : new List<RilsSerializedFieldSchema>();
                     variantSchemas[v] = new RilsSerializedEnumVariantSchema
                     {
@@ -534,7 +596,7 @@ namespace Rils.Unity.Editor
         private static bool IsEnumSerializable(RawEnumDef def)
         {
             if (def.Variants.Count == 0) return false;
-            if (def.IsSerializable) return true;
+            if (def.IsSerializable) return def.HasDefault;
             for (int i = 0; i < def.Variants.Count; i++)
             {
                 if (def.Variants[i].Kind != RilsEnumVariantKind.Unit) return false;
@@ -691,7 +753,10 @@ namespace Rils.Unity.Editor
             var explicitDefaults = new HashSet<string>(StringComparer.Ordinal);
             foreach (Match match in DefaultImplDeclaration.Matches(stripped))
             {
-                explicitDefaults.Add(match.Groups[1].Value);
+                string targetName = match.Groups[1].Value;
+                explicitDefaults.Add(targetName);
+                world.DefaultTargets.Add(Qualify(targetName));
+                world.DefaultTargets.Add(targetName);
             }
 
             Dictionary<string, string> imports = ParseTypeImports(stripped);
@@ -740,11 +805,12 @@ namespace Rils.Unity.Editor
                 if (closeBrace < 0) continue;
 
                 List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
-                ParseContainerAttributes(containerAttrs, out bool isSerializable, out _, out _);
+                ParseContainerAttributes(containerAttrs, out bool isSerializable, out _, out bool hasDerivedDefault);
 
                 string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
                 RawEnumDef? parsed = ParseRawEnum(Qualify(enumName), enumName, fullModulePrefix, isSerializable, imports, body);
                 if (parsed == null) continue;
+                parsed.HasDefault = hasDerivedDefault || explicitDefaults.Contains(enumName);
                 world.EnumsByQualified[parsed.QualifiedName] = parsed;
                 if (!world.EnumsByShort.ContainsKey(enumName))
                 {

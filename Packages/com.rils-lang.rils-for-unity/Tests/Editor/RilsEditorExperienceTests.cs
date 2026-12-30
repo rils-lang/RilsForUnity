@@ -300,5 +300,66 @@ namespace RilsForUnity.Tests
                 UnityEngine.Object.DestroyImmediate(settings);
             }
         }
+
+        [Test]
+        public void SerializableAttributeRequiresDefaultAndPrivateFieldsSkipByDefault()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_scan_default_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string filePath = Path.Combine(tempDir, "sample.rils");
+            try
+            {
+                const string src = @"
+                    pub struct PlainBehaviour {
+                        internal_flag: bool,
+                        pub exposed: i32,
+                        #[unity(skip)]
+                        pub skipped_pub: i32,
+                        #[unity(serialize)]
+                        forced_priv: f32,
+                    }
+                    impl RilsBehaviour for PlainBehaviour {}
+
+                    #[unity(serializable)]
+                    pub struct BadNested {
+                        pub x: i32,
+                    }
+
+                    #[unity(serializable)]
+                    pub struct MissingDefaultBehaviour {
+                        pub nested: BadNested,
+                    }
+                    impl RilsBehaviour for MissingDefaultBehaviour {}
+
+                    #[unity(serializable)]
+                    #[derive(Default)]
+                    pub struct GoodBehaviour {
+                        pub speed: f32,
+                        hidden_timer: f32,
+                    }
+                    impl RilsBehaviour for GoodBehaviour {}
+                ";
+                File.WriteAllText(filePath, src, new UTF8Encoding(false));
+
+                var entries = RilsBehaviourSourceScanner.DiscoverStandaloneScriptMetadata(filePath);
+
+                var plain = entries.Single(e => e.EntryId == "PlainBehaviour");
+                Assert.That(plain.MissingDefaultTypes, Is.Empty);
+                var plainFieldNames = plain.SerializedFields.Select(f => f.Name).ToArray();
+                Assert.That(plainFieldNames, Is.EqualTo(new[] { "exposed", "forced_priv" }));
+
+                var missing = entries.Single(e => e.EntryId == "MissingDefaultBehaviour");
+                Assert.That(missing.MissingDefaultTypes, Does.Contain("MissingDefaultBehaviour"));
+                Assert.That(missing.MissingDefaultTypes, Does.Contain("BadNested"));
+
+                var good = entries.Single(e => e.EntryId == "GoodBehaviour");
+                Assert.That(good.MissingDefaultTypes, Is.Empty);
+                Assert.That(good.SerializedFields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "speed" }));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+            }
+        }
     }
 }

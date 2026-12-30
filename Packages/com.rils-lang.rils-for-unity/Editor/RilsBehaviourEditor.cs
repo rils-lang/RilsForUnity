@@ -53,6 +53,15 @@ namespace Rils.Unity.Editor
             DrawLifecyclePills(entry.LifecycleFlags);
             DrawErrorBanner(behaviour, entry);
 
+            if (entry.MissingDefaultTypes != null && entry.MissingDefaultTypes.Count > 0)
+            {
+                EditorGUILayout.Space(4f);
+                EditorGUILayout.HelpBox(
+                    $"#[unity(serializable)] type(s) missing `Default`: {string.Join(", ", entry.MissingDefaultTypes)}.\n" +
+                    "Types marked with #[unity(serializable)] must implement Default (add #[derive(Default)] or `impl Default for ...`).",
+                    MessageType.Error);
+            }
+
             IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
             if (schemas == null || schemas.Count == 0)
             {

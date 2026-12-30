@@ -176,7 +176,15 @@ namespace Rils.Unity.Editor
                         scanned.LifecycleFlags,
                         serializedFields: scanned.SerializedFields,
                         nestedStructs: scanned.NestedStructs,
-                        nestedEnums: scanned.NestedEnums);
+                        nestedEnums: scanned.NestedEnums,
+                        missingDefaultTypes: scanned.MissingDefaultTypes);
+                    if (scanned.MissingDefaultTypes.Count > 0)
+                    {
+                        Debug.LogError(
+                            $"[RilsSerialize] '{context.assetPath}' ({scanned.EntryId}): " +
+                            $"#[unity(serializable)] type(s) missing `Default`: {string.Join(", ", scanned.MissingDefaultTypes)}. " +
+                            "Add `#[derive(Default)]` or `impl Default for ...`.");
+                    }
                     context.AddObjectToAsset("entry:" + scanned.EntryId, entry);
                 }
             }

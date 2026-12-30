@@ -28,11 +28,8 @@ pub struct GameFlow {
     #[unity(readonly)]
     pub time_left: f32,
 
-    #[unity(skip)]
     combo_timer: f32,
-    #[unity(skip)]
     rng_seed: u32,
-    #[unity(skip)]
     target_pos: Vector2,
 }
 

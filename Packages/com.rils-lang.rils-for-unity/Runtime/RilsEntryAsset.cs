@@ -50,6 +50,9 @@ namespace Rils.Unity
         [SerializeField, HideInInspector]
         private RilsSerializedEnumSchema[] _nestedEnums = Array.Empty<RilsSerializedEnumSchema>();
 
+        [SerializeField, HideInInspector]
+        private string[] _missingDefaultTypes = Array.Empty<string>();
+
         public RilsProjectAsset? Project => _project;
 
         public RilsScriptAsset Script => _script != null
@@ -117,6 +120,8 @@ namespace Rils.Unity
 
         public IReadOnlyList<RilsSerializedEnumSchema> NestedEnums => _nestedEnums;
 
+        public IReadOnlyList<string> MissingDefaultTypes => _missingDefaultTypes;
+
         public RilsSerializedStructSchema? FindNestedStruct(string typeName)
         {
             if (string.IsNullOrEmpty(typeName) || _nestedStructs == null) return null;
@@ -176,7 +181,8 @@ namespace Rils.Unity
             IReadOnlyList<RilsLibraryAsset>? libraries = null,
             IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null,
             IReadOnlyList<RilsSerializedStructSchema>? nestedStructs = null,
-            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null)
+            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null,
+            IReadOnlyList<string>? missingDefaultTypes = null)
         {
             _project = null;
             _script = script != null ? script : throw new ArgumentNullException(nameof(script));
@@ -194,6 +200,9 @@ namespace Rils.Unity
             _nestedEnums = nestedEnums != null
                 ? nestedEnums.ToArray()
                 : Array.Empty<RilsSerializedEnumSchema>();
+            _missingDefaultTypes = missingDefaultTypes != null
+                ? missingDefaultTypes.ToArray()
+                : Array.Empty<string>();
         }
 
         internal void Initialize(
@@ -203,7 +212,8 @@ namespace Rils.Unity
             IReadOnlyList<RilsLibraryAsset>? libraries = null,
             IReadOnlyList<RilsSerializedFieldSchema>? serializedFields = null,
             IReadOnlyList<RilsSerializedStructSchema>? nestedStructs = null,
-            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null)
+            IReadOnlyList<RilsSerializedEnumSchema>? nestedEnums = null,
+            IReadOnlyList<string>? missingDefaultTypes = null)
         {
             _project = project != null ? project : throw new ArgumentNullException(nameof(project));
             _script = null;
@@ -221,6 +231,9 @@ namespace Rils.Unity
             _nestedEnums = nestedEnums != null
                 ? nestedEnums.ToArray()
                 : Array.Empty<RilsSerializedEnumSchema>();
+            _missingDefaultTypes = missingDefaultTypes != null
+                ? missingDefaultTypes.ToArray()
+                : Array.Empty<string>();
         }
     }
 }

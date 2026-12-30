@@ -5,3 +5,7 @@ src = ["src"]
 [lib]
 path = "src/lib.rils"
 prelude = "src/prelude.rils"
+
+[[attribute_rules]]
+attribute = "unity(serializable)"
+requires = ["Default"]

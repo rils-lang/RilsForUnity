@@ -147,12 +147,86 @@ namespace Rils.Unity
             if (value == null) throw new ArgumentNullException(nameof(value));
             RilsUnityRuntime.Current?.EventBus.SendObject(target, eventName, value);
         }
+
+        // --- Explicit deferred C# entry points (always queued until safe flush boundary) ---
+
+        public static void EmitDeferred(string eventName) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferred(eventName);
+
+        public static void EmitDeferredI32(string eventName, int value) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredI32(eventName, value);
+
+        public static void EmitDeferredF32(string eventName, float value) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredF32(eventName, value);
+
+        public static void EmitDeferredBool(string eventName, bool value) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredBool(eventName, value);
+
+        public static void EmitDeferredStr(string eventName, string value) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredStr(eventName, value ?? string.Empty);
+
+        public static void EmitDeferredVec3(string eventName, Vector3 value) =>
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredVec3(eventName, value);
+
+        public static void EmitDeferredObject(string eventName, GameObject value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            RilsUnityRuntime.Current?.EventBus.EmitDeferredObject(eventName, value);
+        }
+
+        public static void SendDeferred(GameObject target, string eventName) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferred(target, eventName);
+
+        public static void SendDeferredI32(GameObject target, string eventName, int value) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferredI32(target, eventName, value);
+
+        public static void SendDeferredF32(GameObject target, string eventName, float value) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferredF32(target, eventName, value);
+
+        public static void SendDeferredBool(GameObject target, string eventName, bool value) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferredBool(target, eventName, value);
+
+        public static void SendDeferredStr(GameObject target, string eventName, string value) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferredStr(target, eventName, value ?? string.Empty);
+
+        public static void SendDeferredVec3(GameObject target, string eventName, Vector3 value) =>
+            RilsUnityRuntime.Current?.EventBus.SendDeferredVec3(target, eventName, value);
+
+        public static void SendDeferredObject(GameObject target, string eventName, GameObject value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            RilsUnityRuntime.Current?.EventBus.SendDeferredObject(target, eventName, value);
+        }
+
+        public static int PendingDeferredCount =>
+            RilsUnityRuntime.Current?.EventBus.PendingDeferredCount ?? 0;
+
+        public static void FlushDeferred() =>
+            RilsUnityRuntime.Current?.EventBus.FlushDeferred();
     }
 
     internal sealed class RilsEventBusState
     {
         private const int MaxDispatchDepth = 16;
+        private const int MaxFlushWaves = 16;
         private const int StackUtf8Limit = 256;
+
+        private struct QueuedEvent
+        {
+            public bool IsSend;
+            public TopicEntry? Topic;
+            public GameObject? TargetGo;
+            public int NameOffset;
+            public int NameLength;
+            public EventKind Kind;
+            public int I32Value;
+            public float F32Value;
+            public bool BoolValue;
+            public Vector3 Vec3Value;
+            public GameObject? ObjectValue;
+            public int StrOffset;
+            public int StrLength;
+        }
 
         private enum EventKind : byte
         {
@@ -210,6 +284,16 @@ namespace Rils.Unity
         private readonly List<RilsBehaviour>[] _rilsSnapshotPool = new List<RilsBehaviour>[MaxDispatchDepth];
         private readonly List<RilsBehaviour>[] _goScratchPool = new List<RilsBehaviour>[MaxDispatchDepth];
         private int _dispatchDepth;
+
+        // Zero-GC double-buffered deferred event queue + reusable UTF-8 byte arenas.
+        private List<QueuedEvent> _deferredWrite = new List<QueuedEvent>(16);
+        private List<QueuedEvent> _deferredRead = new List<QueuedEvent>(16);
+        private byte[] _arenaWrite = new byte[1024];
+        private int _arenaWriteLen;
+        private byte[] _arenaRead = new byte[1024];
+        private bool _isFlushing;
+
+        internal int PendingDeferredCount => _deferredWrite.Count;
 
         internal RilsEventBusState(RilsUnityRuntime runtime)
         {
@@ -338,11 +422,16 @@ namespace Rils.Unity
         internal void SubscribeManagedObject(string name, Action<GameObject> handler) => AddManaged(ref GetOrCreateTopic(name).ManagedObject, handler);
         internal void UnsubscribeManagedObject(string name, Action<GameObject> handler) => RemoveManaged(name, t => t.ManagedObject, handler);
 
-        // --- Zero-GC Rils-to-Rils/C# Emit entry points (no string allocation when topic is found by UTF-8 bytes) ---
+        // --- Zero-GC Rils-to-Rils/C# Emit entry points (auto-deferred while executing Rils to prevent borrow conflicts) ---
 
         internal void EmitFromRils(RilsRawValue rawName)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Unit);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -355,6 +444,11 @@ namespace Rils.Unity
         internal void EmitI32FromRils(RilsRawValue rawName, int value)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.I32, i32Value: value);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -367,6 +461,11 @@ namespace Rils.Unity
         internal void EmitF32FromRils(RilsRawValue rawName, float value)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.F32, f32Value: value);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -379,6 +478,11 @@ namespace Rils.Unity
         internal void EmitBoolFromRils(RilsRawValue rawName, bool value)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Bool, boolValue: value);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -391,6 +495,12 @@ namespace Rils.Unity
         internal void EmitStrFromRils(RilsRawValue rawName, RilsRawValue rawPayload)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawPayload, out int strOffset, out int strLen);
+                EnqueueTopic(topic, EventKind.Str, strOffset: strOffset, strLen: strLen);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -406,6 +516,12 @@ namespace Rils.Unity
         internal void EmitVec3FromRils(RilsRawValue rawName, RilsRawValue rawVec3)
         {
             if (!TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                var vec = new Vector3(rawVec3.GetInlineF32_0(), rawVec3.GetInlineF32_1(), rawVec3.GetInlineF32_2());
+                EnqueueTopic(topic, EventKind.Vec3, vec3Value: vec);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -422,6 +538,11 @@ namespace Rils.Unity
         internal void EmitObjectFromRils(RilsRawValue rawName, RilsRawValue rawHandle, GameObject obj)
         {
             if (obj == null || !TryLookupTopicRaw(rawName, out TopicEntry? topic) || topic == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Object, objValue: obj);
+                return;
+            }
             if (!TryEnterDispatch(topic.Name)) return;
             try
             {
@@ -435,11 +556,18 @@ namespace Rils.Unity
             finally { _dispatchDepth--; }
         }
 
-        // --- Zero-GC Rils-to-Rils targeted Send entry points (zero string decode, zero GetComponents array) ---
+        // --- Zero-GC Rils-to-Rils targeted Send entry points (auto-deferred while executing Rils) ---
 
         internal void SendFromRils(GameObject target, RilsRawValue rawName)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                EnqueueSend(target, nameOff, nameLen, EventKind.Unit);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Unit, default);
@@ -449,7 +577,14 @@ namespace Rils.Unity
 
         internal void SendI32FromRils(GameObject target, RilsRawValue rawName, int value)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                EnqueueSend(target, nameOff, nameLen, EventKind.I32, i32Value: value);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.I32, RilsValue.From(value));
@@ -459,7 +594,14 @@ namespace Rils.Unity
 
         internal void SendF32FromRils(GameObject target, RilsRawValue rawName, float value)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                EnqueueSend(target, nameOff, nameLen, EventKind.F32, f32Value: value);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.F32, RilsValue.From(value));
@@ -469,7 +611,14 @@ namespace Rils.Unity
 
         internal void SendBoolFromRils(GameObject target, RilsRawValue rawName, bool value)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                EnqueueSend(target, nameOff, nameLen, EventKind.Bool, boolValue: value);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Bool, RilsValue.From(value));
@@ -479,7 +628,15 @@ namespace Rils.Unity
 
         internal void SendStrFromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawPayload)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                AppendRawStrToArena(rawPayload, out int strOff, out int strLen);
+                EnqueueSend(target, nameOff, nameLen, EventKind.Str, strOffset: strOff, strLen: strLen);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Str, rawPayload.ToBorrowedStrRefValue());
@@ -489,7 +646,15 @@ namespace Rils.Unity
 
         internal void SendVec3FromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawVec3)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                var vec = new Vector3(rawVec3.GetInlineF32_0(), rawVec3.GetInlineF32_1(), rawVec3.GetInlineF32_2());
+                EnqueueSend(target, nameOff, nameLen, EventKind.Vec3, vec3Value: vec);
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(target, rawName.ToBorrowedStrRefValue(), EventKind.Vec3, RilsValue.From(rawVec3.AsInlineValue()));
@@ -499,7 +664,17 @@ namespace Rils.Unity
 
         internal void SendObjectFromRils(GameObject target, RilsRawValue rawName, RilsRawValue rawHandle)
         {
-            if (target == null || !TryEnterDispatch("<send>")) return;
+            if (target == null) return;
+            if (_runtime.IsExecutingRils)
+            {
+                if (_runtime.Handles.TryResolve(rawHandle.AsHostHandle(_runtime.Handles.SessionId), out GameObject? obj) && obj != null)
+                {
+                    AppendRawStrToArena(rawName, out int nameOff, out int nameLen);
+                    EnqueueSend(target, nameOff, nameLen, EventKind.Object, objValue: obj);
+                }
+                return;
+            }
+            if (!TryEnterDispatch("<send>")) return;
             try
             {
                 DispatchToGameObject(
@@ -511,11 +686,16 @@ namespace Rils.Unity
             finally { _dispatchDepth--; }
         }
 
-        // --- C#-to-Rils/C# Emit & Send entry points (pinned UTF-8 borrowed &str, zero string handles) ---
+        // --- C#-to-Rils/C# Emit & Send entry points (auto-defer when called re-entrantly from Rils) ---
 
         internal unsafe void Emit(string eventName)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Unit);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -532,6 +712,11 @@ namespace Rils.Unity
         internal unsafe void EmitI32(string eventName, int value)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.I32, i32Value: value);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -548,6 +733,11 @@ namespace Rils.Unity
         internal unsafe void EmitF32(string eventName, float value)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.F32, f32Value: value);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -564,6 +754,11 @@ namespace Rils.Unity
         internal unsafe void EmitBool(string eventName, bool value)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Bool, boolValue: value);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -580,6 +775,12 @@ namespace Rils.Unity
         internal unsafe void EmitStr(string eventName, string value)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                AppendStringToArena(value, out int strOff, out int strLen);
+                EnqueueTopic(topic, EventKind.Str, strOffset: strOff, strLen: strLen);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -612,6 +813,11 @@ namespace Rils.Unity
         internal unsafe void EmitVec3(string eventName, Vector3 value)
         {
             if (string.IsNullOrEmpty(eventName) || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Vec3, vec3Value: value);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -629,6 +835,11 @@ namespace Rils.Unity
         internal unsafe void EmitObject(string eventName, GameObject value)
         {
             if (string.IsNullOrEmpty(eventName) || value == null || !_topicsByName.TryGetValue(eventName, out TopicEntry? topic)) return;
+            if (_runtime.IsExecutingRils)
+            {
+                EnqueueTopic(topic, EventKind.Object, objValue: value);
+                return;
+            }
             if (!TryEnterDispatch(eventName)) return;
             try
             {
@@ -643,20 +854,33 @@ namespace Rils.Unity
             finally { _dispatchDepth--; }
         }
 
-        internal void Send(GameObject target, string eventName) =>
+        internal void Send(GameObject target, string eventName)
+        {
+            if (_runtime.IsExecutingRils) { SendDeferred(target, eventName); return; }
             SendManagedWithPayload(target, eventName, EventKind.Unit, default);
+        }
 
-        internal void SendI32(GameObject target, string eventName, int value) =>
+        internal void SendI32(GameObject target, string eventName, int value)
+        {
+            if (_runtime.IsExecutingRils) { SendDeferredI32(target, eventName, value); return; }
             SendManagedWithPayload(target, eventName, EventKind.I32, RilsValue.From(value));
+        }
 
-        internal void SendF32(GameObject target, string eventName, float value) =>
+        internal void SendF32(GameObject target, string eventName, float value)
+        {
+            if (_runtime.IsExecutingRils) { SendDeferredF32(target, eventName, value); return; }
             SendManagedWithPayload(target, eventName, EventKind.F32, RilsValue.From(value));
+        }
 
-        internal void SendBool(GameObject target, string eventName, bool value) =>
+        internal void SendBool(GameObject target, string eventName, bool value)
+        {
+            if (_runtime.IsExecutingRils) { SendDeferredBool(target, eventName, value); return; }
             SendManagedWithPayload(target, eventName, EventKind.Bool, RilsValue.From(value));
+        }
 
         internal unsafe void SendStr(GameObject target, string eventName, string value)
         {
+            if (_runtime.IsExecutingRils) { SendDeferredStr(target, eventName, value); return; }
             if (target == null || string.IsNullOrEmpty(eventName) || !TryEnterDispatch(eventName)) return;
             try
             {
@@ -692,13 +916,357 @@ namespace Rils.Unity
             finally { _dispatchDepth--; }
         }
 
-        internal void SendVec3(GameObject target, string eventName, Vector3 value) =>
+        internal void SendVec3(GameObject target, string eventName, Vector3 value)
+        {
+            if (_runtime.IsExecutingRils) { SendDeferredVec3(target, eventName, value); return; }
             SendManagedWithPayload(target, eventName, EventKind.Vec3, RilsValue.From(RilsInlineValue.FromF32(value.x, value.y, value.z)));
+        }
 
         internal void SendObject(GameObject target, string eventName, GameObject value)
         {
             if (value == null) return;
+            if (_runtime.IsExecutingRils) { SendDeferredObject(target, eventName, value); return; }
             SendManagedWithPayload(target, eventName, EventKind.Object, RilsValue.From(_runtime.AcquireObjectHandle(value)));
+        }
+
+        // --- Explicit deferred queue entry points ---
+
+        internal void EmitDeferred(string eventName)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.Unit);
+        }
+
+        internal void EmitDeferredI32(string eventName, int value)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.I32, i32Value: value);
+        }
+
+        internal void EmitDeferredF32(string eventName, float value)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.F32, f32Value: value);
+        }
+
+        internal void EmitDeferredBool(string eventName, bool value)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.Bool, boolValue: value);
+        }
+
+        internal void EmitDeferredStr(string eventName, string value)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+            {
+                AppendStringToArena(value, out int strOff, out int strLen);
+                EnqueueTopic(topic, EventKind.Str, strOffset: strOff, strLen: strLen);
+            }
+        }
+
+        internal void EmitDeferredVec3(string eventName, Vector3 value)
+        {
+            if (!string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.Vec3, vec3Value: value);
+        }
+
+        internal void EmitDeferredObject(string eventName, GameObject value)
+        {
+            if (value != null && !string.IsNullOrEmpty(eventName) && _topicsByName.TryGetValue(eventName, out TopicEntry? topic))
+                EnqueueTopic(topic, EventKind.Object, objValue: value);
+        }
+
+        internal void SendDeferred(GameObject target, string eventName)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.Unit);
+        }
+
+        internal void SendDeferredI32(GameObject target, string eventName, int value)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.I32, i32Value: value);
+        }
+
+        internal void SendDeferredF32(GameObject target, string eventName, float value)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.F32, f32Value: value);
+        }
+
+        internal void SendDeferredBool(GameObject target, string eventName, bool value)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.Bool, boolValue: value);
+        }
+
+        internal void SendDeferredStr(GameObject target, string eventName, string value)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            AppendStringToArena(value, out int strOff, out int strLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.Str, strOffset: strOff, strLen: strLen);
+        }
+
+        internal void SendDeferredVec3(GameObject target, string eventName, Vector3 value)
+        {
+            if (target == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.Vec3, vec3Value: value);
+        }
+
+        internal void SendDeferredObject(GameObject target, string eventName, GameObject value)
+        {
+            if (target == null || value == null || string.IsNullOrEmpty(eventName)) return;
+            AppendStringToArena(eventName, out int nameOff, out int nameLen);
+            EnqueueSend(target, nameOff, nameLen, EventKind.Object, objValue: value);
+        }
+
+        /// Drains all queued deferred events in FIFO waves once no Rils hook holds `&mut self`.
+        internal unsafe void FlushDeferred()
+        {
+            if (_isFlushing || _deferredWrite.Count == 0 || _runtime.IsExecutingRils)
+            {
+                return;
+            }
+
+            _isFlushing = true;
+            try
+            {
+                int wave = 0;
+                while (_deferredWrite.Count > 0)
+                {
+                    if (++wave > MaxFlushWaves)
+                    {
+                        Debug.LogError(
+                            $"RilsEventBus exceeded maximum deferred flush waves ({MaxFlushWaves}); " +
+                            $"dropping {_deferredWrite.Count} queued event(s) to prevent infinite event loops.");
+                        _deferredWrite.Clear();
+                        _arenaWriteLen = 0;
+                        break;
+                    }
+
+                    // Swap front/back double buffers so cascading events emitted during this wave queue cleanly.
+                    (_deferredWrite, _deferredRead) = (_deferredRead, _deferredWrite);
+                    (_arenaWrite, _arenaRead) = (_arenaRead, _arenaWrite);
+                    _arenaWriteLen = 0;
+                    _deferredWrite.Clear();
+
+                    int count = _deferredRead.Count;
+                    fixed (byte* arenaPtr = _arenaRead)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            QueuedEvent ev = _deferredRead[i];
+                            DispatchQueuedEvent(ev, arenaPtr);
+                        }
+                    }
+
+                    _deferredRead.Clear();
+                }
+            }
+            finally
+            {
+                _isFlushing = false;
+            }
+        }
+
+        private unsafe void DispatchQueuedEvent(in QueuedEvent ev, byte* arenaPtr)
+        {
+            if (ev.IsSend)
+            {
+                if (ev.TargetGo == null) return;
+                if (!TryEnterDispatch("<deferred_send>")) return;
+                try
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef(
+                        (ulong)(arenaPtr + ev.NameOffset),
+                        (ulong)ev.NameLength);
+                    if (!TryBuildQueuedPayload(ev, arenaPtr, out RilsValue payload)) return;
+                    DispatchToGameObject(ev.TargetGo, nameVal, ev.Kind, payload);
+                }
+                finally { _dispatchDepth--; }
+                return;
+            }
+
+            TopicEntry? topic = ev.Topic;
+            if (topic == null || topic.IsEmpty) return;
+            if (!TryEnterDispatch(topic.Name)) return;
+            try
+            {
+                if (!TryBuildQueuedPayload(ev, arenaPtr, out RilsValue payload)) return;
+                fixed (byte* namePtr = topic.Utf8Bytes)
+                {
+                    RilsValue nameVal = RilsValue.FromBorrowedStrRef((ulong)namePtr, (ulong)topic.Utf8Bytes.Length);
+                    DispatchToTopicRils(topic, nameVal, ev.Kind, payload);
+                }
+                switch (ev.Kind)
+                {
+                    case EventKind.Unit: InvokeManagedUnit(topic.ManagedUnit); break;
+                    case EventKind.I32: InvokeManagedArg(topic.ManagedI32, ev.I32Value); break;
+                    case EventKind.F32: InvokeManagedArg(topic.ManagedF32, ev.F32Value); break;
+                    case EventKind.Bool: InvokeManagedArg(topic.ManagedBool, ev.BoolValue); break;
+                    case EventKind.Str:
+                        if (topic.ManagedStr != null && topic.ManagedStr.Count > 0)
+                        {
+                            string strVal = ev.StrLength == 0
+                                ? string.Empty
+                                : Encoding.UTF8.GetString(_arenaRead, ev.StrOffset, ev.StrLength);
+                            InvokeManagedArg(topic.ManagedStr, strVal);
+                        }
+                        break;
+                    case EventKind.Vec3: InvokeManagedArg(topic.ManagedVec3, ev.Vec3Value); break;
+                    case EventKind.Object:
+                        if (ev.ObjectValue != null) InvokeManagedArg(topic.ManagedObject, ev.ObjectValue);
+                        break;
+                }
+            }
+            finally { _dispatchDepth--; }
+        }
+
+        private unsafe bool TryBuildQueuedPayload(in QueuedEvent ev, byte* arenaPtr, out RilsValue payload)
+        {
+            switch (ev.Kind)
+            {
+                case EventKind.Unit:
+                    payload = default;
+                    return true;
+                case EventKind.I32:
+                    payload = RilsValue.From(ev.I32Value);
+                    return true;
+                case EventKind.F32:
+                    payload = RilsValue.From(ev.F32Value);
+                    return true;
+                case EventKind.Bool:
+                    payload = RilsValue.From(ev.BoolValue);
+                    return true;
+                case EventKind.Str:
+                    payload = RilsValue.FromBorrowedStrRef(
+                        (ulong)(arenaPtr + ev.StrOffset),
+                        (ulong)ev.StrLength);
+                    return true;
+                case EventKind.Vec3:
+                    payload = RilsValue.From(RilsInlineValue.FromF32(ev.Vec3Value.x, ev.Vec3Value.y, ev.Vec3Value.z));
+                    return true;
+                case EventKind.Object:
+                    if (ev.ObjectValue == null)
+                    {
+                        payload = default;
+                        return false;
+                    }
+                    payload = RilsValue.From(_runtime.AcquireObjectHandle(ev.ObjectValue));
+                    return true;
+                default:
+                    payload = default;
+                    return false;
+            }
+        }
+
+        private void EnqueueTopic(
+            TopicEntry topic,
+            EventKind kind,
+            int i32Value = 0,
+            float f32Value = 0f,
+            bool boolValue = false,
+            Vector3 vec3Value = default,
+            GameObject? objValue = null,
+            int strOffset = 0,
+            int strLen = 0)
+        {
+            _deferredWrite.Add(new QueuedEvent
+            {
+                IsSend = false,
+                Topic = topic,
+                Kind = kind,
+                I32Value = i32Value,
+                F32Value = f32Value,
+                BoolValue = boolValue,
+                Vec3Value = vec3Value,
+                ObjectValue = objValue,
+                StrOffset = strOffset,
+                StrLength = strLen,
+            });
+        }
+
+        private void EnqueueSend(
+            GameObject target,
+            int nameOffset,
+            int nameLength,
+            EventKind kind,
+            int i32Value = 0,
+            float f32Value = 0f,
+            bool boolValue = false,
+            Vector3 vec3Value = default,
+            GameObject? objValue = null,
+            int strOffset = 0,
+            int strLen = 0)
+        {
+            _deferredWrite.Add(new QueuedEvent
+            {
+                IsSend = true,
+                TargetGo = target,
+                NameOffset = nameOffset,
+                NameLength = nameLength,
+                Kind = kind,
+                I32Value = i32Value,
+                F32Value = f32Value,
+                BoolValue = boolValue,
+                Vec3Value = vec3Value,
+                ObjectValue = objValue,
+                StrOffset = strOffset,
+                StrLength = strLen,
+            });
+        }
+
+        private unsafe void AppendRawStrToArena(RilsRawValue raw, out int offset, out int length)
+        {
+            if (raw.Tag == RilsValueTag.StrRef)
+            {
+                int len = checked((int)raw.High);
+                if (len == 0)
+                {
+                    offset = 0;
+                    length = 0;
+                    return;
+                }
+                EnsureArenaWriteCapacity(_arenaWriteLen + len);
+                offset = _arenaWriteLen;
+                length = len;
+                fixed (byte* dst = &_arenaWrite[offset])
+                {
+                    Buffer.MemoryCopy((byte*)raw.Low, dst, len, len);
+                }
+                _arenaWriteLen += len;
+                return;
+            }
+            AppendStringToArena(raw.AsStrRef(), out offset, out length);
+        }
+
+        private void AppendStringToArena(string text, out int offset, out int length)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                offset = 0;
+                length = 0;
+                return;
+            }
+            int maxBytes = Encoding.UTF8.GetMaxByteCount(text.Length);
+            EnsureArenaWriteCapacity(_arenaWriteLen + maxBytes);
+            offset = _arenaWriteLen;
+            length = Encoding.UTF8.GetBytes(text, 0, text.Length, _arenaWrite, offset);
+            _arenaWriteLen += length;
+        }
+
+        private void EnsureArenaWriteCapacity(int required)
+        {
+            if (required <= _arenaWrite.Length) return;
+            int nextSize = _arenaWrite.Length * 2;
+            while (nextSize < required) nextSize *= 2;
+            Array.Resize(ref _arenaWrite, nextSize);
         }
 
         private unsafe void SendManagedWithPayload(GameObject target, string eventName, EventKind kind, RilsValue payload)
@@ -736,6 +1304,10 @@ namespace Rils.Unity
                 _goScratchPool[i].Clear();
             }
             _dispatchDepth = 0;
+            _deferredWrite.Clear();
+            _deferredRead.Clear();
+            _arenaWriteLen = 0;
+            _isFlushing = false;
         }
 
         private bool TryEnterDispatch(string eventName)

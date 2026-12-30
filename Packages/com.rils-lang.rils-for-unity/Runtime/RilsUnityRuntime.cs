@@ -262,6 +262,7 @@ namespace Rils.Unity
                 RilsHostParameter.NamedHandle("unity_engine::GameObject"),
             };
 
+            private readonly RilsUnityRuntime _owner;
             private readonly Queue<Action> _deferred = new Queue<Action>();
             private readonly Dictionary<string, BehaviourMethodTable> _behaviourMethods =
                 new Dictionary<string, BehaviourMethodTable>(StringComparer.Ordinal);
@@ -274,8 +275,9 @@ namespace Rils.Unity
             private int _activeCallDepth;
             private bool _disposed;
 
-            internal LoadedProgram(RilsModule? module, RilsInstance instance)
+            internal LoadedProgram(RilsUnityRuntime owner, RilsModule? module, RilsInstance instance)
             {
+                _owner = owner;
                 Module = module;
                 Instance = instance;
             }
@@ -359,6 +361,7 @@ namespace Rils.Unity
                 };
 
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     int start = 0;
@@ -396,6 +399,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -470,6 +474,7 @@ namespace Rils.Unity
                 }
 
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     using (runtime.PushActiveBehaviour(behaviour))
@@ -485,6 +490,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -515,6 +521,7 @@ namespace Rils.Unity
                 }
 
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     using (runtime.PushActiveBehaviour(behaviour))
@@ -530,6 +537,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -548,6 +556,7 @@ namespace Rils.Unity
             {
                 if (_disposed) return;
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     using (runtime.PushActiveBehaviour(behaviour))
@@ -563,6 +572,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -582,6 +592,7 @@ namespace Rils.Unity
             {
                 if (_disposed) return;
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     using (runtime.PushActiveBehaviour(behaviour))
@@ -597,6 +608,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -616,6 +628,7 @@ namespace Rils.Unity
                 }
 
                 _activeCallDepth++;
+                _owner.EnterVmCall();
                 try
                 {
                     using (output.PushContext(logContext))
@@ -631,6 +644,7 @@ namespace Rils.Unity
                 finally
                 {
                     _activeCallDepth--;
+                    _owner.ExitVmCall();
                 }
 
                 DrainDeferred();
@@ -644,6 +658,10 @@ namespace Rils.Unity
                     {
                         Action next = _deferred.Dequeue();
                         next();
+                    }
+                    if (!_owner.IsExecutingRils && !_disposed)
+                    {
+                        _owner.EventBus.FlushDeferred();
                     }
                 }
             }
@@ -722,8 +740,18 @@ namespace Rils.Unity
         private readonly Dictionary<RilsBehaviour, int> _behaviourGameObjectIds =
             new Dictionary<RilsBehaviour, int>();
         private readonly List<RilsBehaviour> _activeBehaviourStack = new List<RilsBehaviour>(8);
+        private int _vmCallDepth;
         private RilsUpdateManager? _updateManager;
         private bool _disposed;
+
+        internal bool IsExecutingRils => _vmCallDepth > 0;
+
+        internal void EnterVmCall() => _vmCallDepth++;
+
+        internal void ExitVmCall()
+        {
+            if (_vmCallDepth > 0) _vmCallDepth--;
+        }
 
         private RilsUnityRuntime(byte[]? explicitHostManifest)
         {
@@ -1050,7 +1078,7 @@ namespace Rils.Unity
             {
                 module.ValidateHost();
                 RilsInstance instance = module.CreateInstance();
-                var loaded = new LoadedProgram(module, instance);
+                var loaded = new LoadedProgram(this, module, instance);
                 _programs[key] = loaded;
                 _programList.Add(loaded);
                 return loaded;
@@ -1069,7 +1097,7 @@ namespace Rils.Unity
                 return _crateSession;
             }
             RilsInstance sessionInstance = _runtime.CreateSession();
-            _crateSession = new LoadedProgram(module: null, sessionInstance);
+            _crateSession = new LoadedProgram(this, module: null, sessionInstance);
             _programList.Add(_crateSession);
             return _crateSession;
         }
@@ -1198,6 +1226,10 @@ namespace Rils.Unity
             {
                 LoadedProgram program = _programList[i];
                 program.TickPhaseBatch(phase, _output, dtValue);
+            }
+            if (!_disposed && !IsExecutingRils)
+            {
+                _eventBus.FlushDeferred();
             }
             double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
             switch (phase)

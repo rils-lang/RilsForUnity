@@ -636,6 +636,148 @@ namespace RilsForUnity.Tests
             }
         }
 
+        [Test]
+        public void DeferredEventDispatch_ListenerReadsEmitterStateWithoutBorrowConflict_AndSelfSendWorks()
+        {
+            string crateDir = $"{_tempRootAssetDir}/deferred_bus_crate";
+            string manifestPath = CreateCrate(
+                crateDir,
+                "deferred_bus_crate",
+                extraDependencies: string.Empty,
+                libSource: @"
+                    use unity_engine::*;
+                    use rils_for_unity::{behaviour, events};
+
+                    pub struct Producer {
+                        pub score: i32,
+                        pub self_pings: i32,
+                        pub ack_from_consumer: i32,
+                        pub consumer_ref: Option<BehaviourRef<Consumer>>,
+                    }
+
+                    impl Default for Producer {
+                        fn default() -> Producer {
+                            Producer {
+                                score: 0,
+                                self_pings: 0,
+                                ack_from_consumer: 0,
+                                consumer_ref: None,
+                            }
+                        }
+                    }
+
+                    impl RilsBehaviour for Producer {
+                        fn awake(&mut self, host: GameObject) {
+                            events::subscribe(host, ""wave2_ack"");
+                        }
+
+                        fn start(&mut self, host: GameObject) {
+                            self.consumer_ref = behaviour::get::<Consumer>(host);
+                            // Re-entrant self-send during start() must defer cleanly instead of throwing borrow error.
+                            events::send_i32(host, ""self_ping"", 42);
+                        }
+
+                        fn update(&mut self, _host: GameObject, _dt: f32) {
+                            if self.score == 0 {
+                                self.score = 777;
+                                // Emitted inside batch update(&mut self); Consumer's on_event_i32 reads Producer!
+                                events::emit_i32(""round_done"", 1);
+                            }
+                        }
+                    }
+
+                    impl RilsEventReceiver for Producer {
+                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
+                            if name == ""self_ping"" {
+                                self.self_pings += value;
+                            } else if name == ""wave2_ack"" {
+                                if let Some(c) = self.consumer_ref {
+                                    self.ack_from_consumer = c.read(|x: &Consumer| x.observed_score) + value;
+                                }
+                            }
+                        }
+                    }
+
+                    pub struct Consumer {
+                        pub observed_score: i32,
+                        pub producer_ref: Option<BehaviourRef<Producer>>,
+                    }
+
+                    impl Default for Consumer {
+                        fn default() -> Consumer {
+                            Consumer {
+                                observed_score: 0,
+                                producer_ref: None,
+                            }
+                        }
+                    }
+
+                    impl RilsBehaviour for Consumer {
+                        fn awake(&mut self, host: GameObject) {
+                            events::subscribe(host, ""round_done"");
+                        }
+
+                        fn start(&mut self, host: GameObject) {
+                            self.producer_ref = behaviour::get::<Producer>(host);
+                        }
+                    }
+
+                    impl RilsEventReceiver for Consumer {
+                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
+                            if name == ""round_done"" {
+                                if let Some(p) = self.producer_ref {
+                                    // Must NOT throw 'script reference handle is currently borrowed'!
+                                    self.observed_score = p.read(|x: &Producer| x.score);
+                                    // Cascading wave 2 event back to Producer!
+                                    events::emit_i32(""wave2_ack"", value * 10);
+                                }
+                            }
+                        }
+                    }
+                ");
+
+            RilsEntryAsset producerEntry = FindEntry(manifestPath, "Producer");
+            RilsEntryAsset consumerEntry = FindEntry(manifestPath, "Consumer");
+
+            var go = new GameObject("DeferredBusHost");
+            try
+            {
+                RilsBehaviour producer = AttachBehaviour(go, producerEntry);
+                RilsBehaviour consumer = AttachBehaviour(go, consumerEntry);
+
+                InvokeHook(producer, "Awake");
+                InvokeHook(consumer, "Awake");
+                InvokeHook(producer, "Start");
+                InvokeHook(consumer, "Start");
+
+                // Self-send in Start flushed immediately upon Start exit!
+                Assert.AreEqual(42, ReadI32Field(producer, "self_pings"));
+                Assert.IsNull(producer.LastErrorMessage);
+
+                // Tick Update batch: Producer mutates score=777 & emits 'round_done' ->
+                // deferred until batch completes -> Consumer reads Producer.score==777 & emits wave2_ack ->
+                // Producer reads Consumer.observed_score==777 + 10 == 787!
+                RilsUnityRuntime.Current!.TickUpdates(0.016f);
+
+                Assert.IsNull(producer.LastErrorMessage);
+                Assert.IsNull(consumer.LastErrorMessage);
+                Assert.AreEqual(777, ReadI32Field(consumer, "observed_score"));
+                Assert.AreEqual(787, ReadI32Field(producer, "ack_from_consumer"));
+
+                // Explicit C# EmitDeferred + FlushDeferred!
+                RilsEventBus.EmitDeferredI32("wave2_ack", 5);
+                Assert.AreEqual(1, RilsEventBus.PendingDeferredCount);
+                Assert.AreEqual(787, ReadI32Field(producer, "ack_from_consumer"));
+                RilsEventBus.FlushDeferred();
+                Assert.AreEqual(0, RilsEventBus.PendingDeferredCount);
+                Assert.AreEqual(782, ReadI32Field(producer, "ack_from_consumer"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         private string CreateCrate(string crateAssetDir, string crateName, string extraDependencies, string libSource)
         {
             Directory.CreateDirectory(RilsProjectManifest.ResolveAssetFullPath($"{crateAssetDir}/src"));

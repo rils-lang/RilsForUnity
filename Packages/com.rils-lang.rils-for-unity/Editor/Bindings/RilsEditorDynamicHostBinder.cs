@@ -532,6 +532,7 @@ namespace Rils.Unity.Editor
                     break;
                 case UnityBindingAccessor.ObjectTryCast:
                 case UnityBindingAccessor.ObjectIsType:
+                case UnityBindingAccessor.ObjectIsValid:
                     isStatic = false;
                     break;
                 default:
@@ -567,7 +568,7 @@ namespace Rils.Unity.Editor
 
             int argCursor = 0;
             Expression? receiverExpr = null;
-            if (!isStatic)
+            if (!isStatic && member.Accessor != UnityBindingAccessor.ObjectIsValid)
             {
                 receiverExpr = BuildReadValueExpression(
                     declaringType, argExprs[argCursor++], handlesParam, index.Scan.Types);
@@ -695,8 +696,11 @@ namespace Rils.Unity.Editor
                 case UnityBindingAccessor.Operator:
                 {
                     var opMethod = (MethodInfo)member.Member;
+                    bool safeUnityNullEquality =
+                        opMethod.Name == "op_Equality" || opMethod.Name == "op_Inequality";
                     Expression[] callArgs = BuildCallArgs(
-                        clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types, rilsParameters);
+                        clrParams, argExprs, ref argCursor, handlesParam, index.Scan.Types, rilsParameters,
+                        safeUnityNullEquality);
                     Expression call = Expression.Call(null, opMethod, callArgs);
                     body = BuildWriteValueExpression(opMethod.ReturnType, call, handlesParam, index.Scan.Types, returnOptional: false);
                     break;
@@ -786,6 +790,24 @@ namespace Rils.Unity.Editor
                     }
                     break;
                 }
+                case UnityBindingAccessor.ObjectIsValid:
+                {
+                    Expression sessionIdExpr = Expression.Property(
+                        handlesParam,
+                        typeof(UnityObjectHandleTable).GetProperty(nameof(UnityObjectHandleTable.SessionId))!);
+                    Expression handleExpr = Expression.Call(
+                        argExprs[0],
+                        typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.AsHostHandle), new[] { typeof(ulong) })!,
+                        sessionIdExpr);
+                    Expression aliveExpr = Expression.Call(
+                        handlesParam,
+                        typeof(UnityObjectHandleTable).GetMethod(nameof(UnityObjectHandleTable.IsAlive), new[] { typeof(RilsObjectHandle) })!,
+                        handleExpr);
+                    body = Expression.Call(
+                        typeof(RilsRawValue).GetMethod(nameof(RilsRawValue.From), new[] { typeof(bool) })!,
+                        aliveExpr);
+                    break;
+                }
                 default:
                     throw new InvalidOperationException($"Unsupported accessor '{member.Accessor}'.");
             }
@@ -800,7 +822,8 @@ namespace Rils.Unity.Editor
             ref int argCursor,
             ParameterExpression handlesParam,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
-            IReadOnlyList<string>? rilsParameters = null)
+            IReadOnlyList<string>? rilsParameters = null,
+            bool safeUnityNull = false)
         {
             var result = new Expression[clrParams.Length];
             for (int i = 0; i < clrParams.Length; i++)
@@ -810,7 +833,7 @@ namespace Rils.Unity.Editor
                     ? true
                     : string.Equals(rilsParameters[currentArg], "&str", StringComparison.Ordinal);
                 result[i] = BuildReadValueExpression(
-                    clrParams[i].ParameterType, argExprs[currentArg], handlesParam, types, stringAsStrRef);
+                    clrParams[i].ParameterType, argExprs[currentArg], handlesParam, types, stringAsStrRef, safeUnityNull);
             }
             return result;
         }
@@ -820,7 +843,8 @@ namespace Rils.Unity.Editor
             Expression rawValueExpr,
             ParameterExpression handlesParam,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
-            bool stringAsStrRef = true)
+            bool stringAsStrRef = true,
+            bool safeUnityNull = false)
         {
             if (targetType == typeof(bool)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsBool));
             if (targetType == typeof(sbyte)) return CallRaw(rawValueExpr, nameof(RilsRawValue.AsI8));
@@ -852,7 +876,9 @@ namespace Rils.Unity.Editor
             if (typeof(UnityObject).IsAssignableFrom(targetType))
             {
                 MethodInfo resolve = typeof(RilsEditorDynamicSupport)
-                    .GetMethod(nameof(RilsEditorDynamicSupport.Resolve))!
+                    .GetMethod(safeUnityNull
+                        ? nameof(RilsEditorDynamicSupport.TryResolveOrNull)
+                        : nameof(RilsEditorDynamicSupport.Resolve))!
                     .MakeGenericMethod(targetType);
                 return Expression.Call(resolve, handlesParam, rawValueExpr);
             }
@@ -1069,6 +1095,11 @@ namespace Rils.Unity.Editor
                     $"Rils host handle does not reference a live {typeof(T).FullName}.");
             }
             return target!;
+        }
+
+        public static T? TryResolveOrNull<T>(UnityObjectHandleTable handles, RilsRawValue value) where T : UnityObject
+        {
+            return handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target) ? target : null;
         }
 
         public static RilsRawValue BoxRaw(UnityObjectHandleTable handles, UnityObject value)

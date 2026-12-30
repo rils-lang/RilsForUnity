@@ -54,6 +54,7 @@ namespace Rils.Unity.Editor
         PropertyRmwSub,
         ObjectTryCast,
         ObjectIsType,
+        ObjectIsValid,
     }
 
     internal sealed class UnityBindingMember

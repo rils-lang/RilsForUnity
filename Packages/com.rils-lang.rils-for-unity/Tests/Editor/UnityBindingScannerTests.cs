@@ -186,6 +186,12 @@ namespace RilsForUnity.Tests
             Assert.That(objectIsType.genericDispatchMode, Is.EqualTo("type_erased"));
             Assert.That(objectIsType.mappedReturn, Is.EqualTo("bool"));
 
+            UnityBindingMemberReport objectIsValid = scan.Members
+                .Select(member => member.Report)
+                .Single(member => member.rilsMember == "unity_engine::Object::is_valid");
+            Assert.That(objectIsValid.mappedParameters, Is.EqualTo("unity_engine::Object"));
+            Assert.That(objectIsValid.mappedReturn, Is.EqualTo("bool"));
+
             UnityBindingMemberReport findFirst = scan.Members
                 .Select(member => member.Report)
                 .Single(member =>
@@ -1349,6 +1355,129 @@ namespace RilsForUnity.Tests
                 "Quaternion native intrinsics must match UnityEngine.Quaternion.");
             Assert.That(intrinsic.vecColorVal, Is.EqualTo(managed.vecColorVal).Within(1e-3f),
                 "Vector/Color native intrinsics must match UnityEngine math.");
+        }
+
+        [Test]
+        public void ObjectIsValidAndSafeEqualityOnDestroyedHandles()
+        {
+            string source = @"
+                use unity_engine::*;
+
+                pub fn check_liveness_and_eq() -> i32 {
+                    let a = GameObject::new(""LiveA"");
+                    let b = GameObject::new(""LiveB"");
+                    let c = GameObject::new(""LiveC"");
+                    let tf_a = a.transform();
+
+                    if !a.is_valid() || !b.is_valid() || !tf_a.is_valid() {
+                        return -1;
+                    }
+                    if !(a == a) || (a == b) || !(a != b) {
+                        return -2;
+                    }
+
+                    // Destroy a and c immediately mid-frame.
+                    Object::destroy_immediate(a);
+                    Object::destroy_immediate(c);
+
+                    // is_valid must reflect destruction (not cached across destroy_immediate) and never throw.
+                    if a.is_valid() || tf_a.is_valid() || c.is_valid() || !b.is_valid() {
+                        return -3;
+                    }
+
+                    // Equality / inequality on destroyed handles must follow Unity C# null-object semantics and never throw.
+                    if (a == b) || !(a != b) || !(a == c) || (a != c) {
+                        return -4;
+                    }
+
+                    Object::destroy_immediate(b);
+                    if b.is_valid() {
+                        return -7;
+                    }
+                    42
+                }
+            ";
+
+            // 1. Static generated bindings path
+            {
+                var rt = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(rt);
+                try
+                {
+                    rt.AllowStandardLibrary();
+                    InvokeGeneratedCatalog("RegisterAll", hosts, handles);
+                    InvokeGeneratedCatalog("AllowAllCapabilities", hosts);
+                    hosts.Freeze();
+
+                    using RilsModule module = rt.Compile(source, "object-liveness-static.rils");
+                    using RilsInstance inst = module.CreateInstance();
+                    int result = inst.Call("check_liveness_and_eq", Array.Empty<RilsValue>()).AsI32();
+                    Assert.That(result, Is.EqualTo(42), "Static generated bindings liveness/equality check failed.");
+                    Assert.That(handles.Count, Is.EqualTo(0),
+                        "Destroyed Unity object slots should be eagerly reclaimed on IsAlive/TryResolve.");
+                }
+                finally
+                {
+                    rt.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                }
+            }
+
+            // 2. Editor dynamic host binder path
+            {
+                UnityBindingScan scan = UnityApiBindingScanner.ScanDetailed(
+                    UnityBindingConfiguration.LoadProjectConfiguration());
+                byte[] manifest = UnityBindingManifestEmitter.Emit(scan)["UnityEngine_CoreModule.rilshm"];
+
+                RilsHostUsageReport usage;
+                var compileRt = new RilsRuntime();
+                var compileHosts = new RilsHostRegistry(compileRt);
+                try
+                {
+                    compileRt.AllowStandardLibrary();
+                    compileRt.RegisterHostManifest(manifest);
+                    compileRt.AllowCapability("unity.generated.unityengine_coremodule");
+                    compileRt.FreezeHostRegistry();
+                    compileRt.SetPassOptions(new RilsPassOptions(
+                        genericPolicy: RilsGenericPolicy.PreferTypeErased,
+                        enableInline: true,
+                        deferHostLinkValidation: true));
+                    using RilsModule compiled = compileRt.Compile(source, "object-liveness-dynamic-usage.rils");
+                    usage = RilsHostUsageStore.ParseJson(compiled.ExportHostUsageJson());
+                }
+                finally
+                {
+                    compileRt.Dispose();
+                    compileHosts.Dispose();
+                }
+
+                var rt = new RilsRuntime();
+                var handles = new UnityObjectHandleTable();
+                var hosts = new RilsHostRegistry(rt);
+                try
+                {
+                    rt.AllowStandardLibrary();
+                    rt.RegisterHostManifest(manifest);
+                    int bound = RilsEditorDynamicHostBinder.RegisterMissingBindings(hosts, handles, usage, scan);
+                    Assert.That(bound, Is.GreaterThan(0));
+                    hosts.Freeze();
+
+                    using RilsModule module = rt.Compile(source, "object-liveness-dynamic.rils");
+                    using RilsInstance inst = module.CreateInstance();
+                    int result = inst.Call("check_liveness_and_eq", Array.Empty<RilsValue>()).AsI32();
+                    Assert.That(result, Is.EqualTo(42), "Dynamic host binder liveness/equality check failed.");
+                    Assert.That(handles.Count, Is.EqualTo(0),
+                        "Destroyed Unity object slots should be eagerly reclaimed via dynamic binder too.");
+                }
+                finally
+                {
+                    rt.Dispose();
+                    hosts.Dispose();
+                    handles.Dispose();
+                }
+            }
         }
 
         private static object? InvokeGeneratedCatalog(string methodName, params object[] arguments)

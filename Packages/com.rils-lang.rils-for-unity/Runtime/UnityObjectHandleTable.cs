@@ -40,6 +40,7 @@ namespace RilsForUnity
         }
 
         public ulong SessionId { get; }
+        public int Count => _count;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private int HashIndex(int objectId) =>
@@ -141,7 +142,15 @@ namespace RilsForUnity
                         target = null;
                         return false;
                     }
-                    if (slots[idx].Target is T typed && (bool)typed)
+                    UnityEngine.Object? current = slots[idx].Target;
+                    if (ReferenceEquals(current, null) || !(bool)current)
+                    {
+                        // Immediately release destroyed Unity managed wrapper so GC can reclaim it.
+                        RemoveSlotAt(idx);
+                        target = null;
+                        return false;
+                    }
+                    if (current is T typed)
                     {
                         target = typed;
                         return true;
@@ -152,6 +161,47 @@ namespace RilsForUnity
                 if (key == 0)
                 {
                     target = null;
+                    return false;
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsAlive(RilsObjectHandle handle)
+        {
+            if (_disposed || handle.SessionId != SessionId || handle.ObjectId == 0)
+            {
+                return false;
+            }
+            int objectId = unchecked((int)handle.ObjectId);
+            if (objectId != handle.ObjectId)
+            {
+                return false;
+            }
+
+            Slot[] slots = _slots;
+            int mask = _mask;
+            int idx = HashIndex(objectId);
+            while (true)
+            {
+                int key = slots[idx].ObjectId;
+                if (key == objectId)
+                {
+                    if (slots[idx].Generation != handle.Generation || slots[idx].TypeId != handle.TypeId)
+                    {
+                        return false;
+                    }
+                    UnityEngine.Object? current = slots[idx].Target;
+                    if (ReferenceEquals(current, null) || !(bool)current)
+                    {
+                        RemoveSlotAt(idx);
+                        return false;
+                    }
+                    return true;
+                }
+                if (key == 0)
+                {
                     return false;
                 }
                 idx = (idx + 1) & mask;

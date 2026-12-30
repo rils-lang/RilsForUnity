@@ -355,6 +355,11 @@ namespace Rils.Unity.Editor
             source.AppendLine("            return target!;");
             source.AppendLine("        }");
             source.AppendLine();
+            source.AppendLine("        internal static T? TryResolveOrNull<T>(UnityObjectHandleTable handles, RilsRawValue value) where T : UnityEngine.Object");
+            source.AppendLine("        {");
+            source.AppendLine("            return handles.TryResolve(value.AsHostHandle(handles.SessionId), out T? target) ? target : null;");
+            source.AppendLine("        }");
+            source.AppendLine();
             source.AppendLine("        internal static RilsValue Box(UnityObjectHandleTable handles, UnityEngine.Object value)");
             source.AppendLine("        {");
             source.AppendLine("            if (value == null) throw new InvalidOperationException(\"Unity API returned null where a host handle was required.\");");
@@ -432,6 +437,12 @@ namespace Rils.Unity.Editor
             UnityBindingMember binding,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types)
         {
+            if (binding.Accessor == UnityBindingAccessor.ObjectIsValid)
+            {
+                source.AppendLine("                    return RilsRawValue.From(handles.IsAlive(arguments[0].AsHostHandle(handles.SessionId)));");
+                return;
+            }
+
             int argumentIndex = 0;
             string? receiver = null;
             bool isStatic = IsStatic(binding);
@@ -639,8 +650,9 @@ namespace Rils.Unity.Editor
                 string operand = ReadValue(parameters[0].ParameterType, argumentIndex++, types);
                 return "(-(" + operand + "))";
             }
-            string left = ReadValue(parameters[0].ParameterType, argumentIndex++, types);
-            string right = ReadValue(parameters[1].ParameterType, argumentIndex++, types);
+            bool safeUnityNullEquality = opMethodName == "op_Equality" || opMethodName == "op_Inequality";
+            string left = ReadValue(parameters[0].ParameterType, argumentIndex++, types, safeUnityNull: safeUnityNullEquality);
+            string right = ReadValue(parameters[1].ParameterType, argumentIndex++, types, safeUnityNull: safeUnityNullEquality);
             string op = opMethodName switch
             {
                 "op_Addition" => "+",
@@ -658,7 +670,8 @@ namespace Rils.Unity.Editor
             Type type,
             int index,
             IReadOnlyDictionary<Type, UnityBindingTypeReport> types,
-            bool stringAsStrRef = true)
+            bool stringAsStrRef = true,
+            bool safeUnityNull = false)
         {
             string value = $"arguments[{index}]";
             if (type == typeof(bool)) return value + ".AsBool()";
@@ -676,9 +689,9 @@ namespace Rils.Unity.Editor
             if (type == typeof(string)) return stringAsStrRef ? value + ".AsStrRef()" : value + ".AsString()";
             UnityBindingTypeReport mapped = types[type];
             if (mapped.transport == "Enum") return ReadEnumValue(type, value);
-            return mapped.transport == "InlineValue"
-                ? ClassName(type) + ".Read(" + value + ")"
-                : "RilsGeneratedBindingSupport.Resolve<" + ManagedTypeName(type) + ">(handles, " + value + ")";
+            if (mapped.transport == "InlineValue") return ClassName(type) + ".Read(" + value + ")";
+            return (safeUnityNull ? "RilsGeneratedBindingSupport.TryResolveOrNull<" : "RilsGeneratedBindingSupport.Resolve<") +
+                   ManagedTypeName(type) + ">(handles, " + value + ")";
         }
 
         private static string WriteValue(
@@ -1081,7 +1094,8 @@ namespace Rils.Unity.Editor
         private static bool IsStatic(UnityBindingMember member)
         {
             if (member.Accessor == UnityBindingAccessor.ObjectTryCast ||
-                member.Accessor == UnityBindingAccessor.ObjectIsType)
+                member.Accessor == UnityBindingAccessor.ObjectIsType ||
+                member.Accessor == UnityBindingAccessor.ObjectIsValid)
                 return false;
             if (member.Member is MethodBase method) return method.IsStatic;
             if (member.Member is FieldInfo field) return field.IsStatic;

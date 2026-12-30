@@ -673,6 +673,21 @@ namespace Rils.Unity.Editor
                 owner,
                 returnOptional: false,
                 genericDispatchMode: RilsHostGenericDispatchMode.TypeErased));
+
+            var isValidReport = new UnityBindingMemberReport
+            {
+                assembly = assembly,
+                managedMember = "UnityEngine.Object.RilsIsValid()",
+                rilsMember = owner.rilsType + "::is_valid",
+                mappedParameters = owner.rilsType,
+                mappedReturn = "bool",
+            };
+            candidates.Add(new UnityBindingMember(
+                isValidReport,
+                objectType,
+                UnityBindingAccessor.ObjectIsValid,
+                owner,
+                returnOptional: false));
         }
 
         private static void AddCallable(

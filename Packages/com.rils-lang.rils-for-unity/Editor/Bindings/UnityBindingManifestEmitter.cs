@@ -502,6 +502,13 @@ namespace Rils.Unity.Editor
                 return RilsHostFunctionPurity.FrameInvariant;
             }
 
+            // Liveness checks can transition from true to false within a frame (e.g. DestroyImmediate),
+            // so they are ReadOnly (invalidated across impure calls), not FrameInvariant.
+            if (member.Accessor == UnityBindingAccessor.ObjectIsValid)
+            {
+                return RilsHostFunctionPurity.ReadOnly;
+            }
+
             string ownerType = member.Owner.managedType;
             string memberName = member.Member.Name;
 
@@ -844,7 +851,8 @@ namespace Rils.Unity.Editor
         internal static RilsHostReceiver Receiver(UnityBindingMember member)
         {
             if (member.Accessor == UnityBindingAccessor.ObjectTryCast ||
-                member.Accessor == UnityBindingAccessor.ObjectIsType)
+                member.Accessor == UnityBindingAccessor.ObjectIsType ||
+                member.Accessor == UnityBindingAccessor.ObjectIsValid)
             {
                 return RilsHostReceiver.RefSelf;
             }

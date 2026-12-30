@@ -17,9 +17,14 @@ namespace Rils.Unity.Editor
     internal sealed class RilsBehaviourEditor : UnityEditor.Editor
     {
         private const int MaxInspectorDepth = 8;
+        private const int MaxDebugInspectDepth = 4;
+        private const int MaxDebugCollectionPreview = 16;
 
         private static readonly Dictionary<string, bool> Foldouts =
             new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        private static readonly Dictionary<(string Key, int Gen), RilsEventTypeSchema?> DebugSchemaCache =
+            new Dictionary<(string Key, int Gen), RilsEventTypeSchema?>();
 
         private SerializedProperty? _entryProp;
         private SerializedProperty? _disableOnErrorProp;
@@ -63,44 +68,39 @@ namespace Rils.Unity.Editor
             }
 
             IReadOnlyList<RilsSerializedFieldSchema> schemas = entry.SerializedFields;
-            if (schemas == null || schemas.Count == 0)
-            {
-                if (Application.isPlaying && behaviour.HasLiveState)
-                {
-                    Repaint();
-                }
-                return;
-            }
-
-            EditorGUILayout.Space(6f);
             bool isLive = Application.isPlaying && behaviour.HasLiveState;
-            var missingRequiredPaths = new List<string>();
-            var segPrefix = new List<RilsPathSegment>(4);
-
-            DrawStructFields(
-                behaviour,
-                entry,
-                schemas,
-                keyPrefix: string.Empty,
-                segPrefix,
-                isLive,
-                missingRequiredPaths,
-                depth: 0);
-
-            if (missingRequiredPaths.Count > 0)
+            if (schemas != null && schemas.Count > 0)
             {
-                EditorGUILayout.Space(4f);
-                string preview = missingRequiredPaths.Count <= 4
-                    ? string.Join(", ", missingRequiredPaths)
-                    : string.Join(", ", missingRequiredPaths.GetRange(0, 4)) + $" (+{missingRequiredPaths.Count - 4} more)";
-                EditorGUILayout.HelpBox(
-                    $"Missing {missingRequiredPaths.Count} required reference field(s): {preview}.\n" +
-                    "Non-Option Unity object fields cannot be left empty. Assign a reference or wrap the type in Option<...>.",
-                    MessageType.Error);
+                EditorGUILayout.Space(6f);
+                var missingRequiredPaths = new List<string>();
+                var segPrefix = new List<RilsPathSegment>(4);
+
+                DrawStructFields(
+                    behaviour,
+                    entry,
+                    schemas,
+                    keyPrefix: string.Empty,
+                    segPrefix,
+                    isLive,
+                    missingRequiredPaths,
+                    depth: 0);
+
+                if (missingRequiredPaths.Count > 0)
+                {
+                    EditorGUILayout.Space(4f);
+                    string preview = missingRequiredPaths.Count <= 4
+                        ? string.Join(", ", missingRequiredPaths)
+                        : string.Join(", ", missingRequiredPaths.GetRange(0, 4)) + $" (+{missingRequiredPaths.Count - 4} more)";
+                    EditorGUILayout.HelpBox(
+                        $"Missing {missingRequiredPaths.Count} required reference field(s): {preview}.\n" +
+                        "Non-Option Unity object fields cannot be left empty. Assign a reference or wrap the type in Option<...>.",
+                        MessageType.Error);
+                }
             }
 
             if (isLive)
             {
+                DrawRuntimeDebugStateSection(behaviour, entry);
                 Repaint();
             }
         }
@@ -1038,6 +1038,33 @@ namespace Rils.Unity.Editor
                         behaviour.RetryAfterError();
                     }
                 }
+                IReadOnlyList<RilsResolvedStackFrame> frames = behaviour.LastErrorFrames;
+                if (frames != null && frames.Count > 0)
+                {
+                    string traceKey = $"err_trace:{behaviour.GetInstanceID()}";
+                    bool showTrace = GetFoldout(traceKey, defaultValue: true);
+                    showTrace = EditorGUILayout.Foldout(showTrace, $"Rils Stack Trace ({frames.Count} frame(s))", true);
+                    Foldouts[traceKey] = showTrace;
+                    if (showTrace)
+                    {
+                        EditorGUI.indentLevel++;
+                        for (int i = 0; i < frames.Count; i++)
+                        {
+                            RilsResolvedStackFrame f = frames[i];
+                            string frameLabel = f.HasLocation
+                                ? $"at {f.Function} ({f.SourcePath}:{f.Line})"
+                                : $"at {f.Function}";
+                            using (new EditorGUI.DisabledScope(!f.HasLocation))
+                            {
+                                if (GUILayout.Button(frameLabel, EditorStyles.linkLabel))
+                                {
+                                    RilsExternalEditorLauncher.OpenFileAtLine(f.SourcePath, f.Line, Math.Max(1, f.Column));
+                                }
+                            }
+                        }
+                        EditorGUI.indentLevel--;
+                    }
+                }
                 return;
             }
 
@@ -1112,5 +1139,475 @@ namespace Rils.Unity.Editor
                 EnumVariantIndex = src.EnumVariantIndex,
                 VecLength = src.VecLength,
             };
+
+        private static void DrawRuntimeDebugStateSection(RilsBehaviour behaviour, RilsEntryAsset entry)
+        {
+            EditorGUILayout.Space(8f);
+            string foldKey = $"runtime_debug:{behaviour.GetInstanceID()}";
+            bool expanded = GetFoldout(foldKey, defaultValue: false);
+            expanded = EditorGUILayout.Foldout(expanded, "Runtime Debug State (All Fields)", true, EditorStyles.foldoutHeader);
+            Foldouts[foldKey] = expanded;
+            if (!expanded) return;
+
+            RilsEventTypeSchema? schema = GetOrFetchDebugSchema(behaviour, entry);
+            if (schema == null || schema.RootStruct == null)
+            {
+                EditorGUILayout.HelpBox("Runtime field metadata unavailable for this behaviour.", MessageType.Info);
+                return;
+            }
+
+            RilsUnityRuntime? runtime = RilsUnityRuntime.Current;
+            RilsInstance? instance = behaviour.Program?.Instance;
+            ulong handle = behaviour.StateHandle;
+            if (runtime == null || instance == null || instance.IsDisposed || handle == 0UL)
+            {
+                return;
+            }
+
+            EditorGUI.indentLevel++;
+            var path = new List<RilsPathSegment>(6);
+            DrawDebugStructFields(
+                behaviour,
+                runtime,
+                instance,
+                handle,
+                schema,
+                schema.RootStruct,
+                $"dbg:{behaviour.GetInstanceID()}",
+                path,
+                depth: 0);
+            EditorGUI.indentLevel--;
+        }
+
+        private static RilsEventTypeSchema? GetOrFetchDebugSchema(RilsBehaviour behaviour, RilsEntryAsset entry)
+        {
+            string typeKey = entry.IsProjectBacked ? entry.CanonicalTypeName : entry.EntryId;
+            var cacheKey = (typeKey, RilsUnityRuntime.HotReloadGeneration);
+            if (DebugSchemaCache.TryGetValue(cacheKey, out RilsEventTypeSchema? cached))
+            {
+                return cached;
+            }
+            RilsEventTypeSchema? parsed = null;
+            if (behaviour.TryGetRuntimeTypeFieldsJson(out string json) && !string.IsNullOrEmpty(json))
+            {
+                try { parsed = RilsEventTypeSchema.Parse(json); }
+                catch { parsed = null; }
+            }
+            DebugSchemaCache[cacheKey] = parsed;
+            return parsed;
+        }
+
+        private static void DrawDebugStructFields(
+            RilsBehaviour behaviour,
+            RilsUnityRuntime runtime,
+            RilsInstance instance,
+            ulong stateHandle,
+            RilsEventTypeSchema schema,
+            RilsEventTypeSchema.StructDef structDef,
+            string keyPrefix,
+            List<RilsPathSegment> path,
+            int depth)
+        {
+            if (depth > MaxDebugInspectDepth)
+            {
+                EditorGUILayout.LabelField("...", "(max depth)");
+                return;
+            }
+            if (structDef.Fields.Length == 0)
+            {
+                EditorGUILayout.LabelField("(no fields)", EditorStyles.miniLabel);
+                return;
+            }
+            for (int i = 0; i < structDef.Fields.Length; i++)
+            {
+                RilsEventTypeSchema.FieldInfo field = structDef.Fields[i];
+                path.Add(RilsPathSegment.Field((uint)field.Index));
+                try
+                {
+                    DrawDebugFieldValue(
+                        behaviour,
+                        runtime,
+                        instance,
+                        stateHandle,
+                        schema,
+                        field.Name,
+                        field.RilsType,
+                        field.IsOption,
+                        field.InnerType,
+                        $"{keyPrefix}.{field.Name}",
+                        path,
+                        depth);
+                }
+                finally
+                {
+                    path.RemoveAt(path.Count - 1);
+                }
+            }
+        }
+
+        private static void DrawDebugFieldValue(
+            RilsBehaviour behaviour,
+            RilsUnityRuntime runtime,
+            RilsInstance instance,
+            ulong stateHandle,
+            RilsEventTypeSchema schema,
+            string label,
+            string rilsType,
+            bool isOption,
+            string innerType,
+            string foldKey,
+            List<RilsPathSegment> path,
+            int depth)
+        {
+            RilsFieldPathValueKind vkind;
+            uint variantTag;
+            int vecLen;
+            RilsValue val;
+            try
+            {
+                val = instance.GetPathByHandle(stateHandle, path.ToArray(), out vkind, out variantTag, out vecLen);
+            }
+            catch
+            {
+                // Nested struct or unsupported field type — try direct struct expansion if known in schema.
+                if (!isOption && schema.Structs.TryGetValue(innerType, out RilsEventTypeSchema.StructDef? directStruct))
+                {
+                    DrawDebugStructNode(behaviour, runtime, instance, stateHandle, schema, directStruct, $"{label} : {ShortTypeName(rilsType)}", foldKey, path, depth);
+                    return;
+                }
+                EditorGUILayout.LabelField(label, $"<{ShortTypeName(rilsType)}>");
+                return;
+            }
+
+            if (vkind == RilsFieldPathValueKind.OptionNone)
+            {
+                EditorGUILayout.LabelField($"{label} ({ShortTypeName(rilsType)})", "None");
+                return;
+            }
+
+            if (vkind == RilsFieldPathValueKind.VecLen)
+            {
+                bool open = GetFoldout(foldKey, defaultValue: false);
+                open = EditorGUILayout.Foldout(open, $"{label} : {ShortTypeName(rilsType)} [{vecLen}]", true);
+                Foldouts[foldKey] = open;
+                if (!open) return;
+
+                EditorGUI.indentLevel++;
+                int previewCount = Math.Min(vecLen, MaxDebugCollectionPreview);
+                string elemType = ExtractCollectionElementType(innerType);
+                bool isMap = innerType.StartsWith("HashMap<", StringComparison.Ordinal)
+                    || innerType.StartsWith("BTreeMap<", StringComparison.Ordinal);
+                for (int idx = 0; idx < previewCount; idx++)
+                {
+                    path.Add(RilsPathSegment.Element((uint)idx));
+                    try
+                    {
+                        if (isMap)
+                        {
+                            string keyStr = ReadDebugLeafPreview(runtime, instance, stateHandle, path, RilsPathSegment.Field(0));
+                            string valStr = ReadDebugLeafPreview(runtime, instance, stateHandle, path, RilsPathSegment.Field(1));
+                            EditorGUILayout.LabelField($"[{idx}] {keyStr}", valStr);
+                        }
+                        else
+                        {
+                            bool elemIsOpt = elemType.StartsWith("Option<", StringComparison.Ordinal) && elemType.EndsWith(">", StringComparison.Ordinal);
+                            string elemInner = elemIsOpt ? elemType.Substring(7, elemType.Length - 8).Trim() : elemType;
+                            DrawDebugFieldValue(
+                                behaviour,
+                                runtime,
+                                instance,
+                                stateHandle,
+                                schema,
+                                $"[{idx}]",
+                                elemType,
+                                elemIsOpt,
+                                elemInner,
+                                $"{foldKey}[{idx}]",
+                                path,
+                                depth + 1);
+                        }
+                    }
+                    finally
+                    {
+                        path.RemoveAt(path.Count - 1);
+                    }
+                }
+                if (vecLen > previewCount)
+                {
+                    EditorGUILayout.LabelField($"... (+{vecLen - previewCount} more)", EditorStyles.miniLabel);
+                }
+                EditorGUI.indentLevel--;
+                return;
+            }
+
+            if (vkind == RilsFieldPathValueKind.EnumVariant || vkind == RilsFieldPathValueKind.OptionSomeEnum)
+            {
+                if (schema.Enums.TryGetValue(innerType, out RilsEventTypeSchema.EnumDef? enumDef)
+                    && variantTag < (uint)enumDef.Variants.Length)
+                {
+                    RilsEventTypeSchema.VariantInfo variant = enumDef.Variants[variantTag];
+                    string prefix = vkind == RilsFieldPathValueKind.OptionSomeEnum ? "Some(" : string.Empty;
+                    string suffix = vkind == RilsFieldPathValueKind.OptionSomeEnum ? ")" : string.Empty;
+                    if (variant.IsUnit || variant.Fields.Length == 0)
+                    {
+                        EditorGUILayout.LabelField(label, $"{prefix}{ShortTypeName(innerType)}::{variant.Name}{suffix}");
+                    }
+                    else
+                    {
+                        bool open = GetFoldout(foldKey, defaultValue: false);
+                        open = EditorGUILayout.Foldout(open, $"{label} = {prefix}{variant.Name}{suffix}", true);
+                        Foldouts[foldKey] = open;
+                        if (open && depth < MaxDebugInspectDepth)
+                        {
+                            EditorGUI.indentLevel++;
+                            for (int fi = 0; fi < variant.Fields.Length; fi++)
+                            {
+                                RilsEventTypeSchema.FieldInfo vf = variant.Fields[fi];
+                                path.Add(RilsPathSegment.Field((uint)vf.Index));
+                                try
+                                {
+                                    DrawDebugFieldValue(
+                                        behaviour,
+                                        runtime,
+                                        instance,
+                                        stateHandle,
+                                        schema,
+                                        vf.Name,
+                                        vf.RilsType,
+                                        vf.IsOption,
+                                        vf.InnerType,
+                                        $"{foldKey}.{vf.Name}",
+                                        path,
+                                        depth + 1);
+                                }
+                                finally
+                                {
+                                    path.RemoveAt(path.Count - 1);
+                                }
+                            }
+                            EditorGUI.indentLevel--;
+                        }
+                    }
+                }
+                else
+                {
+                    EditorGUILayout.LabelField(label, $"variant #{variantTag} ({ShortTypeName(rilsType)})");
+                }
+                return;
+            }
+
+            // Special handling for BehaviourRef<T> (struct containing a single `handle: u64` field)
+            if (innerType.StartsWith("BehaviourRef<", StringComparison.Ordinal)
+                || innerType.Contains("::BehaviourRef<", StringComparison.Ordinal))
+            {
+                if (TryReadBehaviourRefHandle(instance, stateHandle, path, out ulong refHandle))
+                {
+                    DrawBehaviourRefDebugRow(runtime, label, innerType, refHandle);
+                    return;
+                }
+            }
+
+            // Nested user struct
+            if (schema.Structs.TryGetValue(innerType, out RilsEventTypeSchema.StructDef? nestedStruct))
+            {
+                DrawDebugStructNode(
+                    behaviour,
+                    runtime,
+                    instance,
+                    stateHandle,
+                    schema,
+                    nestedStruct,
+                    $"{label} : {ShortTypeName(rilsType)}",
+                    foldKey,
+                    path,
+                    depth);
+                return;
+            }
+
+            // Unity host handle — show live ObjectField (for Ping) or red Destroyed status
+            if (val.Tag == RilsValueTag.HostHandle)
+            {
+                RilsObjectHandle objHandle = val.AsHostHandle(runtime.Handles.SessionId);
+                if (runtime.Handles.TryResolve(objHandle, out UnityEngine.Object? unityObj) && unityObj != null)
+                {
+                    using (new EditorGUI.DisabledScope(true))
+                    {
+                        EditorGUILayout.ObjectField(label, unityObj, typeof(UnityEngine.Object), allowSceneObjects: true);
+                    }
+                }
+                else
+                {
+                    Color prev = GUI.contentColor;
+                    GUI.contentColor = new Color(1f, 0.45f, 0.45f);
+                    EditorGUILayout.LabelField(label, $"<Destroyed {ShortTypeName(innerType)}>");
+                    GUI.contentColor = prev;
+                }
+                return;
+            }
+
+            EditorGUILayout.LabelField(label, FormatDebugScalar(val, innerType));
+        }
+
+        private static void DrawDebugStructNode(
+            RilsBehaviour behaviour,
+            RilsUnityRuntime runtime,
+            RilsInstance instance,
+            ulong stateHandle,
+            RilsEventTypeSchema schema,
+            RilsEventTypeSchema.StructDef structDef,
+            string title,
+            string foldKey,
+            List<RilsPathSegment> path,
+            int depth)
+        {
+            bool open = GetFoldout(foldKey, defaultValue: false);
+            open = EditorGUILayout.Foldout(open, title, true);
+            Foldouts[foldKey] = open;
+            if (!open) return;
+
+            EditorGUI.indentLevel++;
+            DrawDebugStructFields(behaviour, runtime, instance, stateHandle, schema, structDef, foldKey, path, depth + 1);
+            EditorGUI.indentLevel--;
+        }
+
+        private static bool TryReadBehaviourRefHandle(
+            RilsInstance instance,
+            ulong stateHandle,
+            List<RilsPathSegment> path,
+            out ulong refHandle)
+        {
+            refHandle = 0UL;
+            path.Add(RilsPathSegment.Field(0));
+            try
+            {
+                RilsValue v = instance.GetPathByHandle(stateHandle, path.ToArray(), out RilsFieldPathValueKind kind, out _, out _);
+                if ((kind == RilsFieldPathValueKind.Value || kind == RilsFieldPathValueKind.OptionSome)
+                    && v.Tag == RilsValueTag.U64)
+                {
+                    refHandle = v.AsU64();
+                    return true;
+                }
+            }
+            catch
+            {
+                // Fall back to generic struct display.
+            }
+            finally
+            {
+                path.RemoveAt(path.Count - 1);
+            }
+            return false;
+        }
+
+        private static void DrawBehaviourRefDebugRow(
+            RilsUnityRuntime runtime,
+            string label,
+            string innerType,
+            ulong refHandle)
+        {
+            if (runtime.TryGetBehaviourByHandle(refHandle, out RilsBehaviour? target) && target != null && target.HasLiveState)
+            {
+                using (new EditorGUI.DisabledScope(true))
+                {
+                    EditorGUILayout.ObjectField(label, target, typeof(RilsBehaviour), allowSceneObjects: true);
+                }
+            }
+            else
+            {
+                Color prev = GUI.contentColor;
+                GUI.contentColor = new Color(1f, 0.45f, 0.45f);
+                EditorGUILayout.LabelField(label, $"<Invalid {ShortTypeName(innerType)}>");
+                GUI.contentColor = prev;
+            }
+        }
+
+        private static string ReadDebugLeafPreview(
+            RilsUnityRuntime runtime,
+            RilsInstance instance,
+            ulong stateHandle,
+            List<RilsPathSegment> path,
+            RilsPathSegment leafSeg)
+        {
+            path.Add(leafSeg);
+            try
+            {
+                RilsValue v = instance.GetPathByHandle(stateHandle, path.ToArray(), out RilsFieldPathValueKind kind, out uint tag, out int len);
+                if (kind == RilsFieldPathValueKind.OptionNone) return "None";
+                if (kind == RilsFieldPathValueKind.VecLen) return $"[{len}]";
+                if (kind == RilsFieldPathValueKind.EnumVariant || kind == RilsFieldPathValueKind.OptionSomeEnum) return $"#{tag}";
+                if (v.Tag == RilsValueTag.HostHandle)
+                {
+                    return runtime.Handles.TryResolve(v.AsHostHandle(runtime.Handles.SessionId), out UnityEngine.Object? o) && o != null
+                        ? o.name
+                        : "<Destroyed>";
+                }
+                return FormatDebugScalar(v, string.Empty);
+            }
+            catch
+            {
+                return "...";
+            }
+            finally
+            {
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+
+        private static string FormatDebugScalar(RilsValue val, string innerType)
+        {
+            switch (val.Tag)
+            {
+                case RilsValueTag.Unit: return "()";
+                case RilsValueTag.Bool: return val.AsBool() ? "true" : "false";
+                case RilsValueTag.I8: return val.AsI8().ToString();
+                case RilsValueTag.I16: return val.AsI16().ToString();
+                case RilsValueTag.I32: return val.AsI32().ToString();
+                case RilsValueTag.I64: return val.AsI64().ToString();
+                case RilsValueTag.U8: return val.AsU8().ToString();
+                case RilsValueTag.U16: return val.AsU16().ToString();
+                case RilsValueTag.U32: return val.AsU32().ToString();
+                case RilsValueTag.U64: return val.AsU64().ToString();
+                case RilsValueTag.F32: return val.AsF32().ToString("G6");
+                case RilsValueTag.F64: return val.AsF64().ToString("G8");
+                case RilsValueTag.Char: return $"'{char.ConvertFromUtf32((int)val.AsChar().Value)}'";
+                case RilsValueTag.String: return $"\"{val.AsString()}\"";
+                case RilsValueTag.InlineValue:
+                {
+                    RilsInlineValue iv = val.AsInlineValue();
+                    if (innerType.EndsWith("Vector2", StringComparison.Ordinal))
+                        return $"({iv.GetF32(0):F3}, {iv.GetF32(1):F3})";
+                    if (innerType.EndsWith("Vector3", StringComparison.Ordinal))
+                        return $"({iv.GetF32(0):F3}, {iv.GetF32(1):F3}, {iv.GetF32(2):F3})";
+                    if (innerType.EndsWith("Vector4", StringComparison.Ordinal)
+                        || innerType.EndsWith("Quaternion", StringComparison.Ordinal)
+                        || innerType.EndsWith("Color", StringComparison.Ordinal))
+                        return $"({iv.GetF32(0):F3}, {iv.GetF32(1):F3}, {iv.GetF32(2):F3}, {iv.GetF32(3):F3})";
+                    return $"{ShortTypeName(innerType)} ({iv.GetF32(0):F2}, {iv.GetF32(1):F2}, {iv.GetF32(2):F2}, {iv.GetF32(3):F2})";
+                }
+                default:
+                    return val.Tag.ToString();
+            }
+        }
+
+        private static string ExtractCollectionElementType(string collectionType)
+        {
+            int lt = collectionType.IndexOf('<');
+            int gt = collectionType.LastIndexOf('>');
+            return lt >= 0 && gt > lt ? collectionType.Substring(lt + 1, gt - lt - 1).Trim() : string.Empty;
+        }
+
+        private static string ShortTypeName(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName)) return string.Empty;
+            int lt = typeName.IndexOf('<');
+            if (lt < 0)
+            {
+                int sep = typeName.LastIndexOf("::", StringComparison.Ordinal);
+                return sep >= 0 ? typeName.Substring(sep + 2) : typeName;
+            }
+            string head = typeName.Substring(0, lt);
+            int headSep = head.LastIndexOf("::", StringComparison.Ordinal);
+            return (headSep >= 0 ? head.Substring(headSep + 2) : head) + typeName.Substring(lt);
+        }
     }
 }

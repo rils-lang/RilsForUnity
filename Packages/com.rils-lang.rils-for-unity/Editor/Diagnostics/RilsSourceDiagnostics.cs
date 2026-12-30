@@ -52,6 +52,7 @@ namespace Rils.Unity.Editor
         static RilsSourceDiagnostics()
         {
             RilsBehaviour.EditorFormatRuntimeError = FormatRuntimeErrorForBehaviour;
+            RilsBehaviour.EditorResolveStackFrames = ResolveStackFrames;
         }
 
         internal static RilsException? UnwrapRilsException(Exception? exception)
@@ -159,24 +160,69 @@ namespace Rils.Unity.Editor
                 return null;
             }
 
+            var sb = new StringBuilder(384);
+            sb.Append("[RilsRuntime] '").Append(behaviourName).Append("'.").Append(lifecycleHook)
+                .Append(" failed (").Append(rilsEx.Status).Append("): ").Append(rilsEx.Message);
+
             if (TryResolveLocation(rilsEx.SourceName, rilsEx.SpanStart, rilsEx.SpanEnd, out RilsSourceLocation loc))
             {
                 errorSourcePath = loc.DisplayPath;
                 errorLine = loc.Line;
-                string link = FormatConsoleLink(loc);
-                var sb = new StringBuilder(256);
-                sb.Append("[RilsRuntime] '").Append(behaviourName).Append("'.").Append(lifecycleHook)
-                    .Append(" failed (").Append(rilsEx.Status).Append("): ").Append(rilsEx.Message)
-                    .AppendLine()
-                    .Append("  --> ").Append(link);
+                sb.AppendLine().Append("  --> ").Append(FormatConsoleLink(loc));
                 if (!string.IsNullOrEmpty(loc.Snippet))
                 {
                     sb.AppendLine().Append(loc.Snippet);
                 }
-                return sb.ToString();
             }
 
-            return $"[RilsRuntime] '{behaviourName}'.{lifecycleHook} failed ({rilsEx.Status}): {rilsEx.Message}";
+            if (rilsEx.StackTraceFrames.Count > 0)
+            {
+                sb.AppendLine().Append("Rils stack trace:");
+                for (int i = 0; i < rilsEx.StackTraceFrames.Count; i++)
+                {
+                    RilsStackFrame frame = rilsEx.StackTraceFrames[i];
+                    string fnName = string.IsNullOrEmpty(frame.Function) ? "<anonymous>" : frame.Function;
+                    sb.AppendLine().Append("  at ").Append(fnName);
+                    if (TryResolveLocation(frame.SourceName, frame.SpanStart, frame.SpanEnd, out RilsSourceLocation frameLoc))
+                    {
+                        if (string.IsNullOrEmpty(errorSourcePath))
+                        {
+                            errorSourcePath = frameLoc.DisplayPath;
+                            errorLine = frameLoc.Line;
+                        }
+                        sb.Append(" (").Append(FormatConsoleLink(frameLoc)).Append(')');
+                    }
+                    else if (!string.IsNullOrEmpty(frame.SourceName))
+                    {
+                        sb.Append(" (").Append(frame.SourceName).Append(')');
+                    }
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        internal static RilsResolvedStackFrame[] ResolveStackFrames(Exception? exception)
+        {
+            RilsException? rilsEx = UnwrapRilsException(exception);
+            if (rilsEx == null || rilsEx.StackTraceFrames.Count == 0)
+            {
+                return Array.Empty<RilsResolvedStackFrame>();
+            }
+            var resolved = new RilsResolvedStackFrame[rilsEx.StackTraceFrames.Count];
+            for (int i = 0; i < rilsEx.StackTraceFrames.Count; i++)
+            {
+                RilsStackFrame f = rilsEx.StackTraceFrames[i];
+                if (TryResolveLocation(f.SourceName, f.SpanStart, f.SpanEnd, out RilsSourceLocation loc))
+                {
+                    resolved[i] = new RilsResolvedStackFrame(f.Function, loc.DisplayPath, loc.Line, loc.Column);
+                }
+                else
+                {
+                    resolved[i] = new RilsResolvedStackFrame(f.Function, f.SourceName, 0, 0);
+                }
+            }
+            return resolved;
         }
 
         internal static string FormatConsoleLink(RilsSourceLocation loc)

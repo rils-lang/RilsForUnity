@@ -299,6 +299,93 @@
     margin-bottom: 8px;
 }
 
+/* --- Profiler Frame Graph & Diagnostics Tables --- */
+.rils-diag-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.rils-diag-toolbar > Button {
+    margin-right: 6px;
+    margin-bottom: 4px;
+}
+
+.rils-graph-box {
+    height: 68px;
+    flex-direction: row;
+    align-items: flex-end;
+    padding: 4px 6px;
+    background-color: var(--rils-surface);
+    border-width: 1px;
+    border-color: var(--rils-border);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.rils-graph-bar {
+    flex-grow: 1;
+    min-width: 2px;
+    margin-right: 1px;
+    background-color: var(--rils-accent);
+    border-top-left-radius: 1px;
+    border-top-right-radius: 1px;
+}
+
+.rils-graph-bar--warn {
+    background-color: var(--rils-warn-text);
+}
+
+.rils-graph-bar--err {
+    background-color: var(--rils-err-text);
+}
+
+.rils-table-header {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 6px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--rils-border-subtle);
+    margin-bottom: 2px;
+}
+
+.rils-table-header > Label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: var(--rils-text-muted);
+}
+
+.rils-table-row {
+    flex-direction: row;
+    align-items: center;
+    padding: 3px 6px;
+    border-radius: 3px;
+}
+
+.rils-table-row:hover {
+    background-color: var(--rils-surface-hover);
+}
+
+.rils-stack-frame-btn {
+    align-self: flex-start;
+    height: 20px;
+    margin-top: 2px;
+    margin-left: 8px;
+    padding-left: 6px;
+    padding-right: 6px;
+    border-width: 0;
+    background-color: transparent;
+    color: var(--rils-info-text);
+    font-size: 11px;
+    -unity-text-align: middle-left;
+}
+
+.rils-stack-frame-btn:hover {
+    background-color: var(--rils-surface-hover);
+    border-radius: 3px;
+}
+
 /* --- Form Fields --- */
 .rils-field {
     margin-bottom: 4px;

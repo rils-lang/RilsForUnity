@@ -366,34 +366,65 @@ namespace Rils.Unity
                 _owner.EnterVmCall();
                 try
                 {
-                    int start = 0;
                     int total = queue.Count;
-                    while (start < total && !_disposed)
+                    if (RilsDiagnosticsHub.DeepProfilingEnabled)
                     {
-                        bool ok = Instance.TryCallMethodBatch2(
-                            queue.Items,
-                            start,
-                            total - start,
-                            dtValue,
-                            out int failedOffset,
-                            out Exception? error);
-                        if (ok)
+                        for (int i = 0; i < total && !_disposed; i++)
                         {
-                            break;
-                        }
-                        int failedIndex = start + failedOffset;
-                        if (failedIndex >= start && failedIndex < total)
-                        {
-                            RilsBehaviour failing = queue.Behaviours[failedIndex];
-                            if (failing != null && error != null)
+                            RilsBehaviour b = queue.Behaviours[i];
+                            if (b == null || b.IsReleased) continue;
+                            string entryId = b.Entry != null ? b.Entry.EntryId : string.Empty;
+                            global::Unity.Profiling.ProfilerMarker marker =
+                                RilsDiagnosticsHub.GetOrCreateEntryMarker(entryId, methodLabel);
+                            long itemStart = Stopwatch.GetTimestamp();
+                            using (marker.Auto())
                             {
-                                failing.ReportLifecycleError(methodLabel, error);
+                                bool ok = Instance.TryCallMethodBatch2(
+                                    queue.Items,
+                                    i,
+                                    1,
+                                    dtValue,
+                                    out _,
+                                    out Exception? error);
+                                if (!ok && error != null)
+                                {
+                                    b.ReportLifecycleError(methodLabel, error);
+                                }
                             }
-                            start = failedIndex + 1;
+                            double itemMs = (Stopwatch.GetTimestamp() - itemStart) * (1000.0 / Stopwatch.Frequency);
+                            RilsDiagnosticsHub.RecordEntryTiming(b, methodLabel, itemMs);
                         }
-                        else
+                    }
+                    else
+                    {
+                        int start = 0;
+                        while (start < total && !_disposed)
                         {
-                            break;
+                            bool ok = Instance.TryCallMethodBatch2(
+                                queue.Items,
+                                start,
+                                total - start,
+                                dtValue,
+                                out int failedOffset,
+                                out Exception? error);
+                            if (ok)
+                            {
+                                break;
+                            }
+                            int failedIndex = start + failedOffset;
+                            if (failedIndex >= start && failedIndex < total)
+                            {
+                                RilsBehaviour failing = queue.Behaviours[failedIndex];
+                                if (failing != null && error != null)
+                                {
+                                    failing.ReportLifecycleError(methodLabel, error);
+                                }
+                                start = failedIndex + 1;
+                            }
+                            else
+                            {
+                                break;
+                            }
                         }
                     }
                     output.Flush();
@@ -491,8 +522,10 @@ namespace Rils.Unity
                 if (_disposed) return;
                 _activeCallDepth++;
                 _owner.EnterVmCall();
+                long startTicks = Stopwatch.GetTimestamp();
                 try
                 {
+                    using (RilsDiagnosticsHub.EventDispatchMarker.Auto())
                     using (runtime.PushActiveBehaviour(behaviour))
                     using (output.PushContext(behaviour))
                     {
@@ -505,6 +538,8 @@ namespace Rils.Unity
                 }
                 finally
                 {
+                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, "event", elapsedMs);
                     _activeCallDepth--;
                     _owner.ExitVmCall();
                 }
@@ -537,6 +572,7 @@ namespace Rils.Unity
 
                 _activeCallDepth++;
                 _owner.EnterVmCall();
+                long startTicks = Stopwatch.GetTimestamp();
                 try
                 {
                     using (runtime.PushActiveBehaviour(behaviour))
@@ -551,6 +587,8 @@ namespace Rils.Unity
                 }
                 finally
                 {
+                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, methodName, elapsedMs);
                     _activeCallDepth--;
                     _owner.ExitVmCall();
                 }
@@ -619,8 +657,10 @@ namespace Rils.Unity
                 if (_disposed) return;
                 _activeCallDepth++;
                 _owner.EnterVmCall();
+                long startTicks = Stopwatch.GetTimestamp();
                 try
                 {
+                    using (RilsDiagnosticsHub.EventDispatchMarker.Auto())
                     using (runtime.PushActiveBehaviour(behaviour))
                     using (output.PushContext(behaviour))
                     {
@@ -633,6 +673,8 @@ namespace Rils.Unity
                 }
                 finally
                 {
+                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, "event", elapsedMs);
                     _activeCallDepth--;
                     _owner.ExitVmCall();
                 }
@@ -655,8 +697,10 @@ namespace Rils.Unity
                 if (_disposed) return;
                 _activeCallDepth++;
                 _owner.EnterVmCall();
+                long startTicks = Stopwatch.GetTimestamp();
                 try
                 {
+                    using (RilsDiagnosticsHub.EventDispatchMarker.Auto())
                     using (runtime.PushActiveBehaviour(behaviour))
                     using (output.PushContext(behaviour))
                     {
@@ -669,6 +713,8 @@ namespace Rils.Unity
                 }
                 finally
                 {
+                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, "event", elapsedMs);
                     _activeCallDepth--;
                     _owner.ExitVmCall();
                 }
@@ -913,6 +959,8 @@ namespace Rils.Unity
         }
 
         public int ActiveBehaviourCount => _behaviours.Count;
+
+        internal IReadOnlyCollection<RilsBehaviour> ActiveBehaviours => _behaviours;
 
         public int ActiveUpdateCount
         {
@@ -1309,12 +1357,22 @@ namespace Rils.Unity
         private void TickLifecyclePhase(TickPhase phase, float deltaTime)
         {
             if (_disposed || _programList.Count == 0) return;
-            long startTicks = Stopwatch.GetTimestamp();
-            RilsValue dtValue = RilsValue.From(deltaTime);
-            for (int i = 0; i < _programList.Count && !_disposed; i++)
+            global::Unity.Profiling.ProfilerMarker marker = phase switch
             {
-                LoadedProgram program = _programList[i];
-                program.TickPhaseBatch(phase, _output, dtValue);
+                TickPhase.Update => RilsDiagnosticsHub.UpdateBatchMarker,
+                TickPhase.FixedUpdate => RilsDiagnosticsHub.FixedUpdateBatchMarker,
+                TickPhase.LateUpdate => RilsDiagnosticsHub.LateUpdateBatchMarker,
+                _ => RilsDiagnosticsHub.UpdateBatchMarker,
+            };
+            long startTicks = Stopwatch.GetTimestamp();
+            using (marker.Auto())
+            {
+                RilsValue dtValue = RilsValue.From(deltaTime);
+                for (int i = 0; i < _programList.Count && !_disposed; i++)
+                {
+                    LoadedProgram program = _programList[i];
+                    program.TickPhaseBatch(phase, _output, dtValue);
+                }
             }
             if (!_disposed && !IsExecutingRils)
             {
@@ -1327,6 +1385,7 @@ namespace Rils.Unity
                 case TickPhase.FixedUpdate: _lastFixedUpdateMs = elapsedMs; break;
                 case TickPhase.LateUpdate: _lastLateUpdateMs = elapsedMs; break;
             }
+            RilsDiagnosticsHub.RecordFramePhase((int)phase, elapsedMs, _behaviours.Count, _handles.Count);
         }
 
         /// Hot-reloads the shared Rils VM session in-place during Play Mode (zero Unity Domain Reload),
@@ -1464,6 +1523,7 @@ namespace Rils.Unity
         private static void ResetOnSubsystemRegistration()
         {
             Shutdown();
+            RilsDiagnosticsHub.ResetAll();
             _shuttingDown = false;
             EnsureHooksRegistered();
         }

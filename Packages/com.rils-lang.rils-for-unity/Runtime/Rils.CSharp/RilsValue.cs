@@ -334,6 +334,19 @@ namespace Rils.CSharp
         public RilsChar AsChar() { Require(RilsValueTag.Char); return new RilsChar(checked((uint)_low)); }
         public string AsString() { Require(RilsValueTag.String); return _string!; }
         public string AsStrRef() { Require(RilsValueTag.StrRef); return _string!; }
+
+        /// Best-effort diagnostic string reader supporting both owned and borrowed `StrRef` values.
+        public string ReadStrRefDiagnostic(int maxChars = 64)
+        {
+            if (Tag != RilsValueTag.StrRef) return string.Empty;
+            if (_string != null)
+            {
+                return _string.Length > maxChars ? _string.Substring(0, maxChars) + "..." : _string;
+            }
+            if (_low == 0 || _high == 0) return string.Empty;
+            string full = NativeInterop.ReadBorrowedStrRef(_low, _high);
+            return full.Length > maxChars ? full.Substring(0, maxChars) + "..." : full;
+        }
         public RilsObjectHandle AsHostHandle(ulong sessionId)
         {
             Require(RilsValueTag.HostHandle);

@@ -743,5 +743,8 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_last_error_span_end")]
     internal static extern ulong LastErrorSpanEnd();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_last_error_stack_trace")]
+    internal static extern NativeSlice LastErrorStackTrace();
 }
 }

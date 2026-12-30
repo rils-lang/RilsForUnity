@@ -905,6 +905,10 @@ namespace Rils.Unity
             {
                 if (instance.IsDisposed || topic.IsEmpty) return;
                 if (!TryEnterDispatch(topic.TypeName)) return;
+                bool trace = RilsDiagnosticsHub.ShouldRecordEvents;
+                long traceStart = trace ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+                string senderName = trace ? FormatSenderName() : string.Empty;
+                int receiverCount = 0;
                 try
                 {
                     // 1. Dispatch zero-copy `&E` to all subscribed Rils `OnEvent<E>` behaviours.
@@ -921,7 +925,10 @@ namespace Rils.Unity
                             {
                                 RilsBehaviour b = snapshot[i];
                                 if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState) continue;
-                                InvokeBehaviourTypedEvent(b, topic.TypeName, payloadHandle);
+                                if (InvokeBehaviourTypedEvent(b, topic.TypeName, payloadHandle))
+                                {
+                                    receiverCount++;
+                                }
                             }
                         }
                         finally { snapshot.Clear(); }
@@ -941,12 +948,14 @@ namespace Rils.Unity
                             Array.Empty<RilsPathSegment>());
                         if (topic.RawManagedHandlers.Count == 1)
                         {
+                            receiverCount++;
                             try { topic.RawManagedHandlers[0](in view); }
                             catch (Exception ex) { Debug.LogException(ex); }
                         }
                         else
                         {
                             RilsRawEventHandler[] snapshot = topic.RawManagedHandlers.ToArray();
+                            receiverCount += snapshot.Length;
                             for (int i = 0; i < snapshot.Length; i++)
                             {
                                 try { snapshot[i](in view); }
@@ -962,12 +971,14 @@ namespace Rils.Unity
                         {
                             foreach (ITypedManagedGroup group in topic.TypedManagedGroups.Values)
                             {
+                                receiverCount++;
                                 group.Dispatch(instance, payloadHandle, _runtime.Handles);
                             }
                         }
                         else
                         {
                             var groups = new List<ITypedManagedGroup>(topic.TypedManagedGroups.Values);
+                            receiverCount += groups.Count;
                             for (int i = 0; i < groups.Count; i++)
                             {
                                 groups[i].Dispatch(instance, payloadHandle, _runtime.Handles);
@@ -975,7 +986,24 @@ namespace Rils.Unity
                         }
                     }
                 }
-                finally { _dispatchDepth--; }
+                finally
+                {
+                    if (trace)
+                    {
+                        double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - traceStart)
+                            * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                        RilsDiagnosticsHub.RecordEventTrace(
+                            RilsEventTraceMode.BroadcastTyped,
+                            _isFlushing,
+                            topic.TypeName,
+                            string.Empty,
+                            senderName,
+                            FormatTypedPayloadSummary(instance, topic.TypeName, payloadHandle),
+                            receiverCount,
+                            elapsedMs);
+                    }
+                    _dispatchDepth--;
+                }
             }
             finally
             {
@@ -993,6 +1021,11 @@ namespace Rils.Unity
             {
                 if (target == null || instance.IsDisposed) return;
                 if (!TryEnterDispatch(eventTypeName)) return;
+                bool trace = RilsDiagnosticsHub.ShouldRecordEvents;
+                long traceStart = trace ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+                string senderName = trace ? FormatSenderName() : string.Empty;
+                string targetName = trace ? target.name : string.Empty;
+                int receiverCount = 0;
                 try
                 {
                     int goId = target.GetInstanceID();
@@ -1005,7 +1038,10 @@ namespace Rils.Unity
                             RilsBehaviour b = indexed[0];
                             if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
                             {
-                                InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                                if (InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle))
+                                {
+                                    receiverCount++;
+                                }
                             }
                             return;
                         }
@@ -1020,7 +1056,10 @@ namespace Rils.Unity
                                 RilsBehaviour b = snapshot[i];
                                 if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
                                 {
-                                    InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                                    if (InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle))
+                                    {
+                                        receiverCount++;
+                                    }
                                 }
                             }
                         }
@@ -1038,12 +1077,32 @@ namespace Rils.Unity
                             RilsBehaviour b = scratch[i];
                             if (b == null || b.IsReleased || !b.isActiveAndEnabled) continue;
                             if (!b.EnsureStateCreated()) continue;
-                            InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle);
+                            if (InvokeBehaviourTypedEvent(b, eventTypeName, payloadHandle))
+                            {
+                                receiverCount++;
+                            }
                         }
                     }
                     finally { scratch.Clear(); }
                 }
-                finally { _dispatchDepth--; }
+                finally
+                {
+                    if (trace)
+                    {
+                        double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - traceStart)
+                            * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                        RilsDiagnosticsHub.RecordEventTrace(
+                            RilsEventTraceMode.SendTyped,
+                            _isFlushing,
+                            eventTypeName,
+                            targetName,
+                            senderName,
+                            FormatTypedPayloadSummary(instance, eventTypeName, payloadHandle),
+                            receiverCount,
+                            elapsedMs);
+                    }
+                    _dispatchDepth--;
+                }
             }
             finally
             {
@@ -1052,16 +1111,16 @@ namespace Rils.Unity
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void InvokeBehaviourTypedEvent(RilsBehaviour b, string eventTypeName, ulong payloadHandle)
+        private bool InvokeBehaviourTypedEvent(RilsBehaviour b, string eventTypeName, ulong payloadHandle)
         {
             RilsUnityRuntime.LoadedProgram? program = b.Program;
             RilsScriptValue? state = b.State;
             RilsEntryAsset? entry = b.Entry;
-            if (program == null || state == null || entry == null) return;
+            if (program == null || state == null || entry == null) return false;
 
             string runtimeTypeName = entry.IsProjectBacked ? entry.CanonicalTypeName : entry.EntryId;
             RilsTraitMethodHandle method = program.GetOrResolveTypedEventMethod(runtimeTypeName, eventTypeName);
-            if (!method.IsValid) return;
+            if (!method.IsValid) return false;
 
             program.InvokeTypedEvent(
                 _runtime.Output,
@@ -1072,6 +1131,7 @@ namespace Rils.Unity
                 b.SelfValue,
                 payloadHandle,
                 eventTypeName);
+            return true;
         }
 
         private TypedTopicEntry GetOrCreateTypedTopic(string eventTypeName)
@@ -1780,43 +1840,50 @@ namespace Rils.Unity
             }
 
             _isFlushing = true;
+            long flushStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                int wave = 0;
-                while (_deferredWrite.Count > 0)
+                using (RilsDiagnosticsHub.EventFlushMarker.Auto())
                 {
-                    if (++wave > MaxFlushWaves)
+                    int wave = 0;
+                    while (_deferredWrite.Count > 0)
                     {
-                        Debug.LogError(
-                            $"RilsEventBus exceeded maximum deferred flush waves ({MaxFlushWaves}); " +
-                            $"dropping {_deferredWrite.Count} queued event(s) to prevent infinite event loops.");
-                        ReleaseQueuedTypedPayloads(_deferredWrite);
-                        _deferredWrite.Clear();
-                        _arenaWriteLen = 0;
-                        break;
-                    }
-
-                    // Swap front/back double buffers so cascading events emitted during this wave queue cleanly.
-                    (_deferredWrite, _deferredRead) = (_deferredRead, _deferredWrite);
-                    (_arenaWrite, _arenaRead) = (_arenaRead, _arenaWrite);
-                    _arenaWriteLen = 0;
-                    _deferredWrite.Clear();
-
-                    int count = _deferredRead.Count;
-                    fixed (byte* arenaPtr = _arenaRead)
-                    {
-                        for (int i = 0; i < count; i++)
+                        if (++wave > MaxFlushWaves)
                         {
-                            QueuedEvent ev = _deferredRead[i];
-                            DispatchQueuedEvent(ev, arenaPtr);
+                            Debug.LogError(
+                                $"RilsEventBus exceeded maximum deferred flush waves ({MaxFlushWaves}); " +
+                                $"dropping {_deferredWrite.Count} queued event(s) to prevent infinite event loops.");
+                            ReleaseQueuedTypedPayloads(_deferredWrite);
+                            _deferredWrite.Clear();
+                            _arenaWriteLen = 0;
+                            break;
                         }
-                    }
 
-                    _deferredRead.Clear();
+                        // Swap front/back double buffers so cascading events emitted during this wave queue cleanly.
+                        (_deferredWrite, _deferredRead) = (_deferredRead, _deferredWrite);
+                        (_arenaWrite, _arenaRead) = (_arenaRead, _arenaWrite);
+                        _arenaWriteLen = 0;
+                        _deferredWrite.Clear();
+
+                        int count = _deferredRead.Count;
+                        fixed (byte* arenaPtr = _arenaRead)
+                        {
+                            for (int i = 0; i < count; i++)
+                            {
+                                QueuedEvent ev = _deferredRead[i];
+                                DispatchQueuedEvent(ev, arenaPtr);
+                            }
+                        }
+
+                        _deferredRead.Clear();
+                    }
                 }
             }
             finally
             {
+                double flushMs = (System.Diagnostics.Stopwatch.GetTimestamp() - flushStart)
+                    * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                RilsDiagnosticsHub.RecordEventFlush(flushMs);
                 _isFlushing = false;
             }
         }
@@ -2100,60 +2167,31 @@ namespace Rils.Unity
 
         private void DispatchToTopicRils(TopicEntry topic, RilsValue nameVal, EventKind kind, RilsValue payload)
         {
+            bool trace = RilsDiagnosticsHub.ShouldRecordEvents;
+            long traceStart = trace ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+            string senderName = trace ? FormatSenderName() : string.Empty;
+            int receiverCount = 0;
+
             List<RilsBehaviour> list = topic.RilsSubscribers;
             int count = list.Count;
-            if (count == 0) return;
-
-            List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
-            snapshot.Clear();
-            for (int i = 0; i < count; i++)
+            if (count > 0)
             {
-                snapshot.Add(list[i]);
-            }
-
-            try
-            {
-                for (int i = 0; i < snapshot.Count; i++)
-                {
-                    RilsBehaviour b = snapshot[i];
-                    if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState) continue;
-                    InvokeBehaviourEvent(b, nameVal, kind, payload);
-                }
-            }
-            finally
-            {
-                snapshot.Clear();
-            }
-        }
-
-        private void DispatchToGameObject(GameObject target, RilsValue nameVal, EventKind kind, RilsValue payload)
-        {
-            int goId = target.GetInstanceID();
-            if (_runtime.TryGetBehavioursOnGameObject(goId, out List<RilsBehaviour>? indexed)
-                && indexed != null
-                && indexed.Count > 0)
-            {
-                if (indexed.Count == 1)
-                {
-                    RilsBehaviour b = indexed[0];
-                    if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
-                    {
-                        InvokeBehaviourEvent(b, nameVal, kind, payload);
-                    }
-                    return;
-                }
-
                 List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
                 snapshot.Clear();
-                for (int i = 0; i < indexed.Count; i++) snapshot.Add(indexed[i]);
+                for (int i = 0; i < count; i++)
+                {
+                    snapshot.Add(list[i]);
+                }
+
                 try
                 {
                     for (int i = 0; i < snapshot.Count; i++)
                     {
                         RilsBehaviour b = snapshot[i];
-                        if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                        if (b == null || b.IsReleased || !b.isActiveAndEnabled || !b.HasLiveState) continue;
+                        if (InvokeBehaviourEvent(b, nameVal, kind, payload))
                         {
-                            InvokeBehaviourEvent(b, nameVal, kind, payload);
+                            receiverCount++;
                         }
                     }
                 }
@@ -2161,37 +2199,125 @@ namespace Rils.Unity
                 {
                     snapshot.Clear();
                 }
-                return;
             }
 
-            // Fallback for unawakened GameObjects not yet in `_behavioursByGameObjectId`:
-            // zero-GC `GetComponents(List<T>)` overload lazily creates state (which populates the index).
-            List<RilsBehaviour> scratch = _goScratchPool[_dispatchDepth - 1];
-            scratch.Clear();
-            target.GetComponents(scratch);
+            if (trace)
+            {
+                int managedCount = CountManagedSubscribers(topic, kind);
+                double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - traceStart)
+                    * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                RilsDiagnosticsHub.RecordEventTrace(
+                    RilsEventTraceMode.Broadcast,
+                    _isFlushing,
+                    topic.Name,
+                    string.Empty,
+                    senderName,
+                    FormatLegacyPayloadSummary(kind, payload),
+                    receiverCount + managedCount,
+                    elapsedMs);
+            }
+        }
+
+        private void DispatchToGameObject(GameObject target, RilsValue nameVal, EventKind kind, RilsValue payload)
+        {
+            bool trace = RilsDiagnosticsHub.ShouldRecordEvents;
+            long traceStart = trace ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+            string senderName = trace ? FormatSenderName() : string.Empty;
+            string targetName = trace ? target.name : string.Empty;
+            int receiverCount = 0;
             try
             {
-                for (int i = 0; i < scratch.Count; i++)
+                int goId = target.GetInstanceID();
+                if (_runtime.TryGetBehavioursOnGameObject(goId, out List<RilsBehaviour>? indexed)
+                    && indexed != null
+                    && indexed.Count > 0)
                 {
-                    RilsBehaviour b = scratch[i];
-                    if (b == null || b.IsReleased || !b.isActiveAndEnabled) continue;
-                    if (!b.EnsureStateCreated()) continue;
-                    InvokeBehaviourEvent(b, nameVal, kind, payload);
+                    if (indexed.Count == 1)
+                    {
+                        RilsBehaviour b = indexed[0];
+                        if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                        {
+                            if (InvokeBehaviourEvent(b, nameVal, kind, payload))
+                            {
+                                receiverCount++;
+                            }
+                        }
+                        return;
+                    }
+
+                    List<RilsBehaviour> snapshot = _rilsSnapshotPool[_dispatchDepth - 1];
+                    snapshot.Clear();
+                    for (int i = 0; i < indexed.Count; i++) snapshot.Add(indexed[i]);
+                    try
+                    {
+                        for (int i = 0; i < snapshot.Count; i++)
+                        {
+                            RilsBehaviour b = snapshot[i];
+                            if (b != null && !b.IsReleased && b.isActiveAndEnabled && b.EnsureStateCreated())
+                            {
+                                if (InvokeBehaviourEvent(b, nameVal, kind, payload))
+                                {
+                                    receiverCount++;
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        snapshot.Clear();
+                    }
+                    return;
+                }
+
+                // Fallback for unawakened GameObjects not yet in `_behavioursByGameObjectId`:
+                // zero-GC `GetComponents(List<T>)` overload lazily creates state (which populates the index).
+                List<RilsBehaviour> scratch = _goScratchPool[_dispatchDepth - 1];
+                scratch.Clear();
+                target.GetComponents(scratch);
+                try
+                {
+                    for (int i = 0; i < scratch.Count; i++)
+                    {
+                        RilsBehaviour b = scratch[i];
+                        if (b == null || b.IsReleased || !b.isActiveAndEnabled) continue;
+                        if (!b.EnsureStateCreated()) continue;
+                        if (InvokeBehaviourEvent(b, nameVal, kind, payload))
+                        {
+                            receiverCount++;
+                        }
+                    }
+                }
+                finally
+                {
+                    scratch.Clear();
                 }
             }
             finally
             {
-                scratch.Clear();
+                if (trace)
+                {
+                    double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - traceStart)
+                        * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                    RilsDiagnosticsHub.RecordEventTrace(
+                        RilsEventTraceMode.Send,
+                        _isFlushing,
+                        ReadEventNameForTrace(nameVal),
+                        targetName,
+                        senderName,
+                        FormatLegacyPayloadSummary(kind, payload),
+                        receiverCount,
+                        elapsedMs);
+                }
             }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void InvokeBehaviourEvent(RilsBehaviour b, RilsValue nameVal, EventKind kind, RilsValue payload)
+        private bool InvokeBehaviourEvent(RilsBehaviour b, RilsValue nameVal, EventKind kind, RilsValue payload)
         {
             RilsUnityRuntime.BehaviourMethodTable? methods = b.Methods;
             RilsUnityRuntime.LoadedProgram? program = b.Program;
             RilsScriptValue? state = b.State;
-            if (methods == null || !methods.HasAnyEventHook || program == null || state == null) return;
+            if (methods == null || !methods.HasAnyEventHook || program == null || state == null) return false;
 
             switch (kind)
             {
@@ -2199,44 +2325,264 @@ namespace Rils.Unity
                     if (methods.OnEvent.IsValid)
                     {
                         program.InvokeEvent2(_runtime.Output, _runtime, b, state, methods.OnEvent, b.SelfValue, nameVal, "on_event");
+                        return true;
                     }
                     break;
                 case EventKind.I32:
                     if (methods.OnEventI32.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventI32, b.SelfValue, nameVal, payload, "on_event_i32");
+                        return true;
                     }
                     break;
                 case EventKind.F32:
                     if (methods.OnEventF32.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventF32, b.SelfValue, nameVal, payload, "on_event_f32");
+                        return true;
                     }
                     break;
                 case EventKind.Bool:
                     if (methods.OnEventBool.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventBool, b.SelfValue, nameVal, payload, "on_event_bool");
+                        return true;
                     }
                     break;
                 case EventKind.Str:
                     if (methods.OnEventStr.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventStr, b.SelfValue, nameVal, payload, "on_event_str");
+                        return true;
                     }
                     break;
                 case EventKind.Vec3:
                     if (methods.OnEventVec3.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventVec3, b.SelfValue, nameVal, payload, "on_event_vec3");
+                        return true;
                     }
                     break;
                 case EventKind.Object:
                     if (methods.OnEventObject.IsValid)
                     {
                         program.InvokeEvent3(_runtime.Output, _runtime, b, state, methods.OnEventObject, b.SelfValue, nameVal, payload, "on_event_object");
+                        return true;
                     }
                     break;
+            }
+            return false;
+        }
+
+        internal void CaptureSubscriptions(List<RilsEventSubscriptionInfo> output)
+        {
+            foreach (KeyValuePair<string, TypedTopicEntry> pair in _typedTopicsByName)
+            {
+                TypedTopicEntry topic = pair.Value;
+                if (topic.IsEmpty) continue;
+                int managedCount = (topic.RawManagedHandlers?.Count ?? 0) + (topic.TypedManagedGroups?.Count ?? 0);
+                var labels = new List<string>(topic.RilsSubscribers.Count + managedCount);
+                for (int i = 0; i < topic.RilsSubscribers.Count; i++)
+                {
+                    RilsBehaviour b = topic.RilsSubscribers[i];
+                    if (b == null) continue;
+                    string entry = b.Entry != null ? b.Entry.EntryId : "?";
+                    labels.Add($"{b.name} ({entry})");
+                }
+                if (topic.RawManagedHandlers != null && topic.RawManagedHandlers.Count > 0)
+                {
+                    labels.Add($"C# Raw x{topic.RawManagedHandlers.Count}");
+                }
+                if (topic.TypedManagedGroups != null && topic.TypedManagedGroups.Count > 0)
+                {
+                    labels.Add($"C# Typed x{topic.TypedManagedGroups.Count}");
+                }
+                output.Add(new RilsEventSubscriptionInfo(
+                    topic.TypeName,
+                    isTyped: true,
+                    topic.RilsSubscribers.Count,
+                    managedCount,
+                    labels.ToArray()));
+            }
+
+            foreach (KeyValuePair<string, TopicEntry> pair in _topicsByName)
+            {
+                TopicEntry topic = pair.Value;
+                if (topic.IsEmpty) continue;
+                int managedCount =
+                    (topic.ManagedUnit?.Count ?? 0)
+                    + (topic.ManagedI32?.Count ?? 0)
+                    + (topic.ManagedF32?.Count ?? 0)
+                    + (topic.ManagedBool?.Count ?? 0)
+                    + (topic.ManagedStr?.Count ?? 0)
+                    + (topic.ManagedVec3?.Count ?? 0)
+                    + (topic.ManagedObject?.Count ?? 0);
+                var labels = new List<string>(topic.RilsSubscribers.Count + (managedCount > 0 ? 1 : 0));
+                for (int i = 0; i < topic.RilsSubscribers.Count; i++)
+                {
+                    RilsBehaviour b = topic.RilsSubscribers[i];
+                    if (b == null) continue;
+                    string entry = b.Entry != null ? b.Entry.EntryId : "?";
+                    labels.Add($"{b.name} ({entry})");
+                }
+                if (managedCount > 0)
+                {
+                    labels.Add($"C# Listener x{managedCount}");
+                }
+                output.Add(new RilsEventSubscriptionInfo(
+                    topic.Name,
+                    isTyped: false,
+                    topic.RilsSubscribers.Count,
+                    managedCount,
+                    labels.ToArray()));
+            }
+
+            output.Sort((a, b) =>
+            {
+                if (a.IsTyped != b.IsTyped) return a.IsTyped ? -1 : 1;
+                return string.Compare(a.EventName, b.EventName, StringComparison.Ordinal);
+            });
+        }
+
+        private string FormatSenderName()
+        {
+            RilsBehaviour? active = _runtime.ActiveBehaviour;
+            if (active == null) return "C#";
+            string entry = active.Entry != null ? active.Entry.EntryId : string.Empty;
+            return string.IsNullOrEmpty(entry) ? active.name : $"{active.name} ({entry})";
+        }
+
+        private static int CountManagedSubscribers(TopicEntry topic, EventKind kind) => kind switch
+        {
+            EventKind.Unit => topic.ManagedUnit?.Count ?? 0,
+            EventKind.I32 => topic.ManagedI32?.Count ?? 0,
+            EventKind.F32 => topic.ManagedF32?.Count ?? 0,
+            EventKind.Bool => topic.ManagedBool?.Count ?? 0,
+            EventKind.Str => topic.ManagedStr?.Count ?? 0,
+            EventKind.Vec3 => topic.ManagedVec3?.Count ?? 0,
+            EventKind.Object => topic.ManagedObject?.Count ?? 0,
+            _ => 0,
+        };
+
+        private static string ReadEventNameForTrace(RilsValue nameVal)
+        {
+            string name = nameVal.ReadStrRefDiagnostic(128);
+            return string.IsNullOrEmpty(name) ? "<event>" : name;
+        }
+
+        private string FormatLegacyPayloadSummary(EventKind kind, RilsValue payload)
+        {
+            switch (kind)
+            {
+                case EventKind.Unit: return "()";
+                case EventKind.I32: return payload.AsI32().ToString();
+                case EventKind.F32: return payload.AsF32().ToString("G5");
+                case EventKind.Bool: return payload.AsBool() ? "true" : "false";
+                case EventKind.Str:
+                    return $"\"{payload.ReadStrRefDiagnostic(64)}\"";
+                case EventKind.Vec3:
+                    RilsInlineValue iv = payload.AsInlineValue();
+                    return $"({iv.GetF32(0):F2}, {iv.GetF32(1):F2}, {iv.GetF32(2):F2})";
+                case EventKind.Object:
+                    if (_runtime.Handles.TryResolve(payload.AsHostHandle(_runtime.Handles.SessionId), out GameObject? go) && go != null)
+                    {
+                        return $"GameObject({go.name})";
+                    }
+                    return "GameObject(<destroyed>)";
+                default:
+                    return string.Empty;
+            }
+        }
+
+        private string FormatTypedPayloadSummary(RilsInstance instance, string eventTypeName, ulong payloadHandle)
+        {
+            try
+            {
+                RilsEventTypeSchema schema = GetOrParseTypeSchema(instance, eventTypeName);
+                if (schema.RootStruct != null && schema.RootStruct.Fields != null)
+                {
+                    int fieldCount = schema.RootStruct.Fields.Length;
+                    int previewCount = Math.Min(fieldCount, 4);
+                    var sb = new StringBuilder(64);
+                    sb.Append("{ ");
+                    for (int i = 0; i < previewCount; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        RilsEventTypeSchema.FieldInfo f = schema.RootStruct.Fields[i];
+                        sb.Append(f.Name).Append(": ");
+                        RilsValue val = instance.GetPathByHandle(
+                            payloadHandle,
+                            stackalloc RilsPathSegment[] { RilsPathSegment.Field((uint)i) },
+                            out RilsFieldPathValueKind vkind,
+                            out uint variantTag,
+                            out int vecLen);
+                        sb.Append(FormatPathPreviewValue(f, vkind, variantTag, vecLen, val));
+                    }
+                    if (fieldCount > previewCount) sb.Append(", ...");
+                    sb.Append(" }");
+                    return sb.ToString();
+                }
+                if (schema.RootEnum != null && schema.RootEnum.Variants != null)
+                {
+                    instance.GetPathByHandle(
+                        payloadHandle,
+                        ReadOnlySpan<RilsPathSegment>.Empty,
+                        out RilsFieldPathValueKind vkind,
+                        out uint variantTag,
+                        out _);
+                    if ((vkind == RilsFieldPathValueKind.EnumVariant || vkind == RilsFieldPathValueKind.OptionSomeEnum)
+                        && variantTag < (uint)schema.RootEnum.Variants.Length)
+                    {
+                        return schema.RootEnum.Variants[variantTag].Name;
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort diagnostics preview; never fail dispatch.
+            }
+            return eventTypeName;
+        }
+
+        private string FormatPathPreviewValue(
+            RilsEventTypeSchema.FieldInfo field,
+            RilsFieldPathValueKind vkind,
+            uint variantTag,
+            int vecLen,
+            RilsValue val)
+        {
+            if (vkind == RilsFieldPathValueKind.OptionNone) return "None";
+            if (vkind == RilsFieldPathValueKind.VecLen) return $"[{vecLen}]";
+            if (vkind == RilsFieldPathValueKind.EnumVariant || vkind == RilsFieldPathValueKind.OptionSomeEnum)
+            {
+                return $"#{variantTag}";
+            }
+            switch (val.Tag)
+            {
+                case RilsValueTag.Bool: return val.AsBool() ? "true" : "false";
+                case RilsValueTag.I8: return val.AsI8().ToString();
+                case RilsValueTag.I16: return val.AsI16().ToString();
+                case RilsValueTag.I32: return val.AsI32().ToString();
+                case RilsValueTag.I64: return val.AsI64().ToString();
+                case RilsValueTag.U8: return val.AsU8().ToString();
+                case RilsValueTag.U16: return val.AsU16().ToString();
+                case RilsValueTag.U32: return val.AsU32().ToString();
+                case RilsValueTag.U64: return val.AsU64().ToString();
+                case RilsValueTag.F32: return val.AsF32().ToString("G5");
+                case RilsValueTag.F64: return val.AsF64().ToString("G5");
+                case RilsValueTag.String:
+                    string s = val.AsString();
+                    return s.Length > 24 ? $"\"{s.Substring(0, 24)}...\"" : $"\"{s}\"";
+                case RilsValueTag.HostHandle:
+                    if (_runtime.Handles.TryResolve(val.AsHostHandle(_runtime.Handles.SessionId), out UnityEngine.Object? obj) && obj != null)
+                    {
+                        return obj.name;
+                    }
+                    return "<destroyed>";
+                case RilsValueTag.InlineValue:
+                    return field.RilsType;
+                default:
+                    return "...";
             }
         }
 

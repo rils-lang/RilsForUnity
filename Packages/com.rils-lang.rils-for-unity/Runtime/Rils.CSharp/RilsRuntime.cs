@@ -100,7 +100,37 @@ namespace Rils.CSharp
             string sourceName = ReadUtf8(NativeMethods.LastErrorSourceName());
             ulong spanStart = NativeMethods.LastErrorSpanStart();
             ulong spanEnd = NativeMethods.LastErrorSpanEnd();
-            return new RilsException(status, message, sourceName, spanStart, spanEnd);
+            RilsStackFrame[]? frames = null;
+            try
+            {
+                string traceWire = ReadUtf8(NativeMethods.LastErrorStackTrace());
+                if (!string.IsNullOrEmpty(traceWire))
+                {
+                    frames = ParseStackTraceWire(traceWire);
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // Allow graceful fallback if an older native DLL without stack trace export is loaded.
+            }
+            return new RilsException(status, message, sourceName, spanStart, spanEnd, frames);
+        }
+
+        private static RilsStackFrame[] ParseStackTraceWire(string wire)
+        {
+            string[] lines = wire.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0) return Array.Empty<RilsStackFrame>();
+            var list = new List<RilsStackFrame>(lines.Length);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].TrimEnd('\r');
+                string[] parts = line.Split('\t');
+                if (parts.Length < 4) continue;
+                ulong.TryParse(parts[2], out ulong start);
+                ulong.TryParse(parts[3], out ulong end);
+                list.Add(new RilsStackFrame(parts[0], parts[1], start, end));
+            }
+            return list.Count == 0 ? Array.Empty<RilsStackFrame>() : list.ToArray();
         }
 
         internal static string ReadUtf8(NativeSlice slice)

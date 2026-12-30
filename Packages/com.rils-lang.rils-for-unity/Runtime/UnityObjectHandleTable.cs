@@ -257,6 +257,40 @@ namespace RilsForUnity
             }
         }
 
+        /// Collects an on-demand breakdown of live and destroyed Unity object slots grouped by CLR type name.
+        public void CaptureDiagnostics(
+            out int totalSlots,
+            out int aliveCount,
+            out int destroyedCount,
+            Dictionary<string, (int Alive, int Destroyed)> byType)
+        {
+            totalSlots = 0;
+            aliveCount = 0;
+            destroyedCount = 0;
+            if (_disposed || _count == 0) return;
+            Slot[] slots = _slots;
+            for (int idx = 0; idx < slots.Length; idx++)
+            {
+                if (slots[idx].ObjectId == 0) continue;
+                totalSlots++;
+                UnityEngine.Object? target = slots[idx].Target;
+                bool alive = !ReferenceEquals(target, null) && (bool)target;
+                if (alive) aliveCount++;
+                else destroyedCount++;
+                string typeName = ReferenceEquals(target, null)
+                    ? "<null>"
+                    : target.GetType().Name;
+                if (byType.TryGetValue(typeName, out (int Alive, int Destroyed) cur))
+                {
+                    byType[typeName] = alive ? (cur.Alive + 1, cur.Destroyed) : (cur.Alive, cur.Destroyed + 1);
+                }
+                else
+                {
+                    byType[typeName] = alive ? (1, 0) : (0, 1);
+                }
+            }
+        }
+
         public void Dispose()
         {
             if (_disposed) return;

@@ -43,10 +43,13 @@ namespace Rils.Unity
 
         internal static RuntimeErrorFormatter? EditorFormatRuntimeError;
 
+        internal static Func<Exception, RilsResolvedStackFrame[]>? EditorResolveStackFrames;
+
         private string? _lastErrorMessage;
         private string? _lastErrorHook;
         private string? _lastErrorSourcePath;
         private int _lastErrorLine;
+        private RilsResolvedStackFrame[]? _lastErrorFrames;
 
         public RilsEntryAsset? Entry => _entry;
 
@@ -58,12 +61,26 @@ namespace Rils.Unity
 
         public int LastErrorLine => _lastErrorLine;
 
+        public IReadOnlyList<RilsResolvedStackFrame> LastErrorFrames =>
+            _lastErrorFrames ?? Array.Empty<RilsResolvedStackFrame>();
+
         public void ClearLastError()
         {
             _lastErrorMessage = null;
             _lastErrorHook = null;
             _lastErrorSourcePath = null;
             _lastErrorLine = 0;
+            _lastErrorFrames = null;
+        }
+
+        /// Queries the full runtime field schema JSON (including private & non-serialized fields)
+        /// from the active VM instance for Play Mode debug inspection.
+        public bool TryGetRuntimeTypeFieldsJson(out string json)
+        {
+            json = string.Empty;
+            if (!HasLiveState || _program == null || _entry == null) return false;
+            string runtimeTypeName = _entry.IsProjectBacked ? _entry.CanonicalTypeName : _entry.EntryId;
+            return _program.Instance.TryGetTypeFieldsJson(runtimeTypeName, out json);
         }
 
         public void ClearAllSerializedFieldOverrides()
@@ -470,11 +487,21 @@ namespace Rils.Unity
             _lastErrorMessage = exception.Message;
             _lastErrorSourcePath = null;
             _lastErrorLine = 0;
+            _lastErrorFrames = EditorResolveStackFrames != null
+                ? EditorResolveStackFrames(exception)
+                : Array.Empty<RilsResolvedStackFrame>();
 
             RuntimeErrorFormatter? formatter = EditorFormatRuntimeError;
             string? formatted = formatter != null
                 ? formatter(name, functionName, exception, out _lastErrorSourcePath, out _lastErrorLine)
                 : null;
+            RilsDiagnosticsHub.RecordRuntimeError(
+                this,
+                functionName,
+                exception.Message,
+                _lastErrorSourcePath,
+                _lastErrorLine,
+                _lastErrorFrames);
             if (!string.IsNullOrEmpty(formatted))
             {
                 Debug.LogError(formatted, this);

@@ -311,7 +311,7 @@ namespace Rils.Unity
             Typed = 7,
         }
 
-        private interface ITypedManagedGroup
+        internal interface ITypedManagedGroup
         {
             bool IsEmpty { get; }
             void Dispatch(RilsInstance instance, ulong payloadHandle, UnityObjectHandleTable handles);
@@ -359,7 +359,7 @@ namespace Rils.Unity
             }
         }
 
-        private sealed class TypedTopicEntry
+        internal sealed class TypedTopicEntry
         {
             internal readonly string TypeName;
             internal readonly byte[] Utf8Bytes;
@@ -381,7 +381,7 @@ namespace Rils.Unity
                 && (TypedManagedGroups == null || TypedManagedGroups.Count == 0);
         }
 
-        private sealed class TopicEntry
+        internal sealed class TopicEntry
         {
             internal readonly string Name;
             internal readonly byte[] Utf8Bytes;
@@ -2128,6 +2128,177 @@ namespace Rils.Unity
                 }
             }
             finally { _dispatchDepth--; }
+        }
+
+        internal sealed class HotReloadSnapshot
+        {
+            internal sealed class NamedTopicSnapshot
+            {
+                internal readonly string Name;
+                internal readonly List<RilsBehaviour> RilsSubscribers;
+                internal readonly List<Action>? ManagedUnit;
+                internal readonly List<Action<int>>? ManagedI32;
+                internal readonly List<Action<float>>? ManagedF32;
+                internal readonly List<Action<bool>>? ManagedBool;
+                internal readonly List<Action<string>>? ManagedStr;
+                internal readonly List<Action<Vector3>>? ManagedVec3;
+                internal readonly List<Action<GameObject>>? ManagedObject;
+
+                internal NamedTopicSnapshot(TopicEntry entry)
+                {
+                    Name = entry.Name;
+                    RilsSubscribers = new List<RilsBehaviour>(entry.RilsSubscribers);
+                    ManagedUnit = entry.ManagedUnit != null ? new List<Action>(entry.ManagedUnit) : null;
+                    ManagedI32 = entry.ManagedI32 != null ? new List<Action<int>>(entry.ManagedI32) : null;
+                    ManagedF32 = entry.ManagedF32 != null ? new List<Action<float>>(entry.ManagedF32) : null;
+                    ManagedBool = entry.ManagedBool != null ? new List<Action<bool>>(entry.ManagedBool) : null;
+                    ManagedStr = entry.ManagedStr != null ? new List<Action<string>>(entry.ManagedStr) : null;
+                    ManagedVec3 = entry.ManagedVec3 != null ? new List<Action<Vector3>>(entry.ManagedVec3) : null;
+                    ManagedObject = entry.ManagedObject != null ? new List<Action<GameObject>>(entry.ManagedObject) : null;
+                }
+
+                internal bool HasManagedHandlers =>
+                    (ManagedUnit != null && ManagedUnit.Count > 0)
+                    || (ManagedI32 != null && ManagedI32.Count > 0)
+                    || (ManagedF32 != null && ManagedF32.Count > 0)
+                    || (ManagedBool != null && ManagedBool.Count > 0)
+                    || (ManagedStr != null && ManagedStr.Count > 0)
+                    || (ManagedVec3 != null && ManagedVec3.Count > 0)
+                    || (ManagedObject != null && ManagedObject.Count > 0);
+            }
+
+            internal sealed class TypedTopicSnapshot
+            {
+                internal readonly string TypeName;
+                internal readonly List<RilsBehaviour> RilsSubscribers;
+                internal readonly List<RilsRawEventHandler>? RawManagedHandlers;
+                internal readonly Dictionary<Type, ITypedManagedGroup>? TypedManagedGroups;
+
+                internal TypedTopicSnapshot(TypedTopicEntry entry)
+                {
+                    TypeName = entry.TypeName;
+                    RilsSubscribers = new List<RilsBehaviour>(entry.RilsSubscribers);
+                    RawManagedHandlers = entry.RawManagedHandlers != null
+                        ? new List<RilsRawEventHandler>(entry.RawManagedHandlers)
+                        : null;
+                    TypedManagedGroups = entry.TypedManagedGroups != null
+                        ? new Dictionary<Type, ITypedManagedGroup>(entry.TypedManagedGroups)
+                        : null;
+                }
+
+                internal bool HasManagedHandlers =>
+                    (RawManagedHandlers != null && RawManagedHandlers.Count > 0)
+                    || (TypedManagedGroups != null && TypedManagedGroups.Count > 0);
+            }
+
+            internal readonly List<NamedTopicSnapshot> NamedTopics = new List<NamedTopicSnapshot>();
+            internal readonly List<TypedTopicSnapshot> TypedTopics = new List<TypedTopicSnapshot>();
+
+            internal bool HasAnyManagedSubscriptions
+            {
+                get
+                {
+                    for (int i = 0; i < NamedTopics.Count; i++)
+                        if (NamedTopics[i].HasManagedHandlers) return true;
+                    for (int i = 0; i < TypedTopics.Count; i++)
+                        if (TypedTopics[i].HasManagedHandlers) return true;
+                    return false;
+                }
+            }
+        }
+
+        internal HotReloadSnapshot CaptureHotReloadSnapshot()
+        {
+            var snapshot = new HotReloadSnapshot();
+            foreach (TopicEntry entry in _topicsByName.Values)
+            {
+                if (!entry.IsEmpty)
+                {
+                    snapshot.NamedTopics.Add(new HotReloadSnapshot.NamedTopicSnapshot(entry));
+                }
+            }
+            foreach (TypedTopicEntry entry in _typedTopicsByName.Values)
+            {
+                if (!entry.IsEmpty)
+                {
+                    snapshot.TypedTopics.Add(new HotReloadSnapshot.TypedTopicSnapshot(entry));
+                }
+            }
+            return snapshot;
+        }
+
+        internal void RestoreHotReloadSnapshot(HotReloadSnapshot? snapshot)
+        {
+            if (snapshot == null) return;
+
+            for (int i = 0; i < snapshot.NamedTopics.Count; i++)
+            {
+                HotReloadSnapshot.NamedTopicSnapshot saved = snapshot.NamedTopics[i];
+                if (saved.HasManagedHandlers)
+                {
+                    TopicEntry topic = GetOrCreateTopic(saved.Name);
+                    if (saved.ManagedUnit != null && saved.ManagedUnit.Count > 0)
+                        (topic.ManagedUnit ??= new List<Action>()).AddRange(saved.ManagedUnit);
+                    if (saved.ManagedI32 != null && saved.ManagedI32.Count > 0)
+                        (topic.ManagedI32 ??= new List<Action<int>>()).AddRange(saved.ManagedI32);
+                    if (saved.ManagedF32 != null && saved.ManagedF32.Count > 0)
+                        (topic.ManagedF32 ??= new List<Action<float>>()).AddRange(saved.ManagedF32);
+                    if (saved.ManagedBool != null && saved.ManagedBool.Count > 0)
+                        (topic.ManagedBool ??= new List<Action<bool>>()).AddRange(saved.ManagedBool);
+                    if (saved.ManagedStr != null && saved.ManagedStr.Count > 0)
+                        (topic.ManagedStr ??= new List<Action<string>>()).AddRange(saved.ManagedStr);
+                    if (saved.ManagedVec3 != null && saved.ManagedVec3.Count > 0)
+                        (topic.ManagedVec3 ??= new List<Action<Vector3>>()).AddRange(saved.ManagedVec3);
+                    if (saved.ManagedObject != null && saved.ManagedObject.Count > 0)
+                        (topic.ManagedObject ??= new List<Action<GameObject>>()).AddRange(saved.ManagedObject);
+                }
+
+                for (int j = 0; j < saved.RilsSubscribers.Count; j++)
+                {
+                    RilsBehaviour b = saved.RilsSubscribers[j];
+                    if (b != null
+                        && !b.IsReleased
+                        && b.HasLiveState
+                        && b.Methods != null
+                        && b.Methods.HasAnyEventHook)
+                    {
+                        SubscribeBehaviour(b, saved.Name);
+                    }
+                }
+            }
+
+            for (int i = 0; i < snapshot.TypedTopics.Count; i++)
+            {
+                HotReloadSnapshot.TypedTopicSnapshot saved = snapshot.TypedTopics[i];
+                if (saved.HasManagedHandlers)
+                {
+                    TypedTopicEntry topic = GetOrCreateTypedTopic(saved.TypeName);
+                    if (saved.RawManagedHandlers != null && saved.RawManagedHandlers.Count > 0)
+                        (topic.RawManagedHandlers ??= new List<RilsRawEventHandler>()).AddRange(saved.RawManagedHandlers);
+                    if (saved.TypedManagedGroups != null && saved.TypedManagedGroups.Count > 0)
+                    {
+                        topic.TypedManagedGroups ??= new Dictionary<Type, ITypedManagedGroup>();
+                        foreach (KeyValuePair<Type, ITypedManagedGroup> kv in saved.TypedManagedGroups)
+                        {
+                            topic.TypedManagedGroups[kv.Key] = kv.Value;
+                        }
+                    }
+                }
+
+                for (int j = 0; j < saved.RilsSubscribers.Count; j++)
+                {
+                    RilsBehaviour b = saved.RilsSubscribers[j];
+                    if (b == null || b.IsReleased || !b.HasLiveState || b.Program == null || b.Entry == null)
+                    {
+                        continue;
+                    }
+                    string runtimeTypeName = b.Entry.IsProjectBacked ? b.Entry.CanonicalTypeName : b.Entry.EntryId;
+                    if (b.Program.GetOrResolveTypedEventMethod(runtimeTypeName, saved.TypeName).IsValid)
+                    {
+                        SubscribeTypedBehaviour(b, saved.TypeName);
+                    }
+                }
+            }
         }
 
         internal void Clear()

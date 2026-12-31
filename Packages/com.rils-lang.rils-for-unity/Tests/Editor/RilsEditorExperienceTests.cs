@@ -715,5 +715,177 @@ namespace RilsForUnity.Tests
                 }
             }
         }
+
+        [Test]
+        public void HotReloadPreservesEventBusSubscriptionsForBothRilsAndCSharp()
+        {
+            const string v1Source = @"
+                use unity_engine::*;
+                use rils_for_unity::events;
+
+                #[derive(Default)]
+                pub struct DamageEvent {
+                    pub amount: i32,
+                }
+
+                #[derive(Default)]
+                pub struct EventListenerAgent {
+                    pub total: i32,
+                }
+
+                impl RilsBehaviour for EventListenerAgent {
+                    fn start(&mut self, host: GameObject) {
+                        events::named::subscribe(host, ""ping"");
+                        events::subscribe::<DamageEvent>(host);
+                    }
+                }
+
+                impl RilsEventReceiver for EventListenerAgent {
+                    fn on_event_i32(&mut self, _host: GameObject, _name: &str, value: i32) {
+                        self.total += value;
+                    }
+                }
+
+                impl OnEvent<DamageEvent> for EventListenerAgent {
+                    fn on_event(&mut self, _host: GameObject, ev: &DamageEvent) {
+                        self.total += ev.amount;
+                    }
+                }
+            ";
+
+            const string v2Source = @"
+                use unity_engine::*;
+                use rils_for_unity::events;
+
+                #[derive(Default)]
+                pub struct DamageEvent {
+                    pub amount: i32,
+                }
+
+                #[derive(Default)]
+                pub struct EventListenerAgent {
+                    pub total: i32,
+                }
+
+                impl RilsBehaviour for EventListenerAgent {
+                    fn start(&mut self, host: GameObject) {
+                        events::named::subscribe(host, ""ping"");
+                        events::subscribe::<DamageEvent>(host);
+                    }
+                }
+
+                impl RilsEventReceiver for EventListenerAgent {
+                    fn on_event_i32(&mut self, _host: GameObject, _name: &str, value: i32) {
+                        self.total += value * 10;
+                    }
+                }
+
+                impl OnEvent<DamageEvent> for EventListenerAgent {
+                    fn on_event(&mut self, _host: GameObject, ev: &DamageEvent) {
+                        self.total += ev.amount * 2;
+                    }
+                }
+            ";
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_evbus_hr_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            Assert.That(
+                RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(out _, out string builtInFull),
+                Is.True);
+
+            byte[] CompileCrate(string subName, string source)
+            {
+                string crateDir = Path.Combine(tempDir, subName);
+                string srcDir = Path.Combine(crateDir, "src");
+                Directory.CreateDirectory(srcDir);
+                string manifestFull = Path.Combine(crateDir, "rils.toml");
+                string relBuiltIn = RilsProjectManifest.ComputeRelativeDirectoryPath(manifestFull, builtInFull);
+                string toml =
+                    $"[project]\nname = \"ev_hr_crate\"\nsrc = [\"src\"]\n\n" +
+                    $"[dependencies.rils_for_unity]\npath = \"{relBuiltIn}\"\nprelude = true\n";
+                File.WriteAllText(manifestFull, toml, new UTF8Encoding(false));
+                string filePath = Path.Combine(srcDir, "lib.rils");
+                File.WriteAllText(filePath, source, new UTF8Encoding(false));
+                RilsEditorCompilerSession.CompileEntry(
+                    filePath,
+                    RilsBytecodePruneSetting.None,
+                    out byte[] bytecode,
+                    out _,
+                    out _);
+                return bytecode;
+            }
+
+            byte[] v1Bytes = CompileCrate("v1", v1Source);
+            byte[] v2Bytes = CompileCrate("v2", v2Source);
+
+            const string artifactKey = "ev_hr_test.rilsbc";
+            var provider = new MemoryBytecodeProvider(artifactKey, v1Bytes);
+            IRilsArtifactProvider? prevProvider = RilsUnityRuntime.CustomArtifactProvider;
+            var script = ScriptableObject.CreateInstance<RilsScriptAsset>();
+            script.Initialize("Assets/Fake/ev_hr.rils", artifactKey, string.Empty, true);
+            var entry = ScriptableObject.CreateInstance<RilsEntryAsset>();
+            entry.Initialize(script, "EventListenerAgent", RilsLifecycleFlags.Start);
+
+            var go = new GameObject("EvHrGo");
+            int csNamedSum = 0;
+            int csTypedSum = 0;
+            Action<int> csNamedHandler = v => csNamedSum += v;
+            RilsRawEventHandler csTypedHandler = (in RilsEventView view) => csTypedSum += view.GetI32("amount");
+
+            try
+            {
+                RilsUnityRuntime.Shutdown();
+                RilsUnityRuntime.CustomArtifactProvider = provider;
+
+                RilsBehaviour behaviour = RilsDragDropAttacher.AttachEntry(go, entry);
+                Assert.That(behaviour.EnsureStateCreated(), Is.True);
+                typeof(RilsBehaviour)
+                    .GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(behaviour, null);
+
+                RilsEventBus.SubscribeI32("ping", csNamedHandler);
+                RilsEventBus.SubscribeRaw("DamageEvent", csTypedHandler);
+
+                // Emit in v1: total = 3 + 5 = 8; csNamedSum = 3; csTypedSum = 5
+                RilsEventBus.EmitI32("ping", 3);
+                RilsEventBus.EmitRaw("DamageEvent", b => b.Set("amount", 5));
+
+                RilsValue totalV1 = behaviour.State!.GetPath(new[] { RilsPathSegment.Field(0) }, out _, out _, out _);
+                Assert.That(totalV1.AsI32(), Is.EqualTo(8));
+                Assert.That(csNamedSum, Is.EqualTo(3));
+                Assert.That(csTypedSum, Is.EqualTo(5));
+
+                // Hot-reload to v2 WITHOUT re-running Start()!
+                RilsDapServer? dapBefore = RilsUnityRuntime.Current?.DapServer;
+                provider.Bytecode = v2Bytes;
+                RilsHotReloadResult hr = RilsUnityRuntime.HotReloadInPlace();
+                Assert.That(hr.FailedCount, Is.EqualTo(0), hr.ErrorMessage);
+                Assert.That(hr.ReloadedCount, Is.EqualTo(1));
+                Assert.That(RilsUnityRuntime.Current?.DapServer, Is.SameAs(dapBefore));
+
+                // Emit again in v2: total = 8 + (4 * 10) + (6 * 2) = 60; csNamedSum = 7; csTypedSum = 11
+                RilsEventBus.EmitI32("ping", 4);
+                RilsEventBus.EmitRaw("DamageEvent", b => b.Set("amount", 6));
+
+                RilsValue totalV2 = behaviour.State!.GetPath(new[] { RilsPathSegment.Field(0) }, out _, out _, out _);
+                Assert.That(totalV2.AsI32(), Is.EqualTo(60));
+                Assert.That(csNamedSum, Is.EqualTo(7));
+                Assert.That(csTypedSum, Is.EqualTo(11));
+            }
+            finally
+            {
+                RilsEventBus.UnsubscribeI32("ping", csNamedHandler);
+                RilsEventBus.UnsubscribeRaw("DamageEvent", csTypedHandler);
+                RilsUnityRuntime.Shutdown();
+                RilsUnityRuntime.CustomArtifactProvider = prevProvider;
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(entry);
+                UnityEngine.Object.DestroyImmediate(script);
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
     }
 }

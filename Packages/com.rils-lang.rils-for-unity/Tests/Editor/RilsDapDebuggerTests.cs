@@ -285,5 +285,113 @@ namespace RilsForUnity.Tests
             StringAssert.Contains("\"reason\":\"exception\"", excEvent);
             StringAssert.Contains("\"result\":\"0\"", evalD);
         }
+
+        [Test]
+        public void DapTcpSession_RebindControllerKeepsClientConnectedAndReplaysBreakpoints()
+        {
+            string sourceV1 =
+                "pub fn compute(x: i32) -> i32 {\n" +
+                "    let mut y = x + 1;\n" +
+                "    y += 0;\n" +
+                "    y\n" +
+                "}\n";
+
+            string sourceV2 =
+                "pub fn compute(x: i32) -> i32 {\n" +
+                "    let mut y = x + 100;\n" +
+                "    y += 0;\n" +
+                "    y\n" +
+                "}\n";
+
+            using var rt1 = new RilsRuntime();
+            rt1.AllowStandardLibrary();
+            rt1.SetPassOptions(new RilsPassOptions(enableInline: false));
+            using RilsModule mod1 = rt1.Compile(sourceV1, "Assets/RilsCrates/hr/calc.rils");
+            using RilsInstance inst1 = mod1.CreateInstance();
+
+            using var rt2 = new RilsRuntime();
+            rt2.AllowStandardLibrary();
+            rt2.SetPassOptions(new RilsPassOptions(enableInline: false));
+            using RilsModule mod2 = rt2.Compile(sourceV2, "Assets/RilsCrates/hr/calc.rils");
+            using RilsInstance inst2 = mod2.CreateInstance();
+
+            using var dapServer = new RilsDapServer(rt1.Debugger, IPAddress.Loopback, port: 0);
+            dapServer.Start();
+
+            using var readyForV1 = new ManualResetEventSlim(false);
+            using var v1Resumed = new ManualResetEventSlim(false);
+            using var readyForV2 = new ManualResetEventSlim(false);
+            string? evalV1 = null;
+            string? evalV2 = null;
+
+            Task clientTask = Task.Run(() =>
+            {
+                using var client = new TcpClient();
+                client.Connect(IPAddress.Loopback, dapServer.ListeningPort);
+                client.ReceiveTimeout = 10000;
+                client.SendTimeout = 10000;
+                using NetworkStream stream = client.GetStream();
+
+                int seq = 1;
+                SendDap(stream, seq++, "initialize", "{\"adapterID\":\"rils\"}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"initialize\""));
+                ReadUntil(stream, m => m.Contains("\"event\":\"initialized\""));
+
+                SendDap(stream, seq++, "attach", "{}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"attach\""));
+
+                // Set breakpoint on line 3 (`y`) once before hot-reload
+                SendDap(stream, seq++, "setBreakpoints",
+                    "{\"source\":{\"path\":\"C:/proj/Assets/RilsCrates/hr/calc.rils\"},\"breakpoints\":[{\"line\":3}]}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"setBreakpoints\""));
+
+                SendDap(stream, seq++, "configurationDone", "{}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"configurationDone\""));
+                readyForV1.Set();
+
+                // 1. Hit breakpoint on v1 VM
+                string stop1 = ReadUntil(stream, m => m.Contains("\"event\":\"stopped\""));
+                Assert.IsTrue(stop1.Contains("\"reason\":\"breakpoint\""), stop1);
+                SendDap(stream, seq++, "evaluate", "{\"expression\":\"y\",\"frameId\":0}");
+                evalV1 = ReadUntil(stream, m => m.Contains("\"command\":\"evaluate\""));
+                SendDap(stream, seq++, "continue", "{\"threadId\":1}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"continue\""));
+                v1Resumed.Set();
+
+                // Wait for main thread to rebind DAP server to rt2 (simulating HotReloadInPlace)
+                Assert.IsTrue(readyForV2.Wait(5000));
+
+                // 2. WITHOUT reconnecting or re-sending setBreakpoints, hit the same breakpoint on v2 VM!
+                string stop2 = ReadUntil(stream, m => m.Contains("\"event\":\"stopped\""));
+                Assert.IsTrue(stop2.Contains("\"reason\":\"breakpoint\""), stop2);
+                SendDap(stream, seq++, "evaluate", "{\"expression\":\"y\",\"frameId\":0}");
+                evalV2 = ReadUntil(stream, m => m.Contains("\"command\":\"evaluate\""));
+                SendDap(stream, seq++, "continue", "{\"threadId\":1}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"continue\""));
+
+                SendDap(stream, seq++, "disconnect", "{}");
+                ReadUntil(stream, m => m.Contains("\"command\":\"disconnect\""));
+            });
+
+            Assert.IsTrue(readyForV1.Wait(5000));
+            RilsValue r1 = inst1.Call("compute", new[] { RilsValue.From(5) });
+            Assert.AreEqual(6, r1.AsI32());
+            Assert.IsTrue(v1Resumed.Wait(5000));
+
+            // Rebind onto rt2 while client remains connected!
+            Assert.IsTrue(dapServer.IsClientConnected);
+            dapServer.RebindController(rt2.Debugger);
+            Assert.IsTrue(dapServer.IsClientConnected);
+            readyForV2.Set();
+
+            RilsValue r2 = inst2.Call("compute", new[] { RilsValue.From(5) });
+            Assert.AreEqual(105, r2.AsI32());
+
+            Assert.IsTrue(clientTask.Wait(10000));
+            if (clientTask.IsFaulted) throw clientTask.Exception!;
+
+            StringAssert.Contains("\"result\":\"6\"", evalV1);
+            StringAssert.Contains("\"result\":\"105\"", evalV2);
+        }
     }
 }

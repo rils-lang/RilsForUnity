@@ -876,7 +876,11 @@ namespace Rils.Unity
             if (_vmCallDepth > 0) _vmCallDepth--;
         }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private RilsUnityRuntime(byte[]? explicitHostManifest, RilsDapServer? inheritedDapServer = null)
+#else
         private RilsUnityRuntime(byte[]? explicitHostManifest)
+#endif
         {
             EnsureBindingsInstalled();
 
@@ -928,7 +932,12 @@ namespace Rils.Unity
             _hosts.Freeze();
 
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            if (EnableDebuggerServer)
+            if (inheritedDapServer != null)
+            {
+                _dapServer = inheritedDapServer;
+                _dapServer.RebindController(_runtime.Debugger);
+            }
+            else if (EnableDebuggerServer)
             {
                 try
                 {
@@ -1444,6 +1453,23 @@ namespace Rils.Unity
                 return new RilsHotReloadResult(0, 0, 0, 0, string.Empty);
             }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (oldRuntime._dapServer != null && oldRuntime._dapServer.IsPaused)
+            {
+                return new RilsHotReloadResult(
+                    0,
+                    0,
+                    0,
+                    0,
+                    "Cannot hot-reload while paused at a debugger breakpoint. Resume execution first.");
+            }
+#endif
+
+            // Capture EventBus subscriptions (both Rils behaviours and C# managed handlers)
+            // BEFORE detaching behaviours from the old runtime.
+            RilsEventBusState.HotReloadSnapshot eventBusSnapshot =
+                oldRuntime._eventBus.CaptureHotReloadSnapshot();
+
             var oldSchemaCache = new Dictionary<string, RilsEventTypeSchema?>(StringComparer.Ordinal);
             var liveEntries = new List<(
                 RilsBehaviour Behaviour,
@@ -1466,6 +1492,12 @@ namespace Rils.Unity
                 liveEntries[i].Behaviour.DetachForHotReload();
             }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Preserve the live DAP TCP server & attached IDE session across hot-reload.
+            RilsDapServer? preservedDap = oldRuntime._dapServer;
+            oldRuntime._dapServer = null;
+#endif
+
             _current = null;
             oldRuntime.Dispose();
 
@@ -1474,9 +1506,35 @@ namespace Rils.Unity
             int failed = 0;
             string firstError = string.Empty;
 
-            if (liveEntries.Count > 0)
+            bool needsNewRuntime = liveEntries.Count > 0
+                || eventBusSnapshot.HasAnyManagedSubscriptions
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                || preservedDap != null
+#endif
+                ;
+
+            if (needsNewRuntime)
             {
-                RilsUnityRuntime newRuntime = GetOrCreate();
+                RilsUnityRuntime newRuntime;
+                try
+                {
+                    EnsureHooksRegistered();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    newRuntime = new RilsUnityRuntime(explicitHostManifest: null, inheritedDapServer: preservedDap);
+                    preservedDap = null;
+#else
+                    newRuntime = new RilsUnityRuntime(explicitHostManifest: null);
+#endif
+                    _current = newRuntime;
+                }
+                catch
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    preservedDap?.Dispose();
+#endif
+                    throw;
+                }
+
                 var newSchemaCache = new Dictionary<string, RilsEventTypeSchema?>(StringComparer.Ordinal);
                 _hotReloadGeneration++;
                 for (int i = 0; i < liveEntries.Count; i++)
@@ -1501,6 +1559,8 @@ namespace Rils.Unity
                         }
                     }
                 }
+
+                newRuntime._eventBus.RestoreHotReloadSnapshot(eventBusSnapshot);
             }
             else
             {

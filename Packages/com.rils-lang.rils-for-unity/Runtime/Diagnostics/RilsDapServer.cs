@@ -21,7 +21,13 @@ namespace Rils.Unity
         public const int DefaultPort = 27910;
         private const int FrameScopeRefBase = 1_000_000;
 
-        private readonly RilsDebugController _controller;
+        private readonly object _controllerLock = new object();
+        private RilsDebugController _controller;
+        private readonly Dictionary<string, uint[]> _activeBreakpoints =
+            new Dictionary<string, uint[]>(StringComparer.OrdinalIgnoreCase);
+        private bool _breakOnException;
+        private bool _clientAttached;
+
         private readonly IPAddress _bindAddress;
         private readonly int _requestedPort;
         private readonly string? _projectRootPath;
@@ -81,7 +87,10 @@ namespace Rils.Unity
             _listener.Start();
             ListeningPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
-            _controller.SetPauseHandler(OnVmPause);
+            lock (_controllerLock)
+            {
+                _controller.SetPauseHandler(OnVmPause);
+            }
             _running = true;
 
             _acceptThread = new Thread(AcceptLoop)
@@ -97,9 +106,15 @@ namespace Rils.Unity
             if (!_running) return;
             _running = false;
 
-            try { _controller.SetAttached(false); } catch { }
-            try { _controller.ClearBreakpoints(); } catch { }
-            try { _controller.SetPauseHandler(null); } catch { }
+            lock (_controllerLock)
+            {
+                _activeBreakpoints.Clear();
+                _breakOnException = false;
+                _clientAttached = false;
+                try { _controller.SetAttached(false); } catch { }
+                try { _controller.ClearBreakpoints(); } catch { }
+                try { _controller.SetPauseHandler(null); } catch { }
+            }
 
             SignalResume(RilsDebugResumeAction.Detach);
             CloseActiveClient();
@@ -120,6 +135,39 @@ namespace Rils.Unity
             _disposed = true;
             Stop();
             _pauseWakeEvent.Dispose();
+        }
+
+        /// Atomically rebinds this running DAP TCP server onto a newly created `RilsDebugController`
+        /// (e.g., across a Play Mode hot-reload) without disconnecting the attached IDE client,
+        /// replaying all active breakpoints and exception-break settings onto the new VM.
+        public void RebindController(RilsDebugController newController)
+        {
+            if (newController == null) throw new ArgumentNullException(nameof(newController));
+            if (_disposed) return;
+
+            lock (_controllerLock)
+            {
+                RilsDebugController oldController = _controller;
+                if (ReferenceEquals(oldController, newController)) return;
+
+                try { oldController.SetPauseHandler(null); } catch { }
+                try { oldController.SetAttached(false); } catch { }
+
+                _controller = newController;
+                if (_running)
+                {
+                    _controller.SetPauseHandler(OnVmPause);
+                    if (_clientConnected && _clientAttached)
+                    {
+                        _controller.SetBreakOnException(_breakOnException);
+                        foreach (KeyValuePair<string, uint[]> kv in _activeBreakpoints)
+                        {
+                            _controller.SetBreakpoints(kv.Key, kv.Value);
+                        }
+                        _controller.SetAttached(true);
+                    }
+                }
+            }
         }
 
         private void AcceptLoop()
@@ -182,15 +230,21 @@ namespace Rils.Unity
             finally
             {
                 _clientConnected = false;
-                try
+                lock (_controllerLock)
                 {
-                    _controller.ClearBreakpoints();
-                    _controller.SetBreakOnException(false);
-                    _controller.SetAttached(false);
-                }
-                catch
-                {
-                    // Runtime may already be disposed.
+                    _activeBreakpoints.Clear();
+                    _breakOnException = false;
+                    _clientAttached = false;
+                    try
+                    {
+                        _controller.ClearBreakpoints();
+                        _controller.SetBreakOnException(false);
+                        _controller.SetAttached(false);
+                    }
+                    catch
+                    {
+                        // Runtime may already be disposed.
+                    }
                 }
                 SignalResume(RilsDebugResumeAction.Detach);
                 CloseActiveClient();
@@ -372,7 +426,10 @@ namespace Rils.Unity
                         "{\"threads\":[{\"id\":1,\"name\":\"Unity Main Thread (Rils VM)\"}]}");
                     break;
                 case "pause":
-                    _controller.RequestPause();
+                    lock (_controllerLock)
+                    {
+                        _controller.RequestPause();
+                    }
                     SendResponse(requestSeq, command, "{}");
                     break;
                 case "stackTrace":
@@ -405,9 +462,15 @@ namespace Rils.Unity
                     break;
                 case "disconnect":
                 case "terminate":
-                    _controller.ClearBreakpoints();
-                    _controller.SetBreakOnException(false);
-                    _controller.SetAttached(false);
+                    lock (_controllerLock)
+                    {
+                        _activeBreakpoints.Clear();
+                        _breakOnException = false;
+                        _clientAttached = false;
+                        _controller.ClearBreakpoints();
+                        _controller.SetBreakOnException(false);
+                        _controller.SetAttached(false);
+                    }
                     SignalResume(RilsDebugResumeAction.Detach);
                     SendResponse(requestSeq, command, "{}");
                     _clientConnected = false;
@@ -438,7 +501,11 @@ namespace Rils.Unity
 
         private void HandleAttach(int requestSeq)
         {
-            _controller.SetAttached(true);
+            lock (_controllerLock)
+            {
+                _clientAttached = true;
+                _controller.SetAttached(true);
+            }
             SendResponse(requestSeq, "attach", "{}");
         }
 
@@ -483,7 +550,19 @@ namespace Rils.Unity
 
             if (!string.IsNullOrEmpty(sourcePath))
             {
-                _controller.SetBreakpoints(sourcePath, lineList.ToArray());
+                uint[] lineArray = lineList.ToArray();
+                lock (_controllerLock)
+                {
+                    if (lineArray.Length == 0)
+                    {
+                        _activeBreakpoints.Remove(sourcePath);
+                    }
+                    else
+                    {
+                        _activeBreakpoints[sourcePath] = lineArray;
+                    }
+                    _controller.SetBreakpoints(sourcePath, lineArray);
+                }
             }
 
             var sb = new StringBuilder(lineList.Count * 40 + 32);
@@ -516,7 +595,11 @@ namespace Rils.Unity
                     }
                 }
             }
-            _controller.SetBreakOnException(breakOnExc);
+            lock (_controllerLock)
+            {
+                _breakOnException = breakOnExc;
+                _controller.SetBreakOnException(breakOnExc);
+            }
             SendResponse(requestSeq, "setExceptionBreakpoints", "{}");
         }
 

@@ -67,6 +67,15 @@ namespace Rils.Unity.Editor
         [SerializeField]
         private bool _playerBuildTreeShakeBindings = true;
 
+        [SerializeField]
+        private bool _enableDebuggerServer = true;
+
+        [SerializeField]
+        private int _debuggerPort = RilsDapServer.DefaultPort;
+
+        [SerializeField]
+        private bool _debugDisableInlining = false;
+
         internal bool BuildOnPlayMode
         {
             get => _buildOnPlayMode;
@@ -135,13 +144,41 @@ namespace Rils.Unity.Editor
             set => _playerBuildTreeShakeBindings = value;
         }
 
+        internal bool EnableDebuggerServer
+        {
+            get => _enableDebuggerServer;
+            set => _enableDebuggerServer = value;
+        }
+
+        internal int DebuggerPort
+        {
+            get => _debuggerPort > 0 && _debuggerPort <= 65535 ? _debuggerPort : RilsDapServer.DefaultPort;
+            set => _debuggerPort = value > 0 && value <= 65535 ? value : RilsDapServer.DefaultPort;
+        }
+
+        internal bool DebugDisableInlining
+        {
+            get => _debugDisableInlining;
+            set => _debugDisableInlining = value;
+        }
+
+        internal void ApplyDebuggerSettingsToRuntime()
+        {
+            RilsUnityRuntime.EnableDebuggerServer = EnableDebuggerServer;
+            RilsUnityRuntime.DebuggerPort = DebuggerPort;
+        }
+
         internal static bool ExistsOnDisk()
         {
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             return File.Exists(Path.Combine(projectRoot, RelativeSettingsPath));
         }
 
-        internal void SaveSettings() => Save(true);
+        internal void SaveSettings()
+        {
+            ApplyDebuggerSettingsToRuntime();
+            Save(true);
+        }
 
         internal void SetBindingConfiguration(
             IEnumerable<string> assemblies,

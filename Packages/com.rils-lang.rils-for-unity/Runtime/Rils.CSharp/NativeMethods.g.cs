@@ -476,6 +476,30 @@ internal unsafe delegate UIntPtr NativeHostValueFormatCallback(
     byte* buffer,
     UIntPtr capacity);
 
+public enum RilsDebugStopReason : uint
+{
+    Breakpoint = 0,
+    Step = 1,
+    Pause = 2,
+    Exception = 3,
+}
+
+public enum RilsDebugResumeAction : uint
+{
+    Continue = 0,
+    StepOver = 1,
+    StepInto = 2,
+    StepOut = 3,
+    Detach = 4,
+}
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate uint NativeDebugPauseCallback(
+    IntPtr userData,
+    IntPtr pauseContext,
+    uint stopReason,
+    NativeSlice exceptionMessage);
+
 internal static unsafe class NativeMethods
 {
     internal const string LibraryName = "rils_capi";
@@ -746,5 +770,35 @@ internal static unsafe class NativeMethods
 
     [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_last_error_stack_trace")]
     internal static extern NativeSlice LastErrorStackTrace();
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_set_attached")]
+    internal static extern int DebugSetAttached(ulong @runtime, uint @attached);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_set_break_on_exception")]
+    internal static extern int DebugSetBreakOnException(ulong @runtime, uint @enabled);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_request_pause")]
+    internal static extern int DebugRequestPause(ulong @runtime);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_set_breakpoints")]
+    internal static extern int DebugSetBreakpoints(ulong @runtime, NativeSlice @source_path, uint* @lines, UIntPtr @line_count);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_clear_breakpoints")]
+    internal static extern int DebugClearBreakpoints(ulong @runtime);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_set_pause_callback")]
+    internal static extern int DebugSetPauseCallback(ulong @runtime, NativeDebugPauseCallback? @callback, IntPtr @user_data);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_pause_stack_frames_json")]
+    internal static extern int DebugPauseStackFramesJson(IntPtr @pause_ctx, byte* @out_buf, UIntPtr @capacity, out UIntPtr @out_len);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_pause_frame_variables_json")]
+    internal static extern int DebugPauseFrameVariablesJson(IntPtr @pause_ctx, uint @frame_id, byte* @out_buf, UIntPtr @capacity, out UIntPtr @out_len);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_pause_expand_variable_json")]
+    internal static extern int DebugPauseExpandVariableJson(IntPtr @pause_ctx, uint @var_ref, byte* @out_buf, UIntPtr @capacity, out UIntPtr @out_len);
+
+    [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "rils_debug_pause_evaluate_json")]
+    internal static extern int DebugPauseEvaluateJson(IntPtr @pause_ctx, uint @frame_id, NativeSlice @expr, byte* @out_buf, UIntPtr @capacity, out UIntPtr @out_len);
 }
 }

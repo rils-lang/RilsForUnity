@@ -280,6 +280,7 @@ namespace Rils.CSharp
         private Action<string, bool>? _errorOutputHandler;
         private NativeHostValueFormatCallback? _nativeHostValueFormatter;
         private Func<string, RilsValue, RilsHostFormatSpec, string?>? _hostValueFormatter;
+        private readonly RilsDebugController _debugController;
         private ulong _handle;
 
         public RilsRuntime()
@@ -290,7 +291,11 @@ namespace Rils.CSharp
             {
                 throw NativeInterop.LastError();
             }
+            _debugController = new RilsDebugController(_handle);
         }
+
+        /// Thread-safe source-level debugger controller for this runtime.
+        public RilsDebugController Debugger => _debugController;
 
         public static uint NativeAbiVersion => NativeMethods.AbiVersion();
 
@@ -682,6 +687,7 @@ namespace Rils.CSharp
                 return;
             }
             EnsureOwnerThread();
+            _debugController.Invalidate();
             foreach (RilsInstance session in _sessions.ToArray())
             {
                 session.Dispose();

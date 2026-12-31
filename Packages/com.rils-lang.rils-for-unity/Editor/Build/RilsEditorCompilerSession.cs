@@ -118,6 +118,7 @@ namespace Rils.Unity.Editor
             internal readonly bool StripSymbols;
             internal readonly RilsGenericPolicy GenericPolicy;
             internal readonly bool IsDynamicCrate;
+            internal readonly bool EnableInline;
             internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
             internal RilsBatchCompileResult Result;
 
@@ -127,7 +128,8 @@ namespace Rils.Unity.Editor
                 RilsBytecodePruneSetting pruneSetting,
                 bool stripSymbols,
                 RilsGenericPolicy genericPolicy,
-                bool isDynamicCrate)
+                bool isDynamicCrate,
+                bool enableInline)
             {
                 Snapshot = snapshot;
                 EntryFullPath = entryFullPath;
@@ -135,6 +137,7 @@ namespace Rils.Unity.Editor
                 StripSymbols = stripSymbols;
                 GenericPolicy = genericPolicy;
                 IsDynamicCrate = isDynamicCrate;
+                EnableInline = enableInline;
             }
         }
 
@@ -161,7 +164,8 @@ namespace Rils.Unity.Editor
                 RilsBytecodePruneSetting pruneSetting,
                 bool stripSymbols = false,
                 RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
-                bool isDynamicCrate = false)
+                bool isDynamicCrate = false,
+                bool enableInline = true)
             {
                 var item = new CompileWorkItem(
                     snapshot,
@@ -169,7 +173,8 @@ namespace Rils.Unity.Editor
                     pruneSetting,
                     stripSymbols,
                     genericPolicy,
-                    isDynamicCrate);
+                    isDynamicCrate,
+                    enableInline);
                 _queue.Add(item);
                 return item;
             }
@@ -208,7 +213,7 @@ namespace Rils.Unity.Editor
 
                             runtime.SetPassOptions(new RilsPassOptions(
                                 genericPolicy: item.GenericPolicy,
-                                enableInline: true,
+                                enableInline: item.EnableInline,
                                 deferHostLinkValidation: true));
 
                             byte[] bytecode;
@@ -433,16 +438,19 @@ namespace Rils.Unity.Editor
                 }
             }
 
+            bool editorDisableInlining = RilsProjectSettings.instance.DebugDisableInlining;
             var items = new CompileWorkItem[requests.Count];
             for (int i = 0; i < requests.Count; i++)
             {
+                bool enableInline = requests[i].StripSymbols || !editorDisableInlining;
                 items[i] = assignedWorkers[i].Enqueue(
                     snapshot,
                     requests[i].EntryFullPath,
                     requests[i].PruneSetting,
                     requests[i].StripSymbols,
                     requests[i].GenericPolicy,
-                    requests[i].IsDynamicCrate);
+                    requests[i].IsDynamicCrate,
+                    enableInline);
             }
 
             var results = new RilsBatchCompileResult[requests.Count];

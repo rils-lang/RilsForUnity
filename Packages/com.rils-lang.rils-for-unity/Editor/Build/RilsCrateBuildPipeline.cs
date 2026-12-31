@@ -95,6 +95,7 @@ namespace Rils.Unity.Editor
 
         static RilsCrateBuildPipeline()
         {
+            RilsProjectSettings.instance.ApplyDebuggerSettingsToRuntime();
             RilsUnityRuntime.ResolveEditorBytecode = ResolveEditorBytecode;
             RilsUnityRuntime.ResolveEditorBytecodeByArtifactKey = ResolveEditorBytecodeByArtifactKey;
             RilsUnityRuntime.ResolveEditorHostManifest = ResolveEditorHostManifest;
@@ -665,9 +666,11 @@ namespace Rils.Unity.Editor
             }
 
             var sb = new StringBuilder(files.Count * 64 + 128);
-            sb.Append("v3|dyn=").Append(isDynamicCrate ? '1' : '0')
+            sb.Append("v5|dyn=").Append(isDynamicCrate ? '1' : '0')
                 .Append("|prune=").Append((int)pruneMode)
-                .Append("|gp=").Append((int)genericPolicy).Append('|');
+                .Append("|gp=").Append((int)genericPolicy)
+                .Append("|inline=").Append(RilsProjectSettings.instance.DebugDisableInlining ? '0' : '1')
+                .Append('|');
             sb.Append(precomputedManifestSignature ?? RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
             foreach (string file in files)
             {

@@ -59,6 +59,7 @@ namespace Rils.Unity.Editor
         private HelpBox? _notPlayingBanner;
         private VisualElement? _playModeLiveContainer;
         private Label? _targetSourceBadge;
+        private Label? _debuggerStatusBadge;
         private Button? _deepProfilingChip;
         private Label? _metricBehavioursValue;
         private Label? _metricBehavioursSub;
@@ -353,6 +354,10 @@ namespace Rils.Unity.Editor
             _targetSourceBadge = RilsUiToolkitTheme.CreateBadge("Target: Local Play Mode", "rils-badge--info");
             _targetSourceBadge.style.marginRight = 8;
             diagBar.Add(_targetSourceBadge);
+
+            _debuggerStatusBadge = RilsUiToolkitTheme.CreateBadge("DAP: Off");
+            _debuggerStatusBadge.style.marginRight = 8;
+            diagBar.Add(_debuggerStatusBadge);
 
             _deepProfilingChip = new Button(() =>
             {
@@ -1035,6 +1040,32 @@ namespace Rils.Unity.Editor
             if (_targetSourceBadge != null)
             {
                 _targetSourceBadge.text = $"Target: {snap.TargetLabel}";
+            }
+            if (_debuggerStatusBadge != null)
+            {
+                RilsDapServer? dap = runtime?.DapServer;
+                _debuggerStatusBadge.RemoveFromClassList("rils-badge--ok");
+                _debuggerStatusBadge.RemoveFromClassList("rils-badge--warn");
+                _debuggerStatusBadge.RemoveFromClassList("rils-badge--info");
+                if (dap == null || !dap.IsListening)
+                {
+                    _debuggerStatusBadge.text = "DAP: Off";
+                }
+                else if (dap.IsPaused)
+                {
+                    _debuggerStatusBadge.text = $"DAP: Paused (:{dap.ListeningPort})";
+                    _debuggerStatusBadge.AddToClassList("rils-badge--warn");
+                }
+                else if (dap.IsClientConnected)
+                {
+                    _debuggerStatusBadge.text = $"DAP: Attached (:{dap.ListeningPort})";
+                    _debuggerStatusBadge.AddToClassList("rils-badge--ok");
+                }
+                else
+                {
+                    _debuggerStatusBadge.text = $"DAP: Listening :{dap.ListeningPort}";
+                    _debuggerStatusBadge.AddToClassList("rils-badge--info");
+                }
             }
             if (_deepProfilingChip != null)
             {

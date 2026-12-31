@@ -1,12 +1,15 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using EnumField = UnityEngine.UIElements.EnumField;
+using IntegerField = UnityEngine.UIElements.IntegerField;
 
 namespace Rils.Unity.Editor
 {
@@ -23,6 +26,9 @@ namespace Rils.Unity.Editor
         private RilsBindingEmissionMode _bindingEmissionMode = RilsBindingEmissionMode.Full;
         private bool _autoSyncBindingsOnCSharpRecompile = true;
         private bool _playerBuildTreeShakeBindings = true;
+        private bool _enableDebuggerServer = true;
+        private int _debuggerPort = RilsDapServer.DefaultPort;
+        private bool _debugDisableInlining = false;
         private readonly HashSet<string> _selectedAssemblies = new HashSet<string>(StringComparer.Ordinal);
         private string _manifestDirectory = RilsProjectSettings.DefaultManifestDirectory;
         private string _csharpOutputDirectory = RilsProjectSettings.DefaultCSharpOutputDirectory;
@@ -52,6 +58,9 @@ namespace Rils.Unity.Editor
         private EnumField? _bindingEmissionField;
         private Toggle? _piggybackSyncToggle;
         private Toggle? _playerTreeShakeToggle;
+        private Toggle? _enableDebuggerToggle;
+        private IntegerField? _debuggerPortField;
+        private Toggle? _debugDisableInliningToggle;
 
         private Button? _revertButton;
         private Button? _saveButton;
@@ -121,6 +130,7 @@ namespace Rils.Unity.Editor
             mainScroll.Add(_pendingSyncBanner);
 
             mainScroll.Add(BuildBuildAndHotReloadCard());
+            mainScroll.Add(BuildDebuggerCard());
             mainScroll.Add(BuildBindingConfigCard());
             mainScroll.Add(BuildAssembliesCard());
 
@@ -297,6 +307,113 @@ namespace Rils.Unity.Editor
 
             card.Add(actions);
             return card;
+        }
+
+        private VisualElement BuildDebuggerCard()
+        {
+            var card = new VisualElement();
+            card.AddToClassList("rils-card");
+
+            var title = new Label("Source-Level Debugger (DAP over TCP)");
+            title.AddToClassList("rils-section-title");
+            card.Add(title);
+
+            var desc = new Label(
+                "Runs an embedded Debug Adapter Protocol (DAP) TCP server in Editor Play Mode (127.0.0.1) " +
+                "and Development Builds (0.0.0.0). Zero overhead when no debugger is attached; compiled out of Release builds.");
+            desc.AddToClassList("rils-description");
+            card.Add(desc);
+
+            _enableDebuggerToggle = new Toggle("Enable DAP Debugger Server")
+            {
+                tooltip = "Start the TCP DAP listener automatically when entering Play Mode so VS Code can attach breakpoints.",
+            };
+            _enableDebuggerToggle.AddToClassList("rils-field");
+            _enableDebuggerToggle.RegisterValueChangedCallback(evt =>
+            {
+                _enableDebuggerServer = evt.newValue;
+                MarkDirty();
+            });
+            card.Add(_enableDebuggerToggle);
+
+            _debuggerPortField = new IntegerField("Debugger TCP Port")
+            {
+                tooltip = "TCP port for VS Code DAP attach (default 27910).",
+            };
+            _debuggerPortField.AddToClassList("rils-field");
+            _debuggerPortField.RegisterValueChangedCallback(evt =>
+            {
+                _debuggerPort = Math.Clamp(evt.newValue, 1024, 65535);
+                MarkDirty();
+            });
+            card.Add(_debuggerPortField);
+
+            _debugDisableInliningToggle = new Toggle("Disable Inlining For Accurate Stepping")
+            {
+                tooltip = "When enabled, Editor builds disable MIR function inlining so Step Into / Step Over match .rils source lines 1:1. Release Player builds always keep inlining enabled.",
+            };
+            _debugDisableInliningToggle.AddToClassList("rils-field");
+            _debugDisableInliningToggle.RegisterValueChangedCallback(evt =>
+            {
+                _debugDisableInlining = evt.newValue;
+                MarkDirty();
+            });
+            card.Add(_debugDisableInliningToggle);
+
+            var actions = new VisualElement();
+            actions.AddToClassList("rils-row-actions");
+
+            var writeLaunchBtn = new Button(() =>
+            {
+                SaveChanges();
+                WriteVsCodeLaunchJson(_debuggerPort);
+            })
+            {
+                text = "Create/Update .vscode/launch.json",
+                tooltip = "Writes Attach to Unity Editor & Remote Dev Build debug configurations into .vscode/launch.json.",
+            };
+            writeLaunchBtn.AddToClassList("rils-btn");
+            actions.Add(writeLaunchBtn);
+
+            card.Add(actions);
+            return card;
+        }
+
+        private static void WriteVsCodeLaunchJson(int port)
+        {
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            string vscodeDir = Path.Combine(projectRoot, ".vscode");
+            string launchPath = Path.Combine(vscodeDir, "launch.json");
+            Directory.CreateDirectory(vscodeDir);
+            string json = "{\n" +
+                "  \"version\": \"0.2.0\",\n" +
+                "  \"configurations\": [\n" +
+                "    {\n" +
+                "      \"type\": \"rils\",\n" +
+                "      \"request\": \"attach\",\n" +
+                "      \"name\": \"Attach to Rils (Unity Editor)\",\n" +
+                "      \"host\": \"127.0.0.1\",\n" +
+                $"      \"port\": {port}\n" +
+                "    },\n" +
+                "    {\n" +
+                "      \"type\": \"rils\",\n" +
+                "      \"request\": \"attach\",\n" +
+                "      \"name\": \"Attach to Rils (Remote Dev Build)\",\n" +
+                "      \"host\": \"${input:rilsDeviceIp}\",\n" +
+                $"      \"port\": {port}\n" +
+                "    }\n" +
+                "  ],\n" +
+                "  \"inputs\": [\n" +
+                "    {\n" +
+                "      \"id\": \"rilsDeviceIp\",\n" +
+                "      \"type\": \"promptString\",\n" +
+                "      \"description\": \"Remote Development Build IP address\",\n" +
+                "      \"default\": \"192.168.1.100\"\n" +
+                "    }\n" +
+                "  ]\n" +
+                "}\n";
+            File.WriteAllText(launchPath, json, new UTF8Encoding(false));
+            Debug.Log($"[RilsDebugger] Wrote VS Code attach configuration to '{launchPath}'.");
         }
 
         private VisualElement BuildBindingConfigCard()
@@ -592,6 +709,9 @@ namespace Rils.Unity.Editor
             _bindingEmissionField?.SetValueWithoutNotify(_bindingEmissionMode);
             _piggybackSyncToggle?.SetValueWithoutNotify(_autoSyncBindingsOnCSharpRecompile);
             _playerTreeShakeToggle?.SetValueWithoutNotify(_playerBuildTreeShakeBindings);
+            _enableDebuggerToggle?.SetValueWithoutNotify(_enableDebuggerServer);
+            _debuggerPortField?.SetValueWithoutNotify(_debuggerPort);
+            _debugDisableInliningToggle?.SetValueWithoutNotify(_debugDisableInlining);
         }
 
         private void RefreshStatusIndicators()
@@ -713,6 +833,9 @@ namespace Rils.Unity.Editor
             _bindingEmissionMode = settings.BindingEmissionMode;
             _autoSyncBindingsOnCSharpRecompile = settings.AutoSyncBindingsOnCSharpRecompile;
             _playerBuildTreeShakeBindings = settings.PlayerBuildTreeShakeBindings;
+            _enableDebuggerServer = settings.EnableDebuggerServer;
+            _debuggerPort = settings.DebuggerPort;
+            _debugDisableInlining = settings.DebugDisableInlining;
             _manifestDirectory = settings.ManifestDirectory;
             _csharpOutputDirectory = settings.CSharpOutputDirectory;
             _selectedAssemblies.Clear();
@@ -738,6 +861,9 @@ namespace Rils.Unity.Editor
             settings.BindingEmissionMode = _bindingEmissionMode;
             settings.AutoSyncBindingsOnCSharpRecompile = _autoSyncBindingsOnCSharpRecompile;
             settings.PlayerBuildTreeShakeBindings = _playerBuildTreeShakeBindings;
+            settings.EnableDebuggerServer = _enableDebuggerServer;
+            settings.DebuggerPort = _debuggerPort;
+            settings.DebugDisableInlining = _debugDisableInlining;
 
             List<string> ordered = _selectedAssemblies
                 .OrderBy(name => string.Equals(name, "UnityEngine.CoreModule", StringComparison.Ordinal) ? 0 : 1)

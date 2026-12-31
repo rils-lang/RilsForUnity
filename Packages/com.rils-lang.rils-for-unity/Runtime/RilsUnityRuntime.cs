@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Net;
 using System.Reflection;
 using Rils.CSharp;
 using RilsForUnity;
@@ -852,6 +854,19 @@ namespace Rils.Unity
         private RilsUpdateManager? _updateManager;
         private bool _disposed;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private RilsDapServer? _dapServer;
+
+        /// Controls whether the embedded DAP TCP debugger server starts automatically for new runtimes.
+        public static bool EnableDebuggerServer { get; set; } = true;
+
+        /// TCP port used by the embedded DAP debugger server (default 27910).
+        public static int DebuggerPort { get; set; } = RilsDapServer.DefaultPort;
+
+        /// Active embedded DAP debugger server, if running.
+        public RilsDapServer? DapServer => _dapServer;
+#endif
+
         internal bool IsExecutingRils => _vmCallDepth > 0;
 
         internal void EnterVmCall() => _vmCallDepth++;
@@ -911,6 +926,30 @@ namespace Rils.Unity
 #endif
             UnityNativeIntrinsicBinder.BindAll(_hosts);
             _hosts.Freeze();
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (EnableDebuggerServer)
+            {
+                try
+                {
+#if UNITY_EDITOR
+                    IPAddress bindAddress = IPAddress.Loopback;
+                    string? projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+#else
+                    IPAddress bindAddress = IPAddress.Any;
+                    string? projectRoot = null;
+#endif
+                    _dapServer = new RilsDapServer(_runtime.Debugger, bindAddress, DebuggerPort, projectRoot);
+                    _dapServer.Start();
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[RilsDebugger] Failed to start DAP server on port {DebuggerPort}: {ex.Message}");
+                    _dapServer?.Dispose();
+                    _dapServer = null;
+                }
+            }
+#endif
         }
 
         public static RilsUnityRuntime? Current => _current != null && !_current._disposed ? _current : null;
@@ -1514,6 +1553,13 @@ namespace Rils.Unity
             _programList.Clear();
 
             _output.Flush();
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_dapServer != null)
+            {
+                _dapServer.Dispose();
+                _dapServer = null;
+            }
+#endif
             _runtime.Dispose();
             _hosts.Dispose();
             _handles.Dispose();

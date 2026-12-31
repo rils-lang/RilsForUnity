@@ -2445,32 +2445,35 @@ def _worker_runtime_load(args: argparse.Namespace) -> dict[str, Any]:
     blobs = unpack_rilspak(archive_path, selected_keys=selected_keys)
     unpack_ms = (time.perf_counter() - t0) * 1000.0
 
-    # Phase 2: Create runtime, LoadBytecode + ValidateHost
+    # Phase 2 & 3: Stream crate-by-crate (LoadBytecode + ValidateHost -> LoadModule -> DestroyModule)
+    # matching Unity's `RilsUnityRuntime::LoadCrateRecursive` so temporary `.rilsbc` buffers and
+    # unlinked `BytecodeModule`s are released immediately after linking each crate.
     rt = RilsNativeRuntime(capi, manifest, caps)
     rss_after_host_mb, _ = get_process_memory_mb()
-    loaded_mods: list[tuple[str, int]] = []
     session = 0
     created_vals: list[int] = []
     try:
-        t1 = time.perf_counter()
+        t_link_start = time.perf_counter()
+        session = rt.create_session()
+        link_session_ms = (time.perf_counter() - t_link_start) * 1000.0
+        load_validate_ms = 0.0
+
         for cname in ordered_crates:
-            data = blobs[f"{cname}.rilsbc"]
+            data = blobs.pop(f"{cname}.rilsbc")
+            t1 = time.perf_counter()
             mod = rt.load_bytecode(data)
             rt.validate_host(mod)
-            loaded_mods.append((cname, mod))
-        load_validate_ms = (time.perf_counter() - t1) * 1000.0
+            load_validate_ms += (time.perf_counter() - t1) * 1000.0
+            del data
 
-        # Phase 3: CreateSession + Dynamic Link LoadModule
-        t2 = time.perf_counter()
-        session = rt.create_session()
-        for _cname, mod in loaded_mods:
-            rt.load_module(session, mod)
-        link_session_ms = (time.perf_counter() - t2) * 1000.0
+            t2 = time.perf_counter()
+            try:
+                rt.load_module(session, mod)
+            finally:
+                rt.destroy_module(mod)
+            link_session_ms += (time.perf_counter() - t2) * 1000.0
 
-        # Release temporary module wrappers just like RilsUnityRuntime (`using RilsModule`)
-        for _cname, mod in loaded_mods:
-            rt.destroy_module(mod)
-        loaded_mods.clear()
+        blobs.clear()
 
         # Phase 4: Instantiate sample behaviours + resolve RilsBehaviour::update handles
         loaded_set = set(ordered_crates)
@@ -2505,8 +2508,6 @@ def _worker_runtime_load(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         for val in created_vals:
             rt.destroy_script_value(val)
-        for _cname, mod in loaded_mods:
-            rt.destroy_module(mod)
         if session:
             rt.destroy_instance(session)
         rt.close()
@@ -2929,25 +2930,29 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     print(f"  [WARN] leaf_edit: {p_leaf['status']} - {p_leaf.get('error')}", flush=True)
 
                 # Phase 4: Core edit incremental compile (+ cascade for multi)
-                p_core = _run_worker_phase(
-                    "compile_core_edit",
-                    plan_json,
-                    workers,
-                    args.timeout,
-                    no_recycle_cold=args.no_recycle_cold,
-                )
-                if p_core["status"] == "OK":
-                    rec["core_edit_only_ms"] = p_core["core_edit_only_ms"]
-                    rec["core_edit_cascade_ms"] = p_core["core_edit_cascade_ms"]
-                    print(
-                        f"  CoreEdit: 1-crate={_fmt_ms(p_core['core_edit_only_ms'])} | "
-                        f"cascade={_fmt_ms(p_core['core_edit_cascade_ms'])}",
-                        flush=True,
-                    )
-                else:
+                if args.skip_core_cascade:
                     rec["core_edit_only_ms"] = None
                     rec["core_edit_cascade_ms"] = None
-                    print(f"  [WARN] core_edit: {p_core['status']} - {p_core.get('error')}", flush=True)
+                else:
+                    p_core = _run_worker_phase(
+                        "compile_core_edit",
+                        plan_json,
+                        workers,
+                        args.timeout,
+                        no_recycle_cold=args.no_recycle_cold,
+                    )
+                    if p_core["status"] == "OK":
+                        rec["core_edit_only_ms"] = p_core["core_edit_only_ms"]
+                        rec["core_edit_cascade_ms"] = p_core["core_edit_cascade_ms"]
+                        print(
+                            f"  CoreEdit: 1-crate={_fmt_ms(p_core['core_edit_only_ms'])} | "
+                            f"cascade={_fmt_ms(p_core['core_edit_cascade_ms'])}",
+                            flush=True,
+                        )
+                    else:
+                        rec["core_edit_only_ms"] = None
+                        rec["core_edit_cascade_ms"] = None
+                        print(f"  [WARN] core_edit: {p_core['status']} - {p_core.get('error')}", flush=True)
 
                 # Phase 5: Full runtime load (fresh process, 100%)
                 p3 = _run_worker_phase(
@@ -3054,6 +3059,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-recycle-cold",
         action="store_true",
         help="Disable per-crate worker runtime recycling during multi-crate cold builds (matches current persistent RilsEditorCompilerSession memory behavior)",
+    )
+    parser.add_argument(
+        "--skip-core-cascade",
+        action="store_true",
+        help="Skip the full core-edit cascade rebuild phase for faster compile/load regression runs",
     )
     # Internal worker arguments
     parser.add_argument("--_worker", dest="worker_phase", default=None, help=argparse.SUPPRESS)

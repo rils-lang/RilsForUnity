@@ -882,7 +882,7 @@ def _write_rils_toml(
     manifest_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
-def _render_core_base_file(edit_salt: int = 0) -> str:
+def _render_core_base_file(edit_salt: int = 0, body_salt: int = 0) -> str:
     """Core types, events, traits, and generic utilities (~150 eLOC)."""
     return f"""// Auto-generated benchmark core foundation module.
 use unity_engine::{{GameObject, Vector2, Vector3}};
@@ -989,7 +989,7 @@ pub fn apply_step_fn(value: i32, step: fn(i32) -> i32) -> i32 {{
 
 pub fn compute_element_bonus(element: &ElementKind, base: i32) -> i32 {{
     match element {{
-        ElementKind::Physical => base + 4,
+        ElementKind::Physical => base + {4 + body_salt},
         ElementKind::Fire {{ burn_dps }} => {{
             let extra = if *burn_dps > 5.0 {{ 18 }} else {{ 9 }};
             base + extra + 8
@@ -2302,7 +2302,69 @@ def _worker_compile_core_edit(args: argparse.Namespace) -> dict[str, Any]:
     cache_dir = Path(plan.root_dir) / ".rils_cache"
     core_path = Path(plan.core_edit_file)
 
-    # First measure core crate edit in a warm worker
+    # 1. Body-only core edit (Early-Cutoff: public ABI / const unchanged)
+    core_body_cascade_ms = None
+    if plan.topology == "multi":
+        pool_body = CompilerWorkerPool(
+            capi,
+            manifest,
+            caps,
+            num_workers=1,
+            generic_policy=GENERIC_PREFER_TYPE_ERASED,
+            recycle_per_crate=False,
+        )
+        try:
+            _compile_plan_layered(
+                pool_body,
+                plan,
+                cache_dir=cache_dir,
+                capture_bytes=False,
+                only_crates={plan.core_edit_crate},
+            )
+            core_path.write_text(
+                _render_core_base_file(edit_salt=0, body_salt=77),
+                encoding="utf-8",
+                newline="\n",
+            )
+            body_core_ms, _ = _compile_plan_layered(
+                pool_body,
+                plan,
+                cache_dir=cache_dir,
+                capture_bytes=True,
+                only_crates={plan.core_edit_crate},
+            )
+        finally:
+            pool_body.close()
+
+        dependent_crates = {
+            c.name for c in plan.crates if c.name != plan.core_edit_crate
+        }
+        pool_body_dep = CompilerWorkerPool(
+            capi,
+            manifest,
+            caps,
+            num_workers=args.workers,
+            generic_policy=GENERIC_PREFER_TYPE_ERASED,
+            recycle_per_crate=not args.no_recycle_cold,
+        )
+        try:
+            body_rest_ms, _ = _compile_plan_layered(
+                pool_body_dep,
+                plan,
+                cache_dir=cache_dir,
+                capture_bytes=True,
+                only_crates=dependent_crates,
+            )
+        finally:
+            pool_body_dep.close()
+        core_body_cascade_ms = body_core_ms + body_rest_ms
+        core_path.write_text(
+            _render_core_base_file(edit_salt=0, body_salt=0),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    # 2. ABI/const core edit (worst-case full downstream cascade)
     pool_core = CompilerWorkerPool(
         capi,
         manifest,
@@ -2363,6 +2425,7 @@ def _worker_compile_core_edit(args: argparse.Namespace) -> dict[str, Any]:
         return {
             "core_edit_only_ms": core_only_ms,
             "core_edit_cascade_ms": core_cascade_ms,
+            "core_body_cascade_ms": core_body_cascade_ms,
             "core_edit_peak_rss_mb": peak_rss_mb,
         }
     finally:
@@ -2628,6 +2691,7 @@ def write_reports(
         "warm_disk_ms",
         "leaf_edit_ms",
         "core_edit_only_ms",
+        "core_body_cascade_ms",
         "core_edit_cascade_ms",
         "cold_peak_rss_mb",
         "editor_rilsbc_bytes",
@@ -2667,21 +2731,21 @@ def write_reports(
         "",
         "## 1. Compile Performance",
         "",
-        "| Tier | Topology | Crates | Files | eLOC | Cold Build | Linearity (ms/1w) | Warm Disk | Leaf Edit | Core Edit (1 crate) | Core Cascade | Peak RSS (MB) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Tier | Topology | Crates | Files | eLOC | Cold Build | Linearity (ms/1w) | Warm Disk | Leaf Edit | Core Edit (1 crate) | Core Body (EC) | Core ABI Cascade | Peak RSS (MB) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in records:
         if r["status"] != "OK":
             lines.append(
                 f"| {r['tier']} | {r['topology']} | {r['crates']} | {r['files']} | {r['eloc']:,} "
-                f"| **{r['status']}** | - | - | - | - | - | - |"
+                f"| **{r['status']}** | - | - | - | - | - | - | - |"
             )
             continue
         lines.append(
             f"| {r['tier']} | {r['topology']} | {r['crates']} | {r['files']:,} | {r['eloc']:,} "
             f"| {_fmt_ms(r['cold_ms'])} | {r['cold_ms_per_10k_eloc']:.1f} "
             f"| {_fmt_ms(r['warm_disk_ms'])} | {_fmt_ms(r['leaf_edit_ms'])} "
-            f"| {_fmt_ms(r['core_edit_only_ms'])} | {_fmt_ms(r['core_edit_cascade_ms'])} "
+            f"| {_fmt_ms(r['core_edit_only_ms'])} | {_fmt_ms(r.get('core_body_cascade_ms'))} | {_fmt_ms(r['core_edit_cascade_ms'])} "
             f"| {r['cold_peak_rss_mb']:.1f} |"
         )
 
@@ -2932,6 +2996,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 # Phase 4: Core edit incremental compile (+ cascade for multi)
                 if args.skip_core_cascade:
                     rec["core_edit_only_ms"] = None
+                    rec["core_body_cascade_ms"] = None
                     rec["core_edit_cascade_ms"] = None
                 else:
                     p_core = _run_worker_phase(
@@ -2943,14 +3008,17 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     )
                     if p_core["status"] == "OK":
                         rec["core_edit_only_ms"] = p_core["core_edit_only_ms"]
+                        rec["core_body_cascade_ms"] = p_core.get("core_body_cascade_ms")
                         rec["core_edit_cascade_ms"] = p_core["core_edit_cascade_ms"]
                         print(
                             f"  CoreEdit: 1-crate={_fmt_ms(p_core['core_edit_only_ms'])} | "
-                            f"cascade={_fmt_ms(p_core['core_edit_cascade_ms'])}",
+                            f"body_ec={_fmt_ms(p_core.get('core_body_cascade_ms'))} | "
+                            f"abi_cascade={_fmt_ms(p_core['core_edit_cascade_ms'])}",
                             flush=True,
                         )
                     else:
                         rec["core_edit_only_ms"] = None
+                        rec["core_body_cascade_ms"] = None
                         rec["core_edit_cascade_ms"] = None
                         print(f"  [WARN] core_edit: {p_core['status']} - {p_core.get('error')}", flush=True)
 

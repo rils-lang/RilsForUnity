@@ -77,7 +77,6 @@ namespace Rils.Unity.Editor
         {
             "RilsBehaviour",
             "RilsPhysicsBehaviour",
-            "RilsEventReceiver",
             "OnEvent",
         };
         private static readonly object SessionLock = new object();

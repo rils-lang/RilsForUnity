@@ -63,28 +63,11 @@ namespace Rils.Unity
             internal readonly RilsTraitMethodHandle OnCollisionEnter;
             internal readonly RilsTraitMethodHandle OnCollisionExit;
 
-            internal readonly RilsTraitMethodHandle OnEvent;
-            internal readonly RilsTraitMethodHandle OnEventI32;
-            internal readonly RilsTraitMethodHandle OnEventF32;
-            internal readonly RilsTraitMethodHandle OnEventBool;
-            internal readonly RilsTraitMethodHandle OnEventStr;
-            internal readonly RilsTraitMethodHandle OnEventVec3;
-            internal readonly RilsTraitMethodHandle OnEventObject;
-
             internal bool HasAnyPhysicsHook =>
                 OnTriggerEnter.IsValid
                 || OnTriggerExit.IsValid
                 || OnCollisionEnter.IsValid
                 || OnCollisionExit.IsValid;
-
-            internal bool HasAnyEventHook =>
-                OnEvent.IsValid
-                || OnEventI32.IsValid
-                || OnEventF32.IsValid
-                || OnEventBool.IsValid
-                || OnEventStr.IsValid
-                || OnEventVec3.IsValid
-                || OnEventObject.IsValid;
 
             internal BehaviourMethodTable(
                 RilsTraitMethodHandle awake,
@@ -98,14 +81,7 @@ namespace Rils.Unity
                 RilsTraitMethodHandle onTriggerEnter,
                 RilsTraitMethodHandle onTriggerExit,
                 RilsTraitMethodHandle onCollisionEnter,
-                RilsTraitMethodHandle onCollisionExit,
-                RilsTraitMethodHandle onEvent,
-                RilsTraitMethodHandle onEventI32,
-                RilsTraitMethodHandle onEventF32,
-                RilsTraitMethodHandle onEventBool,
-                RilsTraitMethodHandle onEventStr,
-                RilsTraitMethodHandle onEventVec3,
-                RilsTraitMethodHandle onEventObject)
+                RilsTraitMethodHandle onCollisionExit)
             {
                 Awake = awake;
                 OnEnable = onEnable;
@@ -119,13 +95,6 @@ namespace Rils.Unity
                 OnTriggerExit = onTriggerExit;
                 OnCollisionEnter = onCollisionEnter;
                 OnCollisionExit = onCollisionExit;
-                OnEvent = onEvent;
-                OnEventI32 = onEventI32;
-                OnEventF32 = onEventF32;
-                OnEventBool = onEventBool;
-                OnEventStr = onEventStr;
-                OnEventVec3 = onEventVec3;
-                OnEventObject = onEventObject;
             }
         }
 
@@ -213,54 +182,6 @@ namespace Rils.Unity
             private static readonly RilsHostParameter[] TwoGameObjectArgs =
             {
                 RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-            };
-
-            private static readonly RilsHostParameter[] EventArgs =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-            };
-
-            private static readonly RilsHostParameter[] EventI32Args =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-                new RilsHostParameter(RilsValueTag.I32),
-            };
-
-            private static readonly RilsHostParameter[] EventF32Args =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-                new RilsHostParameter(RilsValueTag.F32),
-            };
-
-            private static readonly RilsHostParameter[] EventBoolArgs =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-                new RilsHostParameter(RilsValueTag.Bool),
-            };
-
-            private static readonly RilsHostParameter[] EventStrArgs =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-                new RilsHostParameter(RilsValueTag.StrRef),
-            };
-
-            private static readonly RilsHostParameter[] EventVec3Args =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
-                RilsHostParameter.NamedValue("unity_engine::Vector3"),
-            };
-
-            private static readonly RilsHostParameter[] EventObjectArgs =
-            {
-                RilsHostParameter.NamedHandle("unity_engine::GameObject"),
-                new RilsHostParameter(RilsValueTag.StrRef),
                 RilsHostParameter.NamedHandle("unity_engine::GameObject"),
             };
 
@@ -460,14 +381,7 @@ namespace Rils.Unity
                     onTriggerEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_enter", TwoGameObjectArgs),
                     onTriggerExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_trigger_exit", TwoGameObjectArgs),
                     onCollisionEnter: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_enter", TwoGameObjectArgs),
-                    onCollisionExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_exit", TwoGameObjectArgs),
-                    onEvent: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event", EventArgs),
-                    onEventI32: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_i32", EventI32Args),
-                    onEventF32: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_f32", EventF32Args),
-                    onEventBool: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_bool", EventBoolArgs),
-                    onEventStr: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_str", EventStrArgs),
-                    onEventVec3: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_vec3", EventVec3Args),
-                    onEventObject: ResolveActiveMethod(entryId, "RilsEventReceiver", "on_event_object", EventObjectArgs));
+                    onCollisionExit: ResolveActiveMethod(entryId, "RilsPhysicsBehaviour", "on_collision_exit", TwoGameObjectArgs));
                 _behaviourMethods[entryId] = table;
                 return table;
             }
@@ -638,85 +552,6 @@ namespace Rils.Unity
                 }
                 finally
                 {
-                    _activeCallDepth--;
-                    _owner.ExitVmCall();
-                }
-
-                DrainDeferred();
-            }
-
-            /// Synchronous re-entrant invocation for 2-argument `RilsEventReceiver::on_event`.
-            internal void InvokeEvent2(
-                RilsUnityOutput output,
-                RilsUnityRuntime runtime,
-                RilsBehaviour behaviour,
-                RilsScriptValue state,
-                RilsTraitMethodHandle method,
-                RilsValue arg0,
-                RilsValue arg1,
-                string methodName)
-            {
-                if (_disposed) return;
-                _activeCallDepth++;
-                _owner.EnterVmCall();
-                long startTicks = Stopwatch.GetTimestamp();
-                try
-                {
-                    using (RilsDiagnosticsHub.EventDispatchMarker.Auto())
-                    using (runtime.PushActiveBehaviour(behaviour))
-                    using (output.PushContext(behaviour))
-                    {
-                        state.CallMethod(method, arg0, arg1);
-                    }
-                }
-                catch (Exception exception)
-                {
-                    behaviour.ReportLifecycleError(methodName, exception);
-                }
-                finally
-                {
-                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
-                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, "event", elapsedMs);
-                    _activeCallDepth--;
-                    _owner.ExitVmCall();
-                }
-
-                DrainDeferred();
-            }
-
-            /// Synchronous re-entrant invocation for 3-argument `RilsEventReceiver::on_event_*`.
-            internal void InvokeEvent3(
-                RilsUnityOutput output,
-                RilsUnityRuntime runtime,
-                RilsBehaviour behaviour,
-                RilsScriptValue state,
-                RilsTraitMethodHandle method,
-                RilsValue arg0,
-                RilsValue arg1,
-                RilsValue arg2,
-                string methodName)
-            {
-                if (_disposed) return;
-                _activeCallDepth++;
-                _owner.EnterVmCall();
-                long startTicks = Stopwatch.GetTimestamp();
-                try
-                {
-                    using (RilsDiagnosticsHub.EventDispatchMarker.Auto())
-                    using (runtime.PushActiveBehaviour(behaviour))
-                    using (output.PushContext(behaviour))
-                    {
-                        state.CallMethod(method, arg0, arg1, arg2);
-                    }
-                }
-                catch (Exception exception)
-                {
-                    behaviour.ReportLifecycleError(methodName, exception);
-                }
-                finally
-                {
-                    double elapsedMs = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
-                    RilsDiagnosticsHub.RecordEntryTiming(behaviour, "event", elapsedMs);
                     _activeCallDepth--;
                     _owner.ExitVmCall();
                 }

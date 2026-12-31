@@ -724,6 +724,11 @@ namespace RilsForUnity.Tests
                 use rils_for_unity::events;
 
                 #[derive(Default)]
+                pub struct PingEvent {
+                    pub value: i32,
+                }
+
+                #[derive(Default)]
                 pub struct DamageEvent {
                     pub amount: i32,
                 }
@@ -735,14 +740,14 @@ namespace RilsForUnity.Tests
 
                 impl RilsBehaviour for EventListenerAgent {
                     fn start(&mut self, host: GameObject) {
-                        events::named::subscribe(host, ""ping"");
+                        events::subscribe::<PingEvent>(host);
                         events::subscribe::<DamageEvent>(host);
                     }
                 }
 
-                impl RilsEventReceiver for EventListenerAgent {
-                    fn on_event_i32(&mut self, _host: GameObject, _name: &str, value: i32) {
-                        self.total += value;
+                impl OnEvent<PingEvent> for EventListenerAgent {
+                    fn on_event(&mut self, _host: GameObject, ev: &PingEvent) {
+                        self.total += ev.value;
                     }
                 }
 
@@ -758,6 +763,11 @@ namespace RilsForUnity.Tests
                 use rils_for_unity::events;
 
                 #[derive(Default)]
+                pub struct PingEvent {
+                    pub value: i32,
+                }
+
+                #[derive(Default)]
                 pub struct DamageEvent {
                     pub amount: i32,
                 }
@@ -769,14 +779,14 @@ namespace RilsForUnity.Tests
 
                 impl RilsBehaviour for EventListenerAgent {
                     fn start(&mut self, host: GameObject) {
-                        events::named::subscribe(host, ""ping"");
+                        events::subscribe::<PingEvent>(host);
                         events::subscribe::<DamageEvent>(host);
                     }
                 }
 
-                impl RilsEventReceiver for EventListenerAgent {
-                    fn on_event_i32(&mut self, _host: GameObject, _name: &str, value: i32) {
-                        self.total += value * 10;
+                impl OnEvent<PingEvent> for EventListenerAgent {
+                    fn on_event(&mut self, _host: GameObject, ev: &PingEvent) {
+                        self.total += ev.value * 10;
                     }
                 }
 
@@ -827,10 +837,10 @@ namespace RilsForUnity.Tests
             entry.Initialize(script, "EventListenerAgent", RilsLifecycleFlags.Start);
 
             var go = new GameObject("EvHrGo");
-            int csNamedSum = 0;
-            int csTypedSum = 0;
-            Action<int> csNamedHandler = v => csNamedSum += v;
-            RilsRawEventHandler csTypedHandler = (in RilsEventView view) => csTypedSum += view.GetI32("amount");
+            int csPingSum = 0;
+            int csDamageSum = 0;
+            RilsRawEventHandler csPingHandler = (in RilsEventView view) => csPingSum += view.GetI32("value");
+            RilsRawEventHandler csDamageHandler = (in RilsEventView view) => csDamageSum += view.GetI32("amount");
 
             try
             {
@@ -843,17 +853,17 @@ namespace RilsForUnity.Tests
                     .GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(behaviour, null);
 
-                RilsEventBus.SubscribeI32("ping", csNamedHandler);
-                RilsEventBus.SubscribeRaw("DamageEvent", csTypedHandler);
+                RilsEventBus.SubscribeRaw("PingEvent", csPingHandler);
+                RilsEventBus.SubscribeRaw("DamageEvent", csDamageHandler);
 
-                // Emit in v1: total = 3 + 5 = 8; csNamedSum = 3; csTypedSum = 5
-                RilsEventBus.EmitI32("ping", 3);
-                RilsEventBus.EmitRaw("DamageEvent", b => b.Set("amount", 5));
+                // Emit in v1: total = 3 + 5 = 8; csPingSum = 3; csDamageSum = 5
+                RilsEventBus.BroadcastRaw("PingEvent", b => b.Set("value", 3));
+                RilsEventBus.BroadcastRaw("DamageEvent", b => b.Set("amount", 5));
 
                 RilsValue totalV1 = behaviour.State!.GetPath(new[] { RilsPathSegment.Field(0) }, out _, out _, out _);
                 Assert.That(totalV1.AsI32(), Is.EqualTo(8));
-                Assert.That(csNamedSum, Is.EqualTo(3));
-                Assert.That(csTypedSum, Is.EqualTo(5));
+                Assert.That(csPingSum, Is.EqualTo(3));
+                Assert.That(csDamageSum, Is.EqualTo(5));
 
                 // Hot-reload to v2 WITHOUT re-running Start()!
                 RilsDapServer? dapBefore = RilsUnityRuntime.Current?.DapServer;
@@ -863,19 +873,19 @@ namespace RilsForUnity.Tests
                 Assert.That(hr.ReloadedCount, Is.EqualTo(1));
                 Assert.That(RilsUnityRuntime.Current?.DapServer, Is.SameAs(dapBefore));
 
-                // Emit again in v2: total = 8 + (4 * 10) + (6 * 2) = 60; csNamedSum = 7; csTypedSum = 11
-                RilsEventBus.EmitI32("ping", 4);
-                RilsEventBus.EmitRaw("DamageEvent", b => b.Set("amount", 6));
+                // Emit again in v2: total = 8 + (4 * 10) + (6 * 2) = 60; csPingSum = 7; csDamageSum = 11
+                RilsEventBus.BroadcastRaw("PingEvent", b => b.Set("value", 4));
+                RilsEventBus.BroadcastRaw("DamageEvent", b => b.Set("amount", 6));
 
                 RilsValue totalV2 = behaviour.State!.GetPath(new[] { RilsPathSegment.Field(0) }, out _, out _, out _);
                 Assert.That(totalV2.AsI32(), Is.EqualTo(60));
-                Assert.That(csNamedSum, Is.EqualTo(7));
-                Assert.That(csTypedSum, Is.EqualTo(11));
+                Assert.That(csPingSum, Is.EqualTo(7));
+                Assert.That(csDamageSum, Is.EqualTo(11));
             }
             finally
             {
-                RilsEventBus.UnsubscribeI32("ping", csNamedHandler);
-                RilsEventBus.UnsubscribeRaw("DamageEvent", csTypedHandler);
+                RilsEventBus.UnsubscribeRaw("PingEvent", csPingHandler);
+                RilsEventBus.UnsubscribeRaw("DamageEvent", csDamageHandler);
                 RilsUnityRuntime.Shutdown();
                 RilsUnityRuntime.CustomArtifactProvider = prevProvider;
                 UnityEngine.Object.DestroyImmediate(go);

@@ -40,7 +40,7 @@ namespace RilsForUnity.Demo
         {
             if (!string.IsNullOrEmpty(_eventName))
             {
-                RilsEventBus.Emit(_eventName);
+                RilsEventBus.BroadcastRaw("mini_game::UiButtonEvent", b => b.Set("action", _eventName));
             }
         }
     }

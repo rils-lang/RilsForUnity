@@ -881,7 +881,7 @@ namespace Rils.Unity
     }
 
     /// Tier 1 zero-recompile dynamic builder for constructing Rils struct or enum events from C#
-    /// (`RilsEventBus.EmitRaw("crate::DamageEvent", b => b.Set("amount", 10).Set("label", "crit"))`).
+    /// (`RilsEventBus.BroadcastRaw("crate::DamageEvent", b => b.Set("amount", 10).Set("label", "crit"))`).
     public sealed class RilsEventBuilder
     {
         private readonly RilsEventTypeSchema _schema;

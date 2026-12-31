@@ -113,7 +113,6 @@ namespace RilsForUnity.Tests
                     secret_accumulator: i32,
                     secret_tag: string,
                     secret_items: Vec<i32>,
-                    last_named: i32,
                     last_typed: i32,
                 }
 
@@ -123,23 +122,15 @@ namespace RilsForUnity.Tests
                         self.secret_tag = ""internal-ok"".to_string();
                         self.secret_items.push(10);
                         self.secret_items.push(20);
-                        events::named::subscribe(host, ""ping_named"");
                         events::subscribe::<PingEvent>(host);
                     }
 
-                    fn update(&mut self, host: GameObject, _dt: f32) {
+                    fn update(&mut self, _host: GameObject, _dt: f32) {
                         self.visible_count += 1;
                         self.secret_accumulator += 1;
                         if self.visible_count == 1 {
-                            events::named::emit_i32(""ping_named"", 99);
-                            events::emit(PingEvent { code: 42, label: ""hello"".to_string() });
+                            events::broadcast(PingEvent { code: 42, label: ""hello"".to_string() });
                         }
-                    }
-                }
-
-                impl RilsEventReceiver for DiagActor {
-                    fn on_event_i32(&mut self, _host: GameObject, _name: &str, value: i32) {
-                        self.last_named = value;
                     }
                 }
 
@@ -192,18 +183,11 @@ namespace RilsForUnity.Tests
                 RilsEntryTimingStat? actorStat = snap.EntryStats.FirstOrDefault(s => s.EntryId == "DiagActor");
                 Assert.That(actorStat, Is.Not.Null, "Expected DiagActor in EntryStats.");
                 Assert.That(actorStat!.UpdateCalls, Is.EqualTo(2));
-                Assert.That(actorStat.EventCalls, Is.GreaterThanOrEqualTo(2));
+                Assert.That(actorStat.EventCalls, Is.GreaterThanOrEqualTo(1));
                 Assert.That(actorStat.ActiveInstances, Is.EqualTo(1));
 
                 // 2. Event Subscriptions & Event Trace
-                Assert.That(snap.EventSubscriptions.Any(s => !s.IsTyped && s.EventName == "ping_named" && s.RilsSubscriberCount == 1), Is.True);
                 Assert.That(snap.EventSubscriptions.Any(s => s.IsTyped && s.EventName.EndsWith("PingEvent") && s.RilsSubscriberCount == 1), Is.True);
-
-                RilsEventTraceRecord? namedTrace = snap.EventTrace.FirstOrDefault(e => e.EventName == "ping_named");
-                Assert.That(namedTrace, Is.Not.Null, "Expected ping_named in EventTrace.");
-                Assert.That(namedTrace!.Mode, Is.EqualTo(RilsEventTraceMode.Broadcast));
-                Assert.That(namedTrace.PayloadSummary, Is.EqualTo("99"));
-                Assert.That(namedTrace.ReceiverCount, Is.EqualTo(1));
 
                 RilsEventTraceRecord? typedTrace = snap.EventTrace.FirstOrDefault(e => e.EventName.EndsWith("PingEvent"));
                 Assert.That(typedTrace, Is.Not.Null, "Expected PingEvent in EventTrace.");

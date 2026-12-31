@@ -423,223 +423,6 @@ namespace RilsForUnity.Tests
         }
 
         [Test]
-        public void CrossCrate_EventBus_EmitSendAutoCleanupAndCSharpInterop()
-        {
-            string emitterDir = $"{_tempRootAssetDir}/emitter_crate";
-            string listenerDir = $"{_tempRootAssetDir}/listener_crate";
-
-            string emitterManifest = CreateCrate(
-                emitterDir,
-                "emitter_crate",
-                extraDependencies: string.Empty,
-                libSource: @"
-                    use unity_engine::*;
-                    use rils_for_unity::events;
-
-                    pub struct SameCrateSink {
-                        pub direct_total: i32,
-                    }
-
-                    impl Default for SameCrateSink {
-                        fn default() -> SameCrateSink {
-                            SameCrateSink { direct_total: 0 }
-                        }
-                    }
-
-                    impl RilsBehaviour for SameCrateSink {}
-
-                    impl RilsEventReceiver for SameCrateSink {
-                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
-                            if name == ""ping"" {
-                                self.direct_total += value;
-                            }
-                        }
-                    }
-
-                    pub struct Broadcaster {
-                        pub cross_target: Option<GameObject>,
-                        pub same_target: Option<GameObject>,
-                    }
-
-                    impl Default for Broadcaster {
-                        fn default() -> Broadcaster {
-                            Broadcaster {
-                                cross_target: None,
-                                same_target: None,
-                            }
-                        }
-                    }
-
-                    impl RilsBehaviour for Broadcaster {
-                        fn start(&mut self, host: GameObject) {
-                            events::named::emit(""boss_spawned"");
-                            events::named::emit_i32(""score"", 250);
-                            events::named::emit_str(""boss_spawned"", ""dragon"");
-                            events::named::emit_vec3(""boss_spawned"", Vector3::new(7.0, 8.0, 9.0));
-                            events::named::emit_object(""boss_spawned"", host);
-
-                            if let Some(target) = self.cross_target {
-                                events::named::send_i32(target, ""direct_heal"", 50);
-                            }
-                            if let Some(same) = self.same_target {
-                                // Re-entrant synchronous same-crate send!
-                                events::named::send_i32(same, ""ping"", 33);
-                            }
-                        }
-                    }
-                ");
-
-            string listenerManifest = CreateCrate(
-                listenerDir,
-                "listener_crate",
-                extraDependencies: string.Empty,
-                libSource: @"
-                    use unity_engine::*;
-                    use rils_for_unity::events;
-
-                    pub struct ScoreListener {
-                        pub unit_count: i32,
-                        pub score: i32,
-                        pub boss_name: string,
-                        pub pos_sum: f32,
-                        pub got_object: i32,
-                        pub healed: i32,
-                        pub note: string,
-                    }
-
-                    impl Default for ScoreListener {
-                        fn default() -> ScoreListener {
-                            ScoreListener {
-                                unit_count: 0,
-                                score: 0,
-                                boss_name: """".to_string(),
-                                pos_sum: 0.0,
-                                got_object: 0,
-                                healed: 0,
-                                note: """".to_string(),
-                            }
-                        }
-                    }
-
-                    impl RilsBehaviour for ScoreListener {
-                        fn on_enable(&mut self, host: GameObject) {
-                            events::named::subscribe(host, ""boss_spawned"");
-                            events::named::subscribe(host, ""score"");
-                        }
-                    }
-
-                    impl RilsEventReceiver for ScoreListener {
-                        fn on_event(&mut self, _host: GameObject, name: &str) {
-                            if name == ""boss_spawned"" {
-                                self.unit_count += 1;
-                            }
-                        }
-
-                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
-                            if name == ""score"" {
-                                self.score += value;
-                            } else if name == ""direct_heal"" {
-                                self.healed += value;
-                            }
-                        }
-
-                        fn on_event_str(&mut self, _host: GameObject, name: &str, value: &str) {
-                            if name == ""boss_spawned"" {
-                                self.boss_name = value.to_string();
-                            } else if name == ""direct_note"" {
-                                self.note = value.to_string();
-                            }
-                        }
-
-                        fn on_event_vec3(&mut self, _host: GameObject, name: &str, value: Vector3) {
-                            if name == ""boss_spawned"" {
-                                self.pos_sum = value.x() + value.y() + value.z();
-                            }
-                        }
-
-                        fn on_event_object(&mut self, _host: GameObject, name: &str, _value: GameObject) {
-                            if name == ""boss_spawned"" {
-                                self.got_object += 1;
-                            }
-                        }
-                    }
-                ");
-
-            RilsEntryAsset broadcasterEntry = FindEntry(emitterManifest, "Broadcaster");
-            RilsEntryAsset sameSinkEntry = FindEntry(emitterManifest, "SameCrateSink");
-            RilsEntryAsset listenerEntry = FindEntry(listenerManifest, "ScoreListener");
-
-            var listenerGo = new GameObject("EventListener");
-            var sameSinkGo = new GameObject("SameCrateSink");
-            var broadcasterGo = new GameObject("EventBroadcaster");
-
-            int csReceivedScore = 0;
-            void OnCsScore(int s) => csReceivedScore += s;
-
-            try
-            {
-                RilsBehaviour listener = AttachBehaviour(listenerGo, listenerEntry);
-                RilsBehaviour sameSink = AttachBehaviour(sameSinkGo, sameSinkEntry);
-                RilsBehaviour broadcaster = AttachBehaviour(broadcasterGo, broadcasterEntry);
-                broadcaster.SetSerializedFieldOverride(new RilsSerializedFieldValue
-                {
-                    Name = "cross_target",
-                    HasOverride = true,
-                    IsOptionNone = false,
-                    ObjectValue = listenerGo,
-                });
-                broadcaster.SetSerializedFieldOverride(new RilsSerializedFieldValue
-                {
-                    Name = "same_target",
-                    HasOverride = true,
-                    IsOptionNone = false,
-                    ObjectValue = sameSinkGo,
-                });
-
-                InvokeHook(listener, "Awake");
-                InvokeHook(sameSink, "Awake");
-                InvokeHook(broadcaster, "Awake");
-
-                RilsEventBus.SubscribeI32("score", OnCsScore);
-
-                // Broadcaster emits global events + targeted cross-crate send + targeted same-crate send!
-                InvokeHook(broadcaster, "Start");
-
-                Assert.AreEqual(1, RilsUnityRuntime.Current!.LoadedProgramCount);
-                Assert.GreaterOrEqual(RilsUnityRuntime.Current!.LoadedCrateCount, 3);
-                Assert.AreEqual(1, ReadI32Field(listener, "unit_count"));
-                Assert.AreEqual(250, ReadI32Field(listener, "score"));
-                Assert.AreEqual("dragon", ReadStringField(listener, "boss_name"));
-                Assert.That(ReadF32Field(listener, "pos_sum"), Is.EqualTo(24.0f).Within(1e-4f));
-                Assert.AreEqual(1, ReadI32Field(listener, "got_object"));
-                Assert.AreEqual(50, ReadI32Field(listener, "healed"));
-                Assert.AreEqual(33, ReadI32Field(sameSink, "direct_total"));
-                Assert.AreEqual(250, csReceivedScore);
-
-                // C# -> Rils bidirectional EmitI32 + SendStr!
-                RilsEventBus.EmitI32("score", 100);
-                RilsEventBus.SendStr(listenerGo, "direct_note", "from_cs");
-                Assert.AreEqual(350, ReadI32Field(listener, "score"));
-                Assert.AreEqual("from_cs", ReadStringField(listener, "note"));
-                Assert.AreEqual(350, csReceivedScore);
-
-                // Auto-unsubscribe on OnDisable!
-                InvokeHook(listener, "OnDisable");
-                RilsEventBus.EmitI32("score", 999);
-                Assert.AreEqual(350, ReadI32Field(listener, "score"));
-                Assert.AreEqual(1349, csReceivedScore);
-
-                RilsEventBus.UnsubscribeI32("score", OnCsScore);
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(broadcasterGo);
-                UnityEngine.Object.DestroyImmediate(sameSinkGo);
-                UnityEngine.Object.DestroyImmediate(listenerGo);
-            }
-        }
-
-        [Test]
         public void DeferredEventDispatch_ListenerReadsEmitterStateWithoutBorrowConflict_AndSelfSendWorks()
         {
             string crateDir = $"{_tempRootAssetDir}/deferred_bus_crate";
@@ -650,6 +433,21 @@ namespace RilsForUnity.Tests
                 libSource: @"
                     use unity_engine::*;
                     use rils_for_unity::{behaviour, events};
+
+                    #[derive(Default)]
+                    pub struct SelfPingEvent {
+                        pub value: i32,
+                    }
+
+                    #[derive(Default)]
+                    pub struct RoundDoneEvent {
+                        pub wave: i32,
+                    }
+
+                    #[derive(Default)]
+                    pub struct Wave2AckEvent {
+                        pub bonus: i32,
+                    }
 
                     pub struct Producer {
                         pub score: i32,
@@ -671,32 +469,34 @@ namespace RilsForUnity.Tests
 
                     impl RilsBehaviour for Producer {
                         fn awake(&mut self, host: GameObject) {
-                            events::named::subscribe(host, ""wave2_ack"");
+                            events::subscribe::<Wave2AckEvent>(host);
                         }
 
                         fn start(&mut self, host: GameObject) {
                             self.consumer_ref = behaviour::get::<Consumer>(host);
                             // Re-entrant self-send during start() must defer cleanly instead of throwing borrow error.
-                            events::named::send_i32(host, ""self_ping"", 42);
+                            events::send(host, SelfPingEvent { value: 42 });
                         }
 
                         fn update(&mut self, _host: GameObject, _dt: f32) {
                             if self.score == 0 {
                                 self.score = 777;
-                                // Emitted inside batch update(&mut self); Consumer's on_event_i32 reads Producer!
-                                events::named::emit_i32(""round_done"", 1);
+                                // Emitted inside batch update(&mut self); Consumer's OnEvent reads Producer!
+                                events::broadcast(RoundDoneEvent { wave: 1 });
                             }
                         }
                     }
 
-                    impl RilsEventReceiver for Producer {
-                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
-                            if name == ""self_ping"" {
-                                self.self_pings += value;
-                            } else if name == ""wave2_ack"" {
-                                if let Some(c) = self.consumer_ref {
-                                    self.ack_from_consumer = c.read(|x: &Consumer| x.observed_score) + value;
-                                }
+                    impl OnEvent<SelfPingEvent> for Producer {
+                        fn on_event(&mut self, _host: GameObject, ev: &SelfPingEvent) {
+                            self.self_pings += ev.value;
+                        }
+                    }
+
+                    impl OnEvent<Wave2AckEvent> for Producer {
+                        fn on_event(&mut self, _host: GameObject, ev: &Wave2AckEvent) {
+                            if let Some(c) = self.consumer_ref {
+                                self.ack_from_consumer = c.read(|x: &Consumer| x.observed_score) + ev.bonus;
                             }
                         }
                     }
@@ -717,7 +517,7 @@ namespace RilsForUnity.Tests
 
                     impl RilsBehaviour for Consumer {
                         fn awake(&mut self, host: GameObject) {
-                            events::named::subscribe(host, ""round_done"");
+                            events::subscribe::<RoundDoneEvent>(host);
                         }
 
                         fn start(&mut self, host: GameObject) {
@@ -725,15 +525,13 @@ namespace RilsForUnity.Tests
                         }
                     }
 
-                    impl RilsEventReceiver for Consumer {
-                        fn on_event_i32(&mut self, _host: GameObject, name: &str, value: i32) {
-                            if name == ""round_done"" {
-                                if let Some(p) = self.producer_ref {
-                                    // Must NOT throw 'script reference handle is currently borrowed'!
-                                    self.observed_score = p.read(|x: &Producer| x.score);
-                                    // Cascading wave 2 event back to Producer!
-                                    events::named::emit_i32(""wave2_ack"", value * 10);
-                                }
+                    impl OnEvent<RoundDoneEvent> for Consumer {
+                        fn on_event(&mut self, _host: GameObject, ev: &RoundDoneEvent) {
+                            if let Some(p) = self.producer_ref {
+                                // Must NOT throw 'script reference handle is currently borrowed'!
+                                self.observed_score = p.read(|x: &Producer| x.score);
+                                // Cascading wave 2 event back to Producer!
+                                events::broadcast(Wave2AckEvent { bonus: ev.wave * 10 });
                             }
                         }
                     }
@@ -757,8 +555,8 @@ namespace RilsForUnity.Tests
                 Assert.AreEqual(42, ReadI32Field(producer, "self_pings"));
                 Assert.IsNull(producer.LastErrorMessage);
 
-                // Tick Update batch: Producer mutates score=777 & emits 'round_done' ->
-                // deferred until batch completes -> Consumer reads Producer.score==777 & emits wave2_ack ->
+                // Tick Update batch: Producer mutates score=777 & emits RoundDoneEvent ->
+                // deferred until batch completes -> Consumer reads Producer.score==777 & emits Wave2AckEvent ->
                 // Producer reads Consumer.observed_score==777 + 10 == 787!
                 RilsUnityRuntime.Current!.TickUpdates(0.016f);
 
@@ -767,12 +565,17 @@ namespace RilsForUnity.Tests
                 Assert.AreEqual(777, ReadI32Field(consumer, "observed_score"));
                 Assert.AreEqual(787, ReadI32Field(producer, "ack_from_consumer"));
 
-                // Explicit C# EmitDeferred + FlushDeferred!
-                RilsEventBus.EmitDeferredI32("wave2_ack", 5);
+                // Explicit C# BroadcastDeferredRaw + FlushDeferred!
+                RilsEventBus.BroadcastDeferredRaw("deferred_bus_crate::Wave2AckEvent", b => b.Set("bonus", 5));
                 Assert.AreEqual(1, RilsEventBus.PendingDeferredCount);
                 Assert.AreEqual(787, ReadI32Field(producer, "ack_from_consumer"));
                 RilsEventBus.FlushDeferred();
                 Assert.AreEqual(0, RilsEventBus.PendingDeferredCount);
+                Assert.AreEqual(782, ReadI32Field(producer, "ack_from_consumer"));
+
+                // Auto-unsubscribe on OnDisable!
+                InvokeHook(producer, "OnDisable");
+                RilsEventBus.BroadcastRaw("deferred_bus_crate::Wave2AckEvent", b => b.Set("bonus", 99));
                 Assert.AreEqual(782, ReadI32Field(producer, "ack_from_consumer"));
             }
             finally
@@ -848,14 +651,14 @@ namespace RilsForUnity.Tests
 
                     impl RilsBehaviour for TypedEmitter {
                         fn start(&mut self, host: GameObject) {
-                            events::emit(DamageEvent {
+                            events::broadcast(DamageEvent {
                                 amount: 25,
                                 label: ""slash"".to_string(),
                                 hit_point: Vector3::new(1.0, 2.0, 3.0),
                                 attacker: Some(host),
                                 meta: HitMeta { critical: true, multiplier: 2.5_f32 },
                             });
-                            events::emit(CombatAction::Skill {
+                            events::broadcast(CombatAction::Skill {
                                 name: ""fireball"".to_string(),
                                 power: 90,
                             });
@@ -1004,15 +807,15 @@ namespace RilsForUnity.Tests
                 Assert.AreEqual("Skill", csRawEnumVariant);
                 Assert.AreEqual(90, csRawSkillPower);
 
-                // 2. Tier 1 C# -> Rils: EmitRaw struct & EmitRaw tagged payload enum!
-                RilsEventBus.EmitRaw("typed_events_shared::DamageEvent", b => b
+                // 2. Tier 1 C# -> Rils: BroadcastRaw struct & BroadcastRaw tagged payload enum!
+                RilsEventBus.BroadcastRaw("typed_events_shared::DamageEvent", b => b
                     .Set("amount", 15)
                     .Set("label", "cs_bolt")
                     .Set("hit_point", new Vector3(4f, 5f, 6f))
                     .Set("attacker", listenerGo)
                     .SetStruct("meta", m => m.Set("critical", true).Set("multiplier", 3.0f)));
 
-                RilsEventBus.EmitRaw("typed_events_shared::CombatAction", b => b
+                RilsEventBus.BroadcastRaw("typed_events_shared::CombatAction", b => b
                     .SetVariant("Skill")
                     .Set("name", "ice_lance")
                     .Set("power", 40));
@@ -1028,7 +831,7 @@ namespace RilsForUnity.Tests
 
                 // 3. Auto-unsubscribe on OnDisable!
                 InvokeHook(listener, "OnDisable");
-                RilsEventBus.EmitRaw("typed_events_shared::DamageEvent", b => b.Set("amount", 999));
+                RilsEventBus.BroadcastRaw("typed_events_shared::DamageEvent", b => b.Set("amount", 999));
                 Assert.AreEqual(40, ReadI32Field(listener, "total_damage"));
                 Assert.AreEqual(1039, csRawDamage);
 
@@ -1145,7 +948,7 @@ namespace RilsForUnity.Tests
                             let mut bonuses = Vec::new();
                             bonuses.push(3);
                             bonuses.push(7);
-                            events::emit(ScoreEvent {
+                            events::broadcast(ScoreEvent {
                                 delta: 50,
                                 reason: ""rils_clear"".to_string(),
                                 bonuses: bonuses,
@@ -1181,7 +984,7 @@ namespace RilsForUnity.Tests
             StringAssert.Contains("RilsEventCodecRegistry.Register(new ScoreEvent.__Codec());", code);
             StringAssert.Contains("RilsEventCodecRegistry.Register(new MatchSignal.__Codec());", code);
 
-            // 2. Verify Tier 2 strongly-typed RilsEventBus.Subscribe<T> / Emit<T> / EmitDeferred<T> / Send<T>!
+            // 2. Verify Tier 2 strongly-typed RilsEventBus.Subscribe<T> / Broadcast<T> / BroadcastDeferred<T> / Send<T>!
             RilsEventCodecRegistry.Register(new TestScoreEvent.Codec());
             RilsEntryAsset trackerEntry = FindEntry(manifestPath, "ScoreTracker");
             var go = new GameObject("Tier2Tracker");
@@ -1215,8 +1018,8 @@ namespace RilsForUnity.Tests
                 Assert.AreEqual("rils_clear", csLastReason);
                 Assert.AreEqual(10, csBonusSum);
 
-                // C# Emit<TestScoreEvent> -> Rils OnEvent<ScoreEvent> + C# Subscribe<TestScoreEvent>
-                RilsEventBus.Emit(new TestScoreEvent
+                // C# Broadcast<TestScoreEvent> -> Rils OnEvent<ScoreEvent> + C# Subscribe<TestScoreEvent>
+                RilsEventBus.Broadcast(new TestScoreEvent
                 {
                     Delta = 25,
                     Reason = "cs_bonus",
@@ -1228,8 +1031,8 @@ namespace RilsForUnity.Tests
                 Assert.AreEqual(75, csTotal);
                 Assert.AreEqual(30, csBonusSum);
 
-                // C# EmitDeferred<TestScoreEvent> + FlushDeferred + Send<TestScoreEvent>
-                RilsEventBus.EmitDeferred(new TestScoreEvent
+                // C# BroadcastDeferred<TestScoreEvent> + FlushDeferred + Send<TestScoreEvent>
+                RilsEventBus.BroadcastDeferred(new TestScoreEvent
                 {
                     Delta = 10,
                     Reason = "cs_deferred",

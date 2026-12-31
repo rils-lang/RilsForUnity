@@ -880,6 +880,24 @@ namespace Rils.Unity
             }
         }
 
+        /// Captures the full live runtime state (both public and private fields) using the old VM's
+        /// live type schema, enabling field-name-based schema evolution across hot-reloads.
+        internal RilsHotReloadNode? CaptureSchemaLiveStateSnapshot(
+            Dictionary<string, RilsEventTypeSchema?> schemaCache)
+        {
+            if (!HasLiveState || _entry == null || _state == null || _program == null || _runtime == null)
+            {
+                return null;
+            }
+            string runtimeTypeName = _entry.IsProjectBacked ? _entry.CanonicalTypeName : _entry.EntryId;
+            RilsEventTypeSchema? schema = RilsHotReloadMigrator.GetOrParseSchema(
+                _program.Instance,
+                runtimeTypeName,
+                schemaCache);
+            if (schema == null) return null;
+            return RilsHotReloadMigrator.Capture(_state, _runtime.Handles, schema);
+        }
+
         /// Captures all live serialized field values (including nested structs, enums, and collections)
         /// from the running VM instance so PlayMode hot-reload preserves in-memory gameplay state.
         internal Dictionary<string, RilsSerializedFieldValue> CaptureLiveStateSnapshot()
@@ -1068,10 +1086,12 @@ namespace Rils.Unity
         }
 
         /// Rebinds this behaviour onto a freshly hot-reloaded `RilsUnityRuntime` and restores
-        /// its previously captured live field values.
+        /// its previously captured live field values by field name against the new VM's live schema.
         internal bool ReattachAfterHotReload(
             RilsUnityRuntime newRuntime,
-            Dictionary<string, RilsSerializedFieldValue>? liveSnapshot)
+            RilsHotReloadNode? schemaSnapshot,
+            Dictionary<string, RilsSerializedFieldValue>? legacySnapshot,
+            Dictionary<string, RilsEventTypeSchema?> newSchemaCache)
         {
             if (_destroyed || _entry == null || newRuntime == null) return false;
 
@@ -1085,7 +1105,22 @@ namespace Rils.Unity
                 string runtimeTypeName = _entry.IsProjectBacked ? _entry.CanonicalTypeName : _entry.EntryId;
                 _methods = _program.GetOrResolveBehaviourMethods(runtimeTypeName);
 
-                List<RilsFieldPathOverride> overrides = BuildInitialPathOverrides(_entry, _runtime, liveSnapshot);
+                List<RilsFieldPathOverride> overrides;
+                RilsEventTypeSchema? newSchema = schemaSnapshot != null
+                    ? RilsHotReloadMigrator.GetOrParseSchema(_program.Instance, runtimeTypeName, newSchemaCache)
+                    : null;
+                if (schemaSnapshot != null && newSchema != null)
+                {
+                    overrides = RilsHotReloadMigrator.BuildMigrationOverrides(
+                        schemaSnapshot,
+                        newSchema,
+                        _runtime.Handles);
+                }
+                else
+                {
+                    overrides = BuildInitialPathOverrides(_entry, _runtime, legacySnapshot);
+                }
+
                 _state = _program.Instance.CreateValueWithPathOverrides(runtimeTypeName, overrides);
                 _runtime.RegisterBehaviourHandle(_state.RawHandle, this);
 

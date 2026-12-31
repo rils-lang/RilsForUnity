@@ -1444,14 +1444,20 @@ namespace Rils.Unity
                 return new RilsHotReloadResult(0, 0, 0, 0, string.Empty);
             }
 
-            var liveEntries = new List<(RilsBehaviour Behaviour, Dictionary<string, RilsSerializedFieldValue> Snapshot)>(
-                oldRuntime._behaviours.Count);
+            var oldSchemaCache = new Dictionary<string, RilsEventTypeSchema?>(StringComparer.Ordinal);
+            var liveEntries = new List<(
+                RilsBehaviour Behaviour,
+                RilsHotReloadNode? SchemaSnapshot,
+                Dictionary<string, RilsSerializedFieldValue>? LegacySnapshot)>(oldRuntime._behaviours.Count);
 
             foreach (RilsBehaviour behaviour in oldRuntime._behaviours)
             {
                 if (behaviour == null || behaviour.IsReleased || behaviour.Entry == null) continue;
-                Dictionary<string, RilsSerializedFieldValue> snap = behaviour.CaptureLiveStateSnapshot();
-                liveEntries.Add((behaviour, snap));
+                RilsHotReloadNode? schemaSnap = behaviour.CaptureSchemaLiveStateSnapshot(oldSchemaCache);
+                Dictionary<string, RilsSerializedFieldValue>? legacySnap = schemaSnap == null
+                    ? behaviour.CaptureLiveStateSnapshot()
+                    : null;
+                liveEntries.Add((behaviour, schemaSnap, legacySnap));
             }
 
             // Detach all active behaviours without triggering OnDestroy before disposing the old VM.
@@ -1471,15 +1477,20 @@ namespace Rils.Unity
             if (liveEntries.Count > 0)
             {
                 RilsUnityRuntime newRuntime = GetOrCreate();
+                var newSchemaCache = new Dictionary<string, RilsEventTypeSchema?>(StringComparer.Ordinal);
                 _hotReloadGeneration++;
                 for (int i = 0; i < liveEntries.Count; i++)
                 {
-                    (RilsBehaviour behaviour, Dictionary<string, RilsSerializedFieldValue> snapshot) = liveEntries[i];
+                    (RilsBehaviour behaviour, RilsHotReloadNode? schemaSnap, Dictionary<string, RilsSerializedFieldValue>? legacySnap) = liveEntries[i];
                     if (behaviour == null) continue;
-                    if (behaviour.ReattachAfterHotReload(newRuntime, snapshot))
+                    if (behaviour.ReattachAfterHotReload(newRuntime, schemaSnap, legacySnap, newSchemaCache))
                     {
                         reloaded++;
-                        if (snapshot.Count > 0) preserved++;
+                        if ((schemaSnap?.Fields != null && schemaSnap.Fields.Count > 0)
+                            || (legacySnap != null && legacySnap.Count > 0))
+                        {
+                            preserved++;
+                        }
                     }
                     else
                     {

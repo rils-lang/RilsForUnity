@@ -477,5 +477,243 @@ namespace RilsForUnity.Tests
                 }
             }
         }
+
+        [Test]
+        public void HotReloadSchemaEvolution_InsertsReordersDeletesFieldsPreservesPrivateStructsVecEnumsAndHandles()
+        {
+            const string v1Source = @"
+                use unity_engine::*;
+
+                #[derive(Default)]
+                pub struct Example {
+                    pub hp: i32,
+                    pub name: string,
+                }
+
+                #[derive(Default)]
+                pub enum Mode {
+                    #[default]
+                    Idle,
+                    Active { speed: f32, tag: string },
+                }
+
+                #[derive(Default)]
+                pub struct EvolutionAgent {
+                    pub ticks: i32,
+                    pub old_removed: i32,
+                    pub changed_type: i32,
+                    secret_counter: i32,
+                    example: Example,
+                    items: Vec<Example>,
+                    mode: Mode,
+                    target: Option<GameObject>,
+                }
+
+                impl RilsBehaviour for EvolutionAgent {
+                    fn update(&mut self, host: GameObject, _dt: f32) {
+                        self.ticks = 7;
+                        self.old_removed = 99;
+                        self.changed_type = 123;
+                        self.secret_counter = 42;
+                        self.example = Example { hp: 88, name: ""hero"".to_string() };
+                        self.items = vec![
+                            Example { hp: 11, name: ""a"".to_string() },
+                            Example { hp: 22, name: ""b"".to_string() },
+                        ];
+                        self.mode = Mode::Active { speed: 5.5, tag: ""run"".to_string() };
+                        self.target = Some(host);
+                    }
+                }
+            ";
+
+            // v2:
+            // - Example: inserts `armor` at index 0, swaps `name`/`hp`, appends `crit` (custom Default)
+            // - Mode: inserts `Paused` at index 0 (shifting `Active` 1 -> 2), reorders/adds `boost` in `Active`
+            // - EvolutionAgent: inserts `inserted_first` at index 0, deletes `old_removed`,
+            //   changes `changed_type` from i32 -> string, and shuffles field order!
+            const string v2Source = @"
+                use unity_engine::*;
+
+                pub struct Example {
+                    pub armor: i32,
+                    pub name: string,
+                    pub hp: i32,
+                    pub crit: f32,
+                }
+
+                impl Default for Example {
+                    fn default() -> Example {
+                        Example { armor: 5, name: """".to_string(), hp: 0, crit: 1.5 }
+                    }
+                }
+
+                #[derive(Default)]
+                pub enum Mode {
+                    #[default]
+                    Paused,
+                    Idle,
+                    Active { boost: i32, tag: string, speed: f32 },
+                }
+
+                pub struct EvolutionAgent {
+                    pub inserted_first: i32,
+                    pub verify_code: i32,
+                    target: Option<GameObject>,
+                    mode: Mode,
+                    items: Vec<Example>,
+                    example: Example,
+                    secret_counter: i32,
+                    pub changed_type: string,
+                    pub ticks: i32,
+                }
+
+                impl Default for EvolutionAgent {
+                    fn default() -> EvolutionAgent {
+                        EvolutionAgent {
+                            inserted_first: 777,
+                            verify_code: 0,
+                            target: None,
+                            mode: Mode::Paused,
+                            items: Vec::new(),
+                            example: Example::default(),
+                            secret_counter: 0,
+                            changed_type: ""reset"".to_string(),
+                            ticks: 0,
+                        }
+                    }
+                }
+
+                impl RilsBehaviour for EvolutionAgent {
+                    fn update(&mut self, host: GameObject, _dt: f32) {
+                        let mut ok: i32 = 1;
+                        if self.inserted_first != 777 { ok = -1; }
+                        if self.ticks != 7 { ok = -2; }
+                        if self.secret_counter != 42 { ok = -3; }
+                        if self.changed_type != ""reset"" { ok = -4; }
+                        if self.example.armor != 5 || self.example.hp != 88 || self.example.name != ""hero"" || self.example.crit != 1.5 {
+                            ok = -5;
+                        }
+                        if self.items.len() != 2 { ok = -6; }
+                        else if self.items[0].hp != 11 || self.items[0].name != ""a"" || self.items[0].armor != 5 { ok = -7; }
+                        else if self.items[1].hp != 22 || self.items[1].name != ""b"" || self.items[1].crit != 1.5 { ok = -8; }
+
+                        match &self.mode {
+                            Mode::Active { boost, tag, speed } => {
+                                if *boost != 0 || tag != ""run"" || *speed != 5.5 { ok = -9; }
+                            }
+                            _ => { ok = -10; }
+                        }
+
+                        match &self.target {
+                            Some(go) => {
+                                if *go != host { ok = -11; }
+                            }
+                            None => { ok = -12; }
+                        }
+
+                        self.verify_code = ok;
+                    }
+                }
+            ";
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_schema_evo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            Assert.That(
+                RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(out _, out string builtInFull),
+                Is.True);
+
+            byte[] CompileCrate(string subName, string source)
+            {
+                string crateDir = Path.Combine(tempDir, subName);
+                string srcDir = Path.Combine(crateDir, "src");
+                Directory.CreateDirectory(srcDir);
+                string manifestFull = Path.Combine(crateDir, "rils.toml");
+                string relBuiltIn = RilsProjectManifest.ComputeRelativeDirectoryPath(manifestFull, builtInFull);
+                string toml =
+                    $"[project]\nname = \"schema_evo_crate\"\nsrc = [\"src\"]\n\n" +
+                    $"[dependencies.rils_for_unity]\npath = \"{relBuiltIn}\"\nprelude = true\n";
+                File.WriteAllText(manifestFull, toml, new UTF8Encoding(false));
+                string filePath = Path.Combine(srcDir, "lib.rils");
+                File.WriteAllText(filePath, source, new UTF8Encoding(false));
+                RilsEditorCompilerSession.CompileEntry(
+                    filePath,
+                    RilsBytecodePruneSetting.None,
+                    out byte[] bytecode,
+                    out _,
+                    out _);
+                return bytecode;
+            }
+
+            byte[] v1Bytes = CompileCrate("v1", v1Source);
+            byte[] v2Bytes = CompileCrate("v2", v2Source);
+
+            const string artifactKey = "schema_evo_test.rilsbc";
+            var provider = new MemoryBytecodeProvider(artifactKey, v1Bytes);
+            IRilsArtifactProvider? prevProvider = RilsUnityRuntime.CustomArtifactProvider;
+            var script = ScriptableObject.CreateInstance<RilsScriptAsset>();
+            script.Initialize("Assets/Fake/schema_evo.rils", artifactKey, string.Empty, true);
+            // Intentionally give ONLY stale v1 serialized field schema (no private fields, old indices)
+            // to prove migration uses live VM schemas rather than stale AssetImporter indices.
+            var staleV1Schemas = new[]
+            {
+                new RilsSerializedFieldSchema
+                {
+                    FieldIndex = 0,
+                    Name = "ticks",
+                    DisplayName = "Ticks",
+                    RilsType = "i32",
+                    InnerTypeName = "i32",
+                    Kind = RilsSerializedFieldKind.Int,
+                },
+            };
+            var entry = ScriptableObject.CreateInstance<RilsEntryAsset>();
+            entry.Initialize(script, "EvolutionAgent", RilsLifecycleFlags.Update, serializedFields: staleV1Schemas);
+
+            var go = new GameObject("SchemaEvoGo");
+            try
+            {
+                RilsUnityRuntime.Shutdown();
+                RilsUnityRuntime.CustomArtifactProvider = provider;
+
+                RilsBehaviour behaviour = RilsDragDropAttacher.AttachEntry(go, entry);
+                Assert.That(behaviour.EnsureStateCreated(), Is.True);
+                typeof(RilsBehaviour)
+                    .GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(behaviour, null);
+
+                // Tick 1 frame in v1 to populate all public + private fields, nested Example, Vec<Example>, Mode::Active, and GameObject handle.
+                RilsUnityRuntime.Current!.TickUpdates(0.016f);
+
+                // Swap to v2 and hot-reload without updating `entry.SerializedFields`!
+                provider.Bytecode = v2Bytes;
+                RilsHotReloadResult result = RilsUnityRuntime.HotReloadInPlace();
+                Assert.That(result.FailedCount, Is.EqualTo(0), result.ErrorMessage);
+                Assert.That(result.ReloadedCount, Is.EqualTo(1));
+                Assert.That(result.PreservedStateCount, Is.EqualTo(1));
+
+                // Tick 1 frame in v2 so v2::update validates every migrated field in live VM memory!
+                RilsUnityRuntime.Current!.TickUpdates(0.016f);
+
+                // Read `verify_code` (field index 1 in v2) directly from the live VM state!
+                RilsValue verifyVal = behaviour.State!.GetPath(
+                    new[] { RilsPathSegment.Field(1) },
+                    out _,
+                    out _,
+                    out _);
+                Assert.That(verifyVal.AsI32(), Is.EqualTo(1), "v2 migration verification failed with error code");
+            }
+            finally
+            {
+                RilsUnityRuntime.Shutdown();
+                RilsUnityRuntime.CustomArtifactProvider = prevProvider;
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(entry);
+                UnityEngine.Object.DestroyImmediate(script);
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
     }
 }

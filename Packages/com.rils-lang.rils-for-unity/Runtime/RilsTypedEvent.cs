@@ -198,22 +198,129 @@ namespace Rils.Unity
             public readonly string RilsType;
             public readonly bool IsOption;
             public readonly string InnerType;
+            public readonly string CollectionKind;
+            public readonly string KeyType;
+            public readonly int TransportTag;
+            public readonly bool IsHostEnum;
+            public readonly bool IsUserStruct;
+            public readonly bool IsUserEnum;
+            public readonly bool IsPublic;
 
-            internal FieldInfo(int index, string name, string rilsType)
+            internal FieldInfo(
+                int index,
+                string name,
+                string rilsType,
+                bool? isOption = null,
+                string? innerType = null,
+                string? collectionKind = null,
+                string? keyType = null,
+                int transportTag = -1,
+                bool isHostEnum = false,
+                bool isUserStruct = false,
+                bool isUserEnum = false,
+                bool isPublic = true)
             {
                 Index = index;
                 Name = name;
                 RilsType = rilsType;
-                if (rilsType.StartsWith("Option<", StringComparison.Ordinal) && rilsType.EndsWith(">", StringComparison.Ordinal))
+                TransportTag = transportTag;
+                IsHostEnum = isHostEnum;
+                IsUserStruct = isUserStruct;
+                IsUserEnum = isUserEnum;
+                IsPublic = isPublic;
+
+                if (collectionKind != null && innerType != null && isOption.HasValue)
                 {
-                    IsOption = true;
-                    InnerType = rilsType.Substring(7, rilsType.Length - 8).Trim();
+                    CollectionKind = collectionKind;
+                    KeyType = keyType ?? string.Empty;
+                    IsOption = isOption.Value;
+                    InnerType = innerType;
                 }
                 else
                 {
-                    IsOption = false;
-                    InnerType = rilsType;
+                    InferTypeShape(
+                        rilsType,
+                        out CollectionKind,
+                        out KeyType,
+                        out IsOption,
+                        out InnerType);
                 }
+            }
+
+            internal static void InferTypeShape(
+                string rawType,
+                out string collectionKind,
+                out string keyType,
+                out bool isOption,
+                out string innerType)
+            {
+                string t = (rawType ?? string.Empty).Trim();
+                bool outerOpt = UnwrapGeneric(t, "Option", out string afterOpt);
+                string cur = outerOpt ? afterOpt : t;
+                keyType = string.Empty;
+
+                if (UnwrapGeneric(cur, "Vec", out string vecElem))
+                {
+                    collectionKind = "vec";
+                    isOption = UnwrapGeneric(vecElem, "Option", out string optElem);
+                    innerType = isOption ? optElem : vecElem;
+                    return;
+                }
+                if (UnwrapGeneric(cur, "HashSet", out string setElem))
+                {
+                    collectionKind = "set";
+                    isOption = UnwrapGeneric(setElem, "Option", out string optElem);
+                    innerType = isOption ? optElem : setElem;
+                    return;
+                }
+                if (UnwrapGeneric(cur, "HashMap", out string mapArgs)
+                    && SplitTopLevelTwoArgs(mapArgs, out string kArg, out string vArg))
+                {
+                    collectionKind = "map";
+                    keyType = kArg;
+                    isOption = UnwrapGeneric(vArg, "Option", out string optVal);
+                    innerType = isOption ? optVal : vArg;
+                    return;
+                }
+
+                collectionKind = "none";
+                isOption = outerOpt;
+                innerType = cur;
+            }
+
+            private static bool UnwrapGeneric(string text, string wrapper, out string inner)
+            {
+                int prefixLen = wrapper.Length + 1;
+                if (text.Length > prefixLen
+                    && text.StartsWith(wrapper, StringComparison.Ordinal)
+                    && text[wrapper.Length] == '<'
+                    && text[text.Length - 1] == '>')
+                {
+                    inner = text.Substring(prefixLen, text.Length - prefixLen - 1).Trim();
+                    return true;
+                }
+                inner = string.Empty;
+                return false;
+            }
+
+            private static bool SplitTopLevelTwoArgs(string args, out string first, out string second)
+            {
+                int depth = 0;
+                for (int i = 0; i < args.Length; i++)
+                {
+                    char c = args[i];
+                    if (c == '<' || c == '(' || c == '[') depth++;
+                    else if (c == '>' || c == ')' || c == ']') depth--;
+                    else if (c == ',' && depth == 0)
+                    {
+                        first = args.Substring(0, i).Trim();
+                        second = args.Substring(i + 1).Trim();
+                        return true;
+                    }
+                }
+                first = string.Empty;
+                second = string.Empty;
+                return false;
             }
         }
 
@@ -374,7 +481,28 @@ namespace Rils.Unity
                 int idx = GetInt(fd, "index", i);
                 string fName = GetString(fd, "name");
                 string fType = GetString(fd, "type");
-                result[i] = new FieldInfo(idx, fName, fType);
+                bool? isOpt = fd.TryGetValue("isOption", out object? optObj) && optObj is bool bOpt ? bOpt : (bool?)null;
+                string? innerType = fd.TryGetValue("innerType", out object? inObj) && inObj is string sIn ? sIn : null;
+                string? colKind = fd.TryGetValue("collectionKind", out object? colObj) && colObj is string sCol ? sCol : null;
+                string? keyType = fd.TryGetValue("keyType", out object? keyObj) && keyObj is string sKey ? sKey : null;
+                int transportTag = GetInt(fd, "transportTag", -1);
+                bool isHostEnum = GetBool(fd, "isHostEnum", false);
+                bool isUserStruct = GetBool(fd, "isUserStruct", false);
+                bool isUserEnum = GetBool(fd, "isUserEnum", false);
+                bool isPublic = GetBool(fd, "isPublic", true);
+                result[i] = new FieldInfo(
+                    idx,
+                    fName,
+                    fType,
+                    isOpt,
+                    innerType,
+                    colKind,
+                    keyType,
+                    transportTag,
+                    isHostEnum,
+                    isUserStruct,
+                    isUserEnum,
+                    isPublic);
             }
             return result;
         }

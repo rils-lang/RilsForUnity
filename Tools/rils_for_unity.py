@@ -442,6 +442,15 @@ def build_roslyn_generator(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def run_scale_benchmark(arguments: argparse.Namespace) -> int:
+    import scale_benchmark
+
+    forwarded = list(arguments.bench_args or [])
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    return scale_benchmark.main(forwarded)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -471,10 +480,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--check", action="store_true", help="Fail when the packaged generator DLL is out of date"
     )
     roslyn_parser.set_defaults(handler=build_roslyn_generator)
+
+    bench_parser = subparsers.add_parser(
+        "bench",
+        help="Run the large-scale compile, load, and package-size benchmark suite",
+    )
+    bench_parser.add_argument(
+        "bench_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments forwarded to Tools/scale_benchmark.py (e.g. --tiers 1w,5w,45w)",
+    )
+    bench_parser.set_defaults(handler=run_scale_benchmark)
     return parser
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "bench":
+        import scale_benchmark
+
+        try:
+            return int(scale_benchmark.main(sys.argv[2:]))
+        except ToolError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+
     parser = build_parser()
     arguments = parser.parse_args()
     try:

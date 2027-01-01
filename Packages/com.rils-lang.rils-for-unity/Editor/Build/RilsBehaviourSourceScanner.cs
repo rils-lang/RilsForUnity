@@ -1,10 +1,12 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace Rils.Unity.Editor
 {
@@ -140,6 +142,106 @@ namespace Rils.Unity.Editor
             internal Dictionary<string, string> Imports = new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
+        private sealed class ParsedStructFact
+        {
+            internal readonly string ShortName;
+            internal readonly bool IsSerializable;
+            internal readonly bool IsEvent;
+            internal readonly bool SkipAll;
+            internal readonly bool HasLocalDefault;
+            internal readonly List<RawFieldDef> Fields;
+
+            internal ParsedStructFact(
+                string shortName,
+                bool isSerializable,
+                bool isEvent,
+                bool skipAll,
+                bool hasLocalDefault,
+                List<RawFieldDef> fields)
+            {
+                ShortName = shortName;
+                IsSerializable = isSerializable;
+                IsEvent = isEvent;
+                SkipAll = skipAll;
+                HasLocalDefault = hasLocalDefault;
+                Fields = fields;
+            }
+        }
+
+        private sealed class ParsedEnumFact
+        {
+            internal readonly string ShortName;
+            internal readonly bool IsSerializable;
+            internal readonly bool IsEvent;
+            internal readonly bool HasLocalDefault;
+            internal readonly List<RawEnumVariantDef> Variants;
+
+            internal ParsedEnumFact(
+                string shortName,
+                bool isSerializable,
+                bool isEvent,
+                bool hasLocalDefault,
+                List<RawEnumVariantDef> variants)
+            {
+                ShortName = shortName;
+                IsSerializable = isSerializable;
+                IsEvent = isEvent;
+                HasLocalDefault = hasLocalDefault;
+                Variants = variants;
+            }
+        }
+
+        private sealed class CachedFileFacts
+        {
+            internal readonly long FileLength;
+            internal readonly long LastWriteTimeUtcTicks;
+            internal readonly string[] ChildModNames;
+            internal readonly string[] BehaviourTargets;
+            internal readonly string[] PhysicsTargets;
+            internal readonly string[] DefaultTargets;
+            internal readonly Dictionary<string, string> Imports;
+            internal readonly List<ParsedStructFact> Structs;
+            internal readonly List<ParsedEnumFact> Enums;
+
+            internal CachedFileFacts(
+                long fileLength,
+                long lastWriteTimeUtcTicks,
+                string[] childModNames,
+                string[] behaviourTargets,
+                string[] physicsTargets,
+                string[] defaultTargets,
+                Dictionary<string, string> imports,
+                List<ParsedStructFact> structs,
+                List<ParsedEnumFact> enums)
+            {
+                FileLength = fileLength;
+                LastWriteTimeUtcTicks = lastWriteTimeUtcTicks;
+                ChildModNames = childModNames;
+                BehaviourTargets = behaviourTargets;
+                PhysicsTargets = physicsTargets;
+                DefaultTargets = defaultTargets;
+                Imports = imports;
+                Structs = structs;
+                Enums = enums;
+            }
+        }
+
+        private static readonly ConcurrentDictionary<string, CachedFileFacts> FileScanCache =
+            new ConcurrentDictionary<string, CachedFileFacts>(StringComparer.OrdinalIgnoreCase);
+        private static long _fileScanCacheHits;
+        private static long _fileScanCacheMisses;
+
+        internal static long FileScanCacheHits => Interlocked.Read(ref _fileScanCacheHits);
+        internal static long FileScanCacheMisses => Interlocked.Read(ref _fileScanCacheMisses);
+
+        internal static void ClearScanCache()
+        {
+            FileScanCache.Clear();
+            Interlocked.Exchange(ref _fileScanCacheHits, 0);
+            Interlocked.Exchange(ref _fileScanCacheMisses, 0);
+            RilsProjectManifest.ClearManifestCache();
+        }
+
         private sealed class ScanWorld
         {
             internal readonly Dictionary<string, RilsLifecycleFlags> Entries =
@@ -235,11 +337,9 @@ namespace Rils.Unity.Editor
         {
             var world = new ScanWorld();
 
-            if (!string.IsNullOrEmpty(manifestFullPath) && File.Exists(manifestFullPath))
-            {
-                ScanDependencyCratesRecursive(manifestFullPath!, world);
-            }
-
+            // Scan this crate's own modules first. Pure library crates with zero `RilsBehaviour`
+            // implementations return immediately without traversing any upstream dependency crates,
+            // and local crate types naturally take short-name precedence over dependencies.
             ScanFileRecursive(
                 Path.GetFullPath(entryFullPath),
                 modulePrefix: string.Empty,
@@ -248,16 +348,26 @@ namespace Rils.Unity.Editor
                 collectEntries: true,
                 world);
 
+            if (world.Entries.Count == 0)
+            {
+                return Array.Empty<RilsBehaviourScannedEntry>();
+            }
+
+            if (!string.IsNullOrEmpty(manifestFullPath) && File.Exists(manifestFullPath))
+            {
+                ScanDependencyCratesRecursive(manifestFullPath!, world);
+            }
+
             return FinalizeEntries(world);
         }
 
         internal static IReadOnlyList<RilsBehaviourScannedEntry> DiscoverStandaloneScriptMetadata(string sourceFullPath)
         {
             var world = new ScanWorld();
-            if (File.Exists(sourceFullPath))
+            CachedFileFacts? facts = GetOrScanFileFacts(sourceFullPath);
+            if (facts != null)
             {
-                string rawSource = File.ReadAllText(sourceFullPath, Encoding.UTF8);
-                ScanSingleSource(rawSource, string.Empty, string.Empty, collectEntries: true, world);
+                ApplyFileFactsToWorld(facts, string.Empty, string.Empty, collectEntries: true, world);
             }
             return FinalizeEntries(world);
         }
@@ -265,42 +375,44 @@ namespace Rils.Unity.Editor
         private static void ScanDependencyCratesRecursive(string manifestFullPath, ScanWorld world)
         {
             manifestFullPath = Path.GetFullPath(manifestFullPath);
-            if (!world.VisitedManifests.Add(manifestFullPath) || !File.Exists(manifestFullPath))
+            if (!world.VisitedManifests.Add(manifestFullPath))
             {
                 return;
             }
 
-            string crateDir = Path.GetDirectoryName(manifestFullPath) ?? string.Empty;
-            string folderName = Path.GetFileName(crateDir);
-            RilsProjectManifest manifest;
+            RilsProjectManifest? manifest;
             try
             {
-                manifest = RilsProjectManifest.Parse(File.ReadAllText(manifestFullPath), folderName);
+                manifest = RilsProjectManifest.TryLoadReadOnlyCached(manifestFullPath, out _);
             }
             catch
             {
                 return;
             }
+            if (manifest == null)
+            {
+                return;
+            }
 
+            string crateDir = Path.GetDirectoryName(manifestFullPath) ?? string.Empty;
             foreach (RilsDependencySpec dep in manifest.Dependencies)
             {
                 if (string.IsNullOrWhiteSpace(dep.Path)) continue;
                 string depManifestPath = Path.GetFullPath(
                     Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
-                if (!File.Exists(depManifestPath)) continue;
+                if (world.VisitedManifests.Contains(depManifestPath)) continue;
 
-                string depFolder = Path.GetFileName(Path.GetDirectoryName(depManifestPath) ?? string.Empty);
                 try
                 {
-                    RilsProjectManifest depManifest = RilsProjectManifest.Parse(
-                        File.ReadAllText(depManifestPath),
-                        depFolder);
-                    if (string.Equals(depManifest.Name, "rils_for_unity", StringComparison.Ordinal))
+                    RilsProjectManifest? depManifest = RilsProjectManifest.TryLoadReadOnlyCached(
+                        depManifestPath,
+                        out string? depEntry);
+                    if (depManifest == null
+                        || string.Equals(depManifest.Name, "rils_for_unity", StringComparison.Ordinal))
                     {
                         continue;
                     }
-                    string? depEntry = depManifest.ResolveEntryFileFullPath(depManifestPath);
-                    if (!string.IsNullOrEmpty(depEntry) && File.Exists(depEntry))
+                    if (!string.IsNullOrEmpty(depEntry))
                     {
                         ScanFileRecursive(
                             Path.GetFullPath(depEntry!),
@@ -326,17 +438,21 @@ namespace Rils.Unity.Editor
             var world = new ScanWorld();
             foreach (string rawPath in manifestFullPaths)
             {
-                if (string.IsNullOrEmpty(rawPath) || !File.Exists(rawPath)) continue;
+                if (string.IsNullOrEmpty(rawPath)) continue;
                 string fullManifest = Path.GetFullPath(rawPath);
                 if (!world.VisitedManifests.Add(fullManifest)) continue;
 
-                string folderName = Path.GetFileName(Path.GetDirectoryName(fullManifest) ?? string.Empty);
                 try
                 {
-                    RilsProjectManifest manifest = RilsProjectManifest.Parse(File.ReadAllText(fullManifest), folderName);
-                    if (string.Equals(manifest.Name, "rils_for_unity", StringComparison.Ordinal)) continue;
-                    string? entryFull = manifest.ResolveEntryFileFullPath(fullManifest);
-                    if (!string.IsNullOrEmpty(entryFull) && File.Exists(entryFull))
+                    RilsProjectManifest? manifest = RilsProjectManifest.TryLoadReadOnlyCached(
+                        fullManifest,
+                        out string? entryFull);
+                    if (manifest == null
+                        || string.Equals(manifest.Name, "rils_for_unity", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (!string.IsNullOrEmpty(entryFull))
                     {
                         ScanFileRecursive(
                             Path.GetFullPath(entryFull!),
@@ -890,65 +1006,157 @@ namespace Rils.Unity.Editor
             return idx >= 0 && idx + 2 < typeName.Length ? typeName.Substring(idx + 2) : typeName;
         }
 
-        private static void ScanFileRecursive(
-            string sourcePath,
-            string modulePrefix,
-            string cratePrefix,
-            bool isCrateRoot,
-            bool collectEntries,
-            ScanWorld world)
+        private static CachedFileFacts? GetOrScanFileFacts(string sourcePath)
         {
-            sourcePath = Path.GetFullPath(sourcePath);
-            if (!world.VisitedFiles.Add(sourcePath) || !File.Exists(sourcePath))
+            if (string.IsNullOrWhiteSpace(sourcePath))
             {
-                return;
+                return null;
+            }
+            string canonical = Path.GetFullPath(sourcePath);
+            var info = new FileInfo(canonical);
+            if (!info.Exists)
+            {
+                FileScanCache.TryRemove(canonical, out _);
+                return null;
             }
 
-            string rawSource = File.ReadAllText(sourcePath, Encoding.UTF8);
-            string stripped = ScanSingleSource(rawSource, modulePrefix, cratePrefix, collectEntries, world);
-
-            string directory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
-            string fileName = Path.GetFileName(sourcePath);
-            bool usesSameDirectory = isCrateRoot
-                || string.Equals(fileName, "mod.rils", StringComparison.OrdinalIgnoreCase);
-            string childDirectory = usesSameDirectory
-                ? directory
-                : Path.Combine(directory, Path.GetFileNameWithoutExtension(sourcePath));
-
-            foreach (Match match in ModuleDeclaration.Matches(stripped))
+            long length = info.Length;
+            long mtimeTicks = info.LastWriteTimeUtc.Ticks;
+            if (FileScanCache.TryGetValue(canonical, out CachedFileFacts? cached)
+                && cached.FileLength == length
+                && cached.LastWriteTimeUtcTicks == mtimeTicks)
             {
-                string modName = match.Groups[1].Value;
-                string siblingFile = Path.Combine(childDirectory, modName + ".rils");
-                string nestedModFile = Path.Combine(childDirectory, modName, "mod.rils");
-                string childPath = File.Exists(siblingFile) ? siblingFile : nestedModFile;
-                if (!File.Exists(childPath))
-                {
-                    continue;
-                }
-
-                string nextPrefix = string.IsNullOrEmpty(modulePrefix)
-                    ? modName
-                    : modulePrefix + "::" + modName;
-                ScanFileRecursive(
-                    childPath,
-                    nextPrefix,
-                    cratePrefix,
-                    isCrateRoot: false,
-                    collectEntries,
-                    world);
+                Interlocked.Increment(ref _fileScanCacheHits);
+                return cached;
             }
+
+            Interlocked.Increment(ref _fileScanCacheMisses);
+            string rawSource = File.ReadAllText(canonical, Encoding.UTF8);
+            CachedFileFacts facts = ParseFileFacts(rawSource, length, mtimeTicks);
+            FileScanCache[canonical] = facts;
+            return facts;
         }
 
-        private static string ScanSingleSource(
-            string rawSource,
+        private static CachedFileFacts ParseFileFacts(string rawSource, long fileLength, long lastWriteTimeUtcTicks)
+        {
+            string stripped = StripCommentsAndStrings(rawSource);
+
+            MatchCollection modMatches = ModuleDeclaration.Matches(stripped);
+            var childMods = modMatches.Count > 0 ? new string[modMatches.Count] : Array.Empty<string>();
+            for (int i = 0; i < modMatches.Count; i++)
+            {
+                childMods[i] = modMatches[i].Groups[1].Value;
+            }
+
+            MatchCollection behMatches = BehaviourImplDeclaration.Matches(stripped);
+            var behaviourTargets = behMatches.Count > 0 ? new string[behMatches.Count] : Array.Empty<string>();
+            for (int i = 0; i < behMatches.Count; i++)
+            {
+                behaviourTargets[i] = behMatches[i].Groups[1].Value;
+            }
+
+            MatchCollection physMatches = PhysicsImplDeclaration.Matches(stripped);
+            var physicsTargets = physMatches.Count > 0 ? new string[physMatches.Count] : Array.Empty<string>();
+            for (int i = 0; i < physMatches.Count; i++)
+            {
+                physicsTargets[i] = physMatches[i].Groups[1].Value;
+            }
+
+            MatchCollection defMatches = DefaultImplDeclaration.Matches(stripped);
+            var defaultTargets = defMatches.Count > 0 ? new string[defMatches.Count] : Array.Empty<string>();
+            var explicitDefaults = defMatches.Count > 0
+                ? new HashSet<string>(StringComparer.Ordinal)
+                : null;
+            for (int i = 0; i < defMatches.Count; i++)
+            {
+                string targetName = defMatches[i].Groups[1].Value;
+                defaultTargets[i] = targetName;
+                explicitDefaults!.Add(targetName);
+            }
+
+            Dictionary<string, string> imports = ParseTypeImports(stripped);
+            var structs = new List<ParsedStructFact>();
+            var enums = new List<ParsedEnumFact>();
+
+            bool hasStructOrEnum = StructDeclaration.IsMatch(stripped) || EnumDeclaration.IsMatch(stripped);
+            if (hasStructOrEnum)
+            {
+                string commentsOnly = StripCommentsPreservingStrings(rawSource);
+
+                foreach (Match match in StructDeclaration.Matches(commentsOnly))
+                {
+                    string structName = match.Groups[1].Value;
+                    int openBrace = match.Index + match.Length - 1;
+                    int closeBrace = FindMatchingBrace(commentsOnly, openBrace);
+                    if (closeBrace < 0) continue;
+
+                    List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
+                    ParseContainerAttributes(
+                        containerAttrs,
+                        out bool isSerializable,
+                        out bool isEvent,
+                        out bool skipAll,
+                        out bool hasDerivedDefault);
+
+                    string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
+                    List<RawFieldDef> fields = ParseRawStructFields(body);
+
+                    structs.Add(new ParsedStructFact(
+                        structName,
+                        isSerializable,
+                        isEvent,
+                        skipAll,
+                        hasLocalDefault: hasDerivedDefault || (explicitDefaults != null && explicitDefaults.Contains(structName)),
+                        fields));
+                }
+
+                foreach (Match match in EnumDeclaration.Matches(commentsOnly))
+                {
+                    string enumName = match.Groups[1].Value;
+                    int openBrace = match.Index + match.Length - 1;
+                    int closeBrace = FindMatchingBrace(commentsOnly, openBrace);
+                    if (closeBrace < 0) continue;
+
+                    List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
+                    ParseContainerAttributes(
+                        containerAttrs,
+                        out bool isSerializable,
+                        out bool isEvent,
+                        out _,
+                        out bool hasDerivedDefault);
+
+                    string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
+                    List<RawEnumVariantDef>? variants = ParseRawEnumVariants(body);
+                    if (variants == null || variants.Count == 0) continue;
+
+                    enums.Add(new ParsedEnumFact(
+                        enumName,
+                        isSerializable,
+                        isEvent,
+                        hasLocalDefault: hasDerivedDefault || (explicitDefaults != null && explicitDefaults.Contains(enumName)),
+                        variants));
+                }
+            }
+
+            return new CachedFileFacts(
+                fileLength,
+                lastWriteTimeUtcTicks,
+                childMods,
+                behaviourTargets,
+                physicsTargets,
+                defaultTargets,
+                imports,
+                structs,
+                enums);
+        }
+
+        private static void ApplyFileFactsToWorld(
+            CachedFileFacts facts,
             string modulePrefix,
             string cratePrefix,
             bool collectEntries,
             ScanWorld world)
         {
-            string stripped = StripCommentsAndStrings(rawSource);
-            string commentsOnly = StripCommentsPreservingStrings(rawSource);
-
             string Qualify(string shortName)
             {
                 string modQualified = string.IsNullOrEmpty(modulePrefix)
@@ -965,93 +1173,139 @@ namespace Rils.Unity.Editor
 
             if (collectEntries)
             {
-                foreach (Match match in BehaviourImplDeclaration.Matches(stripped))
+                for (int i = 0; i < facts.BehaviourTargets.Length; i++)
                 {
-                    string qualified = Qualify(match.Groups[1].Value);
+                    string qualified = Qualify(facts.BehaviourTargets[i]);
                     if (!world.Entries.ContainsKey(qualified))
                     {
                         world.Entries[qualified] = RilsLifecycleFlags.All;
                     }
                 }
 
-                foreach (Match match in PhysicsImplDeclaration.Matches(stripped))
+                for (int i = 0; i < facts.PhysicsTargets.Length; i++)
                 {
-                    world.PhysicsTargets.Add(Qualify(match.Groups[1].Value));
+                    world.PhysicsTargets.Add(Qualify(facts.PhysicsTargets[i]));
                 }
             }
 
-            var explicitDefaults = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match match in DefaultImplDeclaration.Matches(stripped))
+            for (int i = 0; i < facts.DefaultTargets.Length; i++)
             {
-                string targetName = match.Groups[1].Value;
-                explicitDefaults.Add(targetName);
+                string targetName = facts.DefaultTargets[i];
                 world.DefaultTargets.Add(Qualify(targetName));
                 world.DefaultTargets.Add(targetName);
             }
 
-            Dictionary<string, string> imports = ParseTypeImports(stripped);
-
-            foreach (Match match in StructDeclaration.Matches(commentsOnly))
+            for (int i = 0; i < facts.Structs.Count; i++)
             {
-                string structName = match.Groups[1].Value;
-                int openBrace = match.Index + match.Length - 1;
-                int closeBrace = FindMatchingBrace(commentsOnly, openBrace);
-                if (closeBrace < 0) continue;
-
-                List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
-                ParseContainerAttributes(
-                    containerAttrs,
-                    out bool isSerializable,
-                    out bool isEvent,
-                    out bool skipAll,
-                    out bool hasDerivedDefault);
-
-                string qualified = Qualify(structName);
-                string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
-                List<RawFieldDef> fields = ParseRawStructFields(body);
-
+                ParsedStructFact s = facts.Structs[i];
+                string qualified = Qualify(s.ShortName);
                 var def = new RawStructDef
                 {
                     QualifiedName = qualified,
-                    ShortName = structName,
+                    ShortName = s.ShortName,
                     ModulePrefix = fullModulePrefix,
-                    IsSerializable = isSerializable,
-                    IsEvent = isEvent,
-                    SkipAll = skipAll,
-                    HasDefault = hasDerivedDefault || explicitDefaults.Contains(structName),
-                    Fields = fields,
-                    Imports = imports,
+                    IsSerializable = s.IsSerializable,
+                    IsEvent = s.IsEvent,
+                    SkipAll = s.SkipAll,
+                    HasDefault = s.HasLocalDefault,
+                    Fields = s.Fields,
+                    Imports = facts.Imports,
                 };
                 world.StructsByQualified[qualified] = def;
-                if (!world.StructsByShort.ContainsKey(structName))
+                if (!world.StructsByShort.ContainsKey(s.ShortName))
                 {
-                    world.StructsByShort[structName] = def;
+                    world.StructsByShort[s.ShortName] = def;
                 }
             }
 
-            foreach (Match match in EnumDeclaration.Matches(commentsOnly))
+            for (int i = 0; i < facts.Enums.Count; i++)
             {
-                string enumName = match.Groups[1].Value;
-                int openBrace = match.Index + match.Length - 1;
-                int closeBrace = FindMatchingBrace(commentsOnly, openBrace);
-                if (closeBrace < 0) continue;
-
-                List<ParsedAttribute> containerAttrs = ExtractLeadingAttributes(commentsOnly, match.Index);
-                ParseContainerAttributes(containerAttrs, out bool isSerializable, out bool isEvent, out _, out bool hasDerivedDefault);
-
-                string body = commentsOnly.Substring(openBrace + 1, closeBrace - openBrace - 1);
-                RawEnumDef? parsed = ParseRawEnum(Qualify(enumName), enumName, fullModulePrefix, isSerializable, imports, body);
-                if (parsed == null) continue;
-                parsed.IsEvent = isEvent;
-                parsed.HasDefault = hasDerivedDefault || explicitDefaults.Contains(enumName);
-                world.EnumsByQualified[parsed.QualifiedName] = parsed;
-                if (!world.EnumsByShort.ContainsKey(enumName))
+                ParsedEnumFact e = facts.Enums[i];
+                string qualified = Qualify(e.ShortName);
+                var def = new RawEnumDef
                 {
-                    world.EnumsByShort[enumName] = parsed;
+                    QualifiedName = qualified,
+                    ShortName = e.ShortName,
+                    ModulePrefix = fullModulePrefix,
+                    IsSerializable = e.IsSerializable,
+                    IsEvent = e.IsEvent,
+                    HasDefault = e.HasLocalDefault,
+                    Variants = e.Variants,
+                    Imports = facts.Imports,
+                };
+                world.EnumsByQualified[qualified] = def;
+                if (!world.EnumsByShort.ContainsKey(e.ShortName))
+                {
+                    world.EnumsByShort[e.ShortName] = def;
                 }
             }
+        }
 
-            return stripped;
+        private static void ScanFileRecursive(
+            string sourcePath,
+            string modulePrefix,
+            string cratePrefix,
+            bool isCrateRoot,
+            bool collectEntries,
+            ScanWorld world,
+            CachedFileFacts? preloadedFacts = null)
+        {
+            sourcePath = Path.GetFullPath(sourcePath);
+            if (!world.VisitedFiles.Add(sourcePath))
+            {
+                return;
+            }
+
+            CachedFileFacts? facts = preloadedFacts ?? GetOrScanFileFacts(sourcePath);
+            if (facts == null)
+            {
+                return;
+            }
+
+            ApplyFileFactsToWorld(facts, modulePrefix, cratePrefix, collectEntries, world);
+
+            if (facts.ChildModNames.Length == 0)
+            {
+                return;
+            }
+
+            string directory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
+            string fileName = Path.GetFileName(sourcePath);
+            bool usesSameDirectory = isCrateRoot
+                || string.Equals(fileName, "mod.rils", StringComparison.OrdinalIgnoreCase);
+            string childDirectory = usesSameDirectory
+                ? directory
+                : Path.Combine(directory, Path.GetFileNameWithoutExtension(sourcePath));
+
+            for (int i = 0; i < facts.ChildModNames.Length; i++)
+            {
+                string modName = facts.ChildModNames[i];
+                string siblingFile = Path.Combine(childDirectory, modName + ".rils");
+                string childPath = siblingFile;
+                CachedFileFacts? childFacts = GetOrScanFileFacts(siblingFile);
+                if (childFacts == null)
+                {
+                    string nestedModFile = Path.Combine(childDirectory, modName, "mod.rils");
+                    childFacts = GetOrScanFileFacts(nestedModFile);
+                    if (childFacts == null)
+                    {
+                        continue;
+                    }
+                    childPath = nestedModFile;
+                }
+
+                string nextPrefix = string.IsNullOrEmpty(modulePrefix)
+                    ? modName
+                    : modulePrefix + "::" + modName;
+                ScanFileRecursive(
+                    childPath,
+                    nextPrefix,
+                    cratePrefix,
+                    isCrateRoot: false,
+                    collectEntries,
+                    world,
+                    preloadedFacts: childFacts);
+            }
         }
 
         private readonly struct ParsedAttribute
@@ -1306,23 +1560,10 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private static RawEnumDef? ParseRawEnum(
-            string qualifiedName,
-            string shortName,
-            string modulePrefix,
-            bool isSerializable,
-            Dictionary<string, string> imports,
-            string body)
+        private static List<RawEnumVariantDef>? ParseRawEnumVariants(string body)
         {
             List<string> chunks = SplitTopLevel(body, ',');
-            var def = new RawEnumDef
-            {
-                QualifiedName = qualifiedName,
-                ShortName = shortName,
-                ModulePrefix = modulePrefix,
-                IsSerializable = isSerializable,
-                Imports = imports,
-            };
+            var variants = new List<RawEnumVariantDef>();
 
             for (int i = 0; i < chunks.Count; i++)
             {
@@ -1363,7 +1604,7 @@ namespace Rils.Unity.Editor
                         payloadFields.Add(rf);
                         idx++;
                     }
-                    def.Variants.Add(new RawEnumVariantDef
+                    variants.Add(new RawEnumVariantDef
                     {
                         Name = variantName,
                         Kind = RilsEnumVariantKind.Tuple,
@@ -1384,7 +1625,7 @@ namespace Rils.Unity.Editor
                     {
                         recordFields[f].IsPublic = true;
                     }
-                    def.Variants.Add(new RawEnumVariantDef
+                    variants.Add(new RawEnumVariantDef
                     {
                         Name = variantName,
                         Kind = RilsEnumVariantKind.Record,
@@ -1396,14 +1637,14 @@ namespace Rils.Unity.Editor
                 int nameEnd = eq >= 0 ? eq : decl.Length;
                 string unitName = decl.Substring(0, nameEnd).Trim();
                 if (!IsValidIdentifier(unitName)) continue;
-                def.Variants.Add(new RawEnumVariantDef
+                variants.Add(new RawEnumVariantDef
                 {
                     Name = unitName,
                     Kind = RilsEnumVariantKind.Unit,
                 });
             }
 
-            return def.Variants.Count > 0 ? def : null;
+            return variants.Count > 0 ? variants : null;
         }
 
         private static Dictionary<string, string> ParseTypeImports(string strippedSource)

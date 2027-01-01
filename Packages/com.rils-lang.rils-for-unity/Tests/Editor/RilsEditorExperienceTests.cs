@@ -1093,5 +1093,102 @@ namespace RilsForUnity.Tests
                 }
             }
         }
+
+        [Test]
+        public void SourceScannerCachesUnchangedFilesInvalidatesOnEditAndSkipsDepsForPureLibraryCrates()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_scan_cache_test_" + Guid.NewGuid().ToString("N"));
+            var utf8 = new UTF8Encoding(false);
+            try
+            {
+                string WriteCrate(string name, string[] deps, string libSource)
+                {
+                    string crateDir = Path.Combine(tempDir, name);
+                    string srcDir = Path.Combine(crateDir, "src");
+                    Directory.CreateDirectory(srcDir);
+                    var sb = new StringBuilder();
+                    sb.AppendLine("[project]");
+                    sb.Append("name = \"").Append(name).AppendLine("\"");
+                    sb.AppendLine("src = [\"src\"]");
+                    foreach (string dep in deps)
+                    {
+                        sb.AppendLine();
+                        sb.Append("[dependencies.").Append(dep).AppendLine("]");
+                        sb.Append("path = \"../").Append(dep).AppendLine("\"");
+                    }
+                    string manifest = Path.Combine(crateDir, "rils.toml");
+                    File.WriteAllText(manifest, sb.ToString(), utf8);
+                    File.WriteAllText(Path.Combine(srcDir, "lib.rils"), libSource, utf8);
+                    return manifest;
+                }
+
+                string coreManifest = WriteCrate(
+                    "scan_core",
+                    Array.Empty<string>(),
+                    "#[derive(Default)]\n#[unity(serializable)]\npub struct CoreStats {\n    pub hp: i32,\n}\n");
+                string pureLibManifest = WriteCrate(
+                    "scan_pure_lib",
+                    new[] { "scan_core" },
+                    "pub fn helper(x: i32) -> i32 { x + 1 }\n");
+                string featManifest = WriteCrate(
+                    "scan_feat",
+                    new[] { "scan_core" },
+                    "use scan_core::CoreStats;\n#[derive(Default)]\npub struct FeatAgent {\n    pub stats: CoreStats,\n}\nimpl RilsBehaviour for FeatAgent {}\n");
+
+                string coreLib = Path.Combine(Path.GetDirectoryName(coreManifest)!, "src", "lib.rils");
+                string pureLibEntry = Path.Combine(Path.GetDirectoryName(pureLibManifest)!, "src", "lib.rils");
+                string featLib = Path.Combine(Path.GetDirectoryName(featManifest)!, "src", "lib.rils");
+
+                RilsBehaviourSourceScanner.ClearScanCache();
+
+                // 1. Pure library crate (0 RilsBehaviour entries) must NOT scan dependency crates.
+                var pureEntries = RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(pureLibEntry, pureLibManifest);
+                Assert.That(pureEntries, Is.Empty);
+                Assert.That(RilsBehaviourSourceScanner.FileScanCacheMisses, Is.EqualTo(1));
+
+                // 2. First scan of entry crate parses feat + core (2 new misses).
+                var entries1 = RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(featLib, featManifest);
+                Assert.That(entries1.Count, Is.EqualTo(1));
+                Assert.That(entries1[0].EntryId, Is.EqualTo("FeatAgent"));
+                Assert.That(entries1[0].SerializedFields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "stats" }));
+                Assert.That(entries1[0].NestedStructs.Count, Is.EqualTo(1));
+                Assert.That(entries1[0].NestedStructs[0].Fields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "hp" }));
+                long missesAfterFirst = RilsBehaviourSourceScanner.FileScanCacheMisses;
+                Assert.That(missesAfterFirst, Is.EqualTo(3));
+
+                // 3. Second scan with no edits -> 0 new misses, 2 cache hits (feat + core).
+                long hitsBeforeSecond = RilsBehaviourSourceScanner.FileScanCacheHits;
+                var entries2 = RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(featLib, featManifest);
+                Assert.That(RilsBehaviourSourceScanner.FileScanCacheMisses, Is.EqualTo(missesAfterFirst));
+                Assert.That(RilsBehaviourSourceScanner.FileScanCacheHits, Is.EqualTo(hitsBeforeSecond + 2));
+                Assert.That(entries2[0].NestedStructs[0].Fields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "hp" }));
+
+                // 4. Edit leaf crate only -> ONLY 1 new miss; core stays cached.
+                File.WriteAllText(
+                    featLib,
+                    "use scan_core::CoreStats;\n#[derive(Default)]\npub struct FeatAgent {\n    pub stats: CoreStats,\n    pub bonus: f32,\n}\nimpl RilsBehaviour for FeatAgent {}\n",
+                    utf8);
+                var entries3 = RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(featLib, featManifest);
+                Assert.That(RilsBehaviourSourceScanner.FileScanCacheMisses, Is.EqualTo(missesAfterFirst + 1));
+                Assert.That(entries3[0].SerializedFields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "stats", "bonus" }));
+
+                // 5. Edit core crate only -> ONLY 1 new miss; feat stays cached and picks up new CoreStats field.
+                File.WriteAllText(
+                    coreLib,
+                    "#[derive(Default)]\n#[unity(serializable)]\npub struct CoreStats {\n    pub hp: i32,\n    pub mp: i32,\n}\n",
+                    utf8);
+                var entries4 = RilsBehaviourSourceScanner.DiscoverCrateBehaviourMetadata(featLib, featManifest);
+                Assert.That(RilsBehaviourSourceScanner.FileScanCacheMisses, Is.EqualTo(missesAfterFirst + 2));
+                Assert.That(entries4[0].NestedStructs[0].Fields.Select(f => f.Name).ToArray(), Is.EqualTo(new[] { "hp", "mp" }));
+            }
+            finally
+            {
+                RilsBehaviourSourceScanner.ClearScanCache();
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
     }
 }

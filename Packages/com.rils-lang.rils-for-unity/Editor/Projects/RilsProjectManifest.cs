@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -62,6 +63,84 @@ namespace Rils.Unity.Editor
         internal RilsPermissionMode PermissionMode { get; set; } = RilsPermissionMode.All;
         internal List<string> Permissions { get; } = new List<string>();
         internal List<string> PreservedSections { get; } = new List<string>();
+
+        private sealed class CachedManifestSnapshot
+        {
+            internal readonly long FileLength;
+            internal readonly long LastWriteTimeUtcTicks;
+            internal readonly RilsProjectManifest Manifest;
+            internal readonly string? CachedEntryFileFullPath;
+
+            internal CachedManifestSnapshot(
+                long fileLength,
+                long lastWriteTimeUtcTicks,
+                RilsProjectManifest manifest,
+                string? cachedEntryFileFullPath)
+            {
+                FileLength = fileLength;
+                LastWriteTimeUtcTicks = lastWriteTimeUtcTicks;
+                Manifest = manifest;
+                CachedEntryFileFullPath = cachedEntryFileFullPath;
+            }
+        }
+
+        private static readonly ConcurrentDictionary<string, CachedManifestSnapshot> ManifestCache =
+            new ConcurrentDictionary<string, CachedManifestSnapshot>(StringComparer.OrdinalIgnoreCase);
+
+        internal static void ClearManifestCache() => ManifestCache.Clear();
+
+        /// Returns a cached read-only parsed `RilsProjectManifest` validated against the file's
+        /// current `(Length, LastWriteTimeUtc.Ticks)`. Callers MUST NOT mutate the returned object.
+        internal static RilsProjectManifest? TryLoadReadOnlyCached(
+            string manifestFullPath,
+            out string? resolvedEntryFileFullPath)
+        {
+            resolvedEntryFileFullPath = null;
+            if (string.IsNullOrWhiteSpace(manifestFullPath))
+            {
+                return null;
+            }
+
+            string canonical = Path.GetFullPath(manifestFullPath);
+            var info = new FileInfo(canonical);
+            if (!info.Exists)
+            {
+                ManifestCache.TryRemove(canonical, out _);
+                return null;
+            }
+
+            long length = info.Length;
+            long mtimeTicks = info.LastWriteTimeUtc.Ticks;
+            if (ManifestCache.TryGetValue(canonical, out CachedManifestSnapshot? cached)
+                && cached.FileLength == length
+                && cached.LastWriteTimeUtcTicks == mtimeTicks)
+            {
+                string? cachedEntry = cached.CachedEntryFileFullPath;
+                if (cachedEntry != null && File.Exists(cachedEntry))
+                {
+                    resolvedEntryFileFullPath = cachedEntry;
+                    return cached.Manifest;
+                }
+                if (cachedEntry == null)
+                {
+                    string? refreshed = cached.Manifest.ResolveEntryFileFullPath(canonical);
+                    if (refreshed == null)
+                    {
+                        return cached.Manifest;
+                    }
+                    ManifestCache[canonical] = new CachedManifestSnapshot(length, mtimeTicks, cached.Manifest, refreshed);
+                    resolvedEntryFileFullPath = refreshed;
+                    return cached.Manifest;
+                }
+            }
+
+            string folderName = Path.GetFileName(Path.GetDirectoryName(canonical) ?? "rils_crate");
+            RilsProjectManifest parsed = Parse(File.ReadAllText(canonical), folderName);
+            string? entry = parsed.ResolveEntryFileFullPath(canonical);
+            ManifestCache[canonical] = new CachedManifestSnapshot(length, mtimeTicks, parsed, entry);
+            resolvedEntryFileFullPath = entry;
+            return parsed;
+        }
 
         internal static RilsProjectManifest Parse(string source, string fallbackName = "rils_crate")
         {
@@ -318,10 +397,10 @@ namespace Rils.Unity.Editor
                    && NormalizePath(directory).StartsWith(NormalizePath(assetsFull), StringComparison.OrdinalIgnoreCase))
             {
                 string candidate = Path.Combine(directory, FileName);
-                if (File.Exists(candidate))
+                RilsProjectManifest? parsed = TryLoadReadOnlyCached(candidate, out string? entryFullPath);
+                if (parsed != null)
                 {
-                    RilsProjectManifest parsed = Parse(File.ReadAllText(candidate));
-                    if (parsed.ResolveEntryFileFullPath(candidate) != null
+                    if (entryFullPath != null
                         && parsed.ContainsSourceFile(candidate, fullPath))
                     {
                         return ToProjectRelativeAssetPath(candidate);

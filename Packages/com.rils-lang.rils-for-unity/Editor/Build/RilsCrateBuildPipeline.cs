@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using Rils.CSharp;
 using UnityEditor;
@@ -82,13 +83,162 @@ namespace Rils.Unity.Editor
         }
     }
 
+    internal readonly struct RilsCrateDependencyNode
+    {
+        internal readonly string Id;
+        internal readonly IReadOnlyList<string> DependencyIds;
+
+        internal RilsCrateDependencyNode(string id, IReadOnlyList<string> dependencyIds)
+        {
+            Id = id;
+            DependencyIds = dependencyIds ?? Array.Empty<string>();
+        }
+    }
+
+    /// Per-build-pass O(N) cache of parsed `rils.toml` manifests, direct dependency edges,
+    /// and compact SHA-256 digests of each crate's own source files. Eliminates O(crates * files)
+    /// redundant disk traversal when fingerprinting multi-crate DAGs and supplies exact dependency
+    /// edges for topological layered compilation.
+    internal sealed class RilsBuildPassCrateCache
+    {
+        internal sealed class CrateEntry
+        {
+            internal readonly string ManifestFullPath;
+            internal readonly string OwnFilesDigest;
+            internal readonly IReadOnlyList<string> DirectDependencyManifests;
+
+            internal CrateEntry(
+                string manifestFullPath,
+                string ownFilesDigest,
+                IReadOnlyList<string> directDependencyManifests)
+            {
+                ManifestFullPath = manifestFullPath;
+                OwnFilesDigest = ownFilesDigest;
+                DirectDependencyManifests = directDependencyManifests;
+            }
+        }
+
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        private readonly Dictionary<string, CrateEntry?> _entries =
+            new Dictionary<string, CrateEntry?>(StringComparer.OrdinalIgnoreCase);
+
+        internal int ManifestScanCount { get; private set; }
+
+        internal IEnumerable<CrateEntry> LoadedEntries =>
+            _entries.Values.Where(entry => entry != null)!;
+
+        internal CrateEntry? GetOrLoad(string manifestFullPath)
+        {
+            if (string.IsNullOrWhiteSpace(manifestFullPath))
+            {
+                return null;
+            }
+
+            string canonical = Path.GetFullPath(manifestFullPath);
+            if (_entries.TryGetValue(canonical, out CrateEntry? cached))
+            {
+                return cached;
+            }
+
+            if (!File.Exists(canonical))
+            {
+                _entries[canonical] = null;
+                return null;
+            }
+
+            ManifestScanCount++;
+
+            string crateDir = Path.GetDirectoryName(canonical) ?? string.Empty;
+            string folderName = Path.GetFileName(crateDir);
+            RilsProjectManifest manifest = RilsProjectManifest.Parse(File.ReadAllText(canonical), folderName);
+
+            var ownFiles = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { canonical };
+            foreach (string relativeSourceDir in manifest.SourceDirectories)
+            {
+                string sourceRoot = Path.GetFullPath(Path.Combine(crateDir, relativeSourceDir));
+                if (!Directory.Exists(sourceRoot)) continue;
+                RilsCrateBuildPipeline.CollectRilsFilesUnder(sourceRoot, crateDir, ownFiles);
+            }
+
+            var digestInput = new StringBuilder(ownFiles.Count * 72);
+            foreach (string file in ownFiles)
+            {
+                var info = new FileInfo(file);
+                digestInput.Append(file)
+                    .Append('|')
+                    .Append(info.Length)
+                    .Append('|')
+                    .Append(info.LastWriteTimeUtc.Ticks)
+                    .Append('\n');
+            }
+            string ownDigest = ComputeSha256Hex(digestInput.ToString());
+
+            var deps = new List<string>();
+            var seenDeps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (RilsDependencySpec dep in manifest.Dependencies)
+            {
+                if (string.IsNullOrWhiteSpace(dep.Path)) continue;
+                string depManifest = Path.GetFullPath(
+                    Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
+                if (seenDeps.Add(depManifest) && File.Exists(depManifest))
+                {
+                    deps.Add(depManifest);
+                }
+            }
+
+            var entry = new CrateEntry(canonical, ownDigest, deps);
+            _entries[canonical] = entry;
+            return entry;
+        }
+
+        internal List<CrateEntry> CollectTransitiveCratesSorted(string manifestFullPath)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var collected = new List<CrateEntry>();
+
+            void Visit(string path)
+            {
+                string canonical = Path.GetFullPath(path);
+                if (!visited.Add(canonical)) return;
+                CrateEntry? entry = GetOrLoad(canonical);
+                if (entry == null) return;
+                collected.Add(entry);
+                for (int i = 0; i < entry.DirectDependencyManifests.Count; i++)
+                {
+                    Visit(entry.DirectDependencyManifests[i]);
+                }
+            }
+
+            Visit(manifestFullPath);
+            collected.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.ManifestFullPath, b.ManifestFullPath));
+            return collected;
+        }
+
+        internal static string ComputeSha256Hex(string text)
+        {
+            using var sha = SHA256.Create();
+            byte[] hash = sha.ComputeHash(Utf8.GetBytes(text));
+            var sb = new StringBuilder(hash.Length * 2);
+            for (int i = 0; i < hash.Length; i++)
+            {
+                sb.Append(hash[i].ToString("x2"));
+            }
+            return sb.ToString();
+        }
+    }
+
     /// Incremental per-crate build pipeline for RilsForUnity.
-    /// Short-circuits unchanged crates in ~1 ms via an input-file + manifest fingerprint
-    /// (zero native compiler / prune / disk write work on warm hits) and compiles only
-    /// dirty entry crates into `Library/RilsBuild/` (Editor) or `StreamingAssets/RilsBuild/` (Player).
+    /// Short-circuits unchanged crates in ~1 ms via an O(N) cached input-file + manifest fingerprint
+    /// (zero native compiler / prune / disk write work on warm hits) and compiles only dirty crates
+    /// in topological dependency layers into `Library/RilsBuild/` (Editor) or `StreamingAssets/RilsBuild/` (Player).
     [InitializeOnLoad]
     internal static class RilsCrateBuildPipeline
     {
+        // When a build pass compiles more than this many dirty crates (e.g. cold full build or
+        // large multi-crate rebuild), recycle worker runtimes per job to keep Unity Editor RSS
+        // bounded and return idle RAM to baseline once the bulk build completes.
+        internal const int BulkRecycleDirtyCrateThreshold = 4;
+
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
         private static readonly Dictionary<string, RilsCrateBuildRecord> BuildRecords =
             new Dictionary<string, RilsCrateBuildRecord>(StringComparer.OrdinalIgnoreCase);
@@ -191,6 +341,8 @@ namespace Rils.Unity.Editor
 
         private readonly struct PendingCompileJob
         {
+            internal readonly string NodeId;
+            internal readonly string ManifestFullPath;
             internal readonly string EntryAssetPath;
             internal readonly string ImporterAssetPath;
             internal readonly string DisplayName;
@@ -204,6 +356,8 @@ namespace Rils.Unity.Editor
             internal readonly bool IsDynamicCrate;
 
             internal PendingCompileJob(
+                string nodeId,
+                string manifestFullPath,
                 string entryAssetPath,
                 string importerAssetPath,
                 string displayName,
@@ -216,6 +370,8 @@ namespace Rils.Unity.Editor
                 RilsBytecodePruneSetting pruneMode,
                 bool isDynamicCrate)
             {
+                NodeId = nodeId;
+                ManifestFullPath = manifestFullPath;
                 EntryAssetPath = entryAssetPath;
                 ImporterAssetPath = importerAssetPath;
                 DisplayName = displayName;
@@ -228,6 +384,104 @@ namespace Rils.Unity.Editor
                 PruneMode = pruneMode;
                 IsDynamicCrate = isDynamicCrate;
             }
+        }
+
+        /// Partitions dependency graph nodes into topological layers (Layer 0 = no in-set
+        /// dependencies; Layer k = depends only on layers &lt; k). Nodes within each layer are
+        /// ordered deterministically. If a cycle exists, remaining cyclic nodes are appended
+        /// as a final deterministic fallback layer so the compiler still runs and reports the cycle.
+        internal static List<List<string>> ComputeTopologicalLayers(
+            IReadOnlyList<RilsCrateDependencyNode> nodes)
+        {
+            var layers = new List<List<string>>();
+            if (nodes == null || nodes.Count == 0)
+            {
+                return layers;
+            }
+
+            var inDegree = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var dependents = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var canonicalIds = new List<string>(nodes.Count);
+
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                string id = nodes[i].Id;
+                if (string.IsNullOrEmpty(id) || inDegree.ContainsKey(id)) continue;
+                inDegree[id] = 0;
+                dependents[id] = new List<string>();
+                canonicalIds.Add(id);
+            }
+
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                string id = nodes[i].Id;
+                if (!inDegree.ContainsKey(id)) continue;
+                var seenDeps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                IReadOnlyList<string> deps = nodes[i].DependencyIds;
+                for (int j = 0; j < deps.Count; j++)
+                {
+                    string dep = deps[j];
+                    if (string.IsNullOrEmpty(dep)
+                        || string.Equals(dep, id, StringComparison.OrdinalIgnoreCase)
+                        || !inDegree.ContainsKey(dep)
+                        || !seenDeps.Add(dep))
+                    {
+                        continue;
+                    }
+                    inDegree[id]++;
+                    dependents[dep].Add(id);
+                }
+            }
+
+            var currentLayer = new List<string>();
+            for (int i = 0; i < canonicalIds.Count; i++)
+            {
+                if (inDegree[canonicalIds[i]] == 0)
+                {
+                    currentLayer.Add(canonicalIds[i]);
+                }
+            }
+            currentLayer.Sort(StringComparer.OrdinalIgnoreCase);
+
+            int placedCount = 0;
+            while (currentLayer.Count > 0)
+            {
+                layers.Add(currentLayer);
+                placedCount += currentLayer.Count;
+                var nextLayer = new List<string>();
+                for (int i = 0; i < currentLayer.Count; i++)
+                {
+                    List<string> children = dependents[currentLayer[i]];
+                    for (int j = 0; j < children.Count; j++)
+                    {
+                        string child = children[j];
+                        int remaining = inDegree[child] - 1;
+                        inDegree[child] = remaining;
+                        if (remaining == 0)
+                        {
+                            nextLayer.Add(child);
+                        }
+                    }
+                }
+                nextLayer.Sort(StringComparer.OrdinalIgnoreCase);
+                currentLayer = nextLayer;
+            }
+
+            if (placedCount < canonicalIds.Count)
+            {
+                var cyclicFallback = new List<string>();
+                for (int i = 0; i < canonicalIds.Count; i++)
+                {
+                    if (inDegree[canonicalIds[i]] > 0)
+                    {
+                        cyclicFallback.Add(canonicalIds[i]);
+                    }
+                }
+                cyclicFallback.Sort(StringComparer.OrdinalIgnoreCase);
+                layers.Add(cyclicFallback);
+            }
+
+            return layers;
         }
 
         internal static RilsBuildAllSummary BuildAllEntryArtifacts(
@@ -243,6 +497,7 @@ namespace Rils.Unity.Editor
             string manifestSignature = useFingerprintCache
                 ? RilsEditorCompilerSession.GetCurrentManifestSignature()
                 : string.Empty;
+            var crateCache = new RilsBuildPassCrateCache();
             var stopwatch = Stopwatch.StartNew();
 
             int entryCrates = 0;
@@ -262,6 +517,12 @@ namespace Rils.Unity.Editor
                     ? manifestAssetPath!
                     : entryAssetPath;
                 string entryFullPath = ResolveAssetPathToFullPath(projectRoot, entryAssetPath);
+                string manifestFullPath = !string.IsNullOrWhiteSpace(manifestAssetPath)
+                    ? Path.GetFullPath(ResolveAssetPathToFullPath(projectRoot, manifestAssetPath!))
+                    : string.Empty;
+                string nodeId = !string.IsNullOrEmpty(manifestFullPath)
+                    ? manifestFullPath
+                    : "script:" + artifactKey;
                 string outputPath = Path.Combine(targetRoot, artifactKey.Replace('/', Path.DirectorySeparatorChar));
                 string fingerprintPath = outputPath + ".fp";
                 string usageSidecarPath = RilsHostUsageStore.GetSidecarPath(outputPath);
@@ -277,7 +538,8 @@ namespace Rils.Unity.Editor
                         pruneMode,
                         genericPolicy,
                         isDynamicCrate,
-                        manifestSignature);
+                        manifestSignature,
+                        crateCache);
                     if (File.Exists(outputPath)
                         && File.Exists(fingerprintPath)
                         && File.Exists(usageSidecarPath)
@@ -305,8 +567,15 @@ namespace Rils.Unity.Editor
                         return;
                     }
                 }
+                else if (!string.IsNullOrEmpty(manifestFullPath))
+                {
+                    // Populate dependency edges for topological scheduling even when fingerprinting is bypassed.
+                    crateCache.CollectTransitiveCratesSorted(manifestFullPath);
+                }
 
                 dirtyJobs.Add(new PendingCompileJob(
+                    nodeId,
+                    manifestFullPath,
                     entryAssetPath,
                     importerAssetPath,
                     displayName,
@@ -361,84 +630,136 @@ namespace Rils.Unity.Editor
 
             if (dirtyJobs.Count > 0)
             {
-                var requests = new RilsBatchCompileRequest[dirtyJobs.Count];
-                for (int i = 0; i < dirtyJobs.Count; i++)
+                // Order dirty crates into topological dependency layers (upstream dependencies first)
+                // so every upstream `.rilsmeta` artifact is persisted to `.rils/cache/` before any
+                // downstream layer starts compiling in parallel.
+                var graphNodes = new List<RilsCrateDependencyNode>();
+                var addedNodeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (RilsBuildPassCrateCache.CrateEntry entry in crateCache.LoadedEntries)
                 {
-                    requests[i] = new RilsBatchCompileRequest(
-                        dirtyJobs[i].EntryFullPath,
-                        dirtyJobs[i].ArtifactKey,
-                        dirtyJobs[i].PruneMode,
-                        stripSymbols,
-                        genericPolicy,
-                        dirtyJobs[i].IsDynamicCrate);
+                    if (addedNodeIds.Add(entry.ManifestFullPath))
+                    {
+                        graphNodes.Add(new RilsCrateDependencyNode(
+                            entry.ManifestFullPath,
+                            entry.DirectDependencyManifests));
+                    }
                 }
 
-                RilsBatchCompileResult[] results = RilsEditorCompilerSession.CompileBatch(requests);
+                var dirtyJobByNodeId = new Dictionary<string, PendingCompileJob>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < dirtyJobs.Count; i++)
                 {
                     PendingCompileJob job = dirtyJobs[i];
-                    RilsBatchCompileResult res = results[i];
-                    if (!res.Succeeded)
+                    dirtyJobByNodeId[job.NodeId] = job;
+                    if (addedNodeIds.Add(job.NodeId))
                     {
-                        Exception error = res.Error ?? new InvalidOperationException("Compilation failed");
-                        string formatted = RilsSourceDiagnostics.FormatCompileError(
-                            job.EntryAssetPath,
-                            error,
-                            out RilsSourceLocation? loc);
-                        string sourcePath = loc.HasValue ? loc.Value.DisplayPath : job.EntryAssetPath;
-                        int errLine = loc.HasValue ? loc.Value.Line : 0;
-                        int errCol = loc.HasValue ? loc.Value.Column : 0;
-                        if (job.UseFingerprintCache)
+                        IReadOnlyList<string> deps = !string.IsNullOrEmpty(job.ManifestFullPath)
+                            ? crateCache.GetOrLoad(job.ManifestFullPath)?.DirectDependencyManifests ?? Array.Empty<string>()
+                            : Array.Empty<string>();
+                        graphNodes.Add(new RilsCrateDependencyNode(job.NodeId, deps));
+                    }
+                }
+
+                List<List<string>> topoLayers = ComputeTopologicalLayers(graphNodes);
+                bool recycleRuntimeAfterJob = dirtyJobs.Count > BulkRecycleDirtyCrateThreshold;
+
+                for (int layerIdx = 0; layerIdx < topoLayers.Count; layerIdx++)
+                {
+                    List<string> layerIds = topoLayers[layerIdx];
+                    var layerJobs = new List<PendingCompileJob>(layerIds.Count);
+                    for (int i = 0; i < layerIds.Count; i++)
+                    {
+                        if (dirtyJobByNodeId.TryGetValue(layerIds[i], out PendingCompileJob job))
                         {
-                            RilsCompileErrorStore.RecordFailure(
-                                job.ImporterAssetPath,
-                                job.ArtifactKey,
-                                job.DisplayName,
-                                formatted,
-                                error.Message,
-                                sourcePath,
-                                errLine,
-                                errCol);
+                            layerJobs.Add(job);
                         }
-                        else
-                        {
-                            Debug.LogError(formatted);
-                        }
-                        BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
-                            job.ArtifactKey,
-                            succeeded: false,
-                            bytecodeLength: 0,
-                            elapsedMilliseconds: res.ElapsedMilliseconds,
-                            cacheHit: false,
-                            diskWritten: false,
-                            errorMessage: error.Message,
-                            errorSourcePath: sourcePath,
-                            errorLine: errLine,
-                            errorColumn: errCol);
-                        failed++;
+                    }
+
+                    if (layerJobs.Count == 0)
+                    {
                         continue;
                     }
 
-                    bool written = WriteIfChanged(job.OutputPath, res.Bytecode);
-                    if (job.UseFingerprintCache)
+                    var requests = new RilsBatchCompileRequest[layerJobs.Count];
+                    for (int i = 0; i < layerJobs.Count; i++)
                     {
-                        RilsHostUsageStore.SaveSidecar(job.OutputPath, res.HostUsageJson);
-                        if (job.Fingerprint != null)
-                        {
-                            WriteTextIfChanged(job.FingerprintPath, job.Fingerprint);
-                        }
-                        RilsCompileErrorStore.ClearSuccess(job.ImporterAssetPath);
+                        requests[i] = new RilsBatchCompileRequest(
+                            layerJobs[i].EntryFullPath,
+                            layerJobs[i].ArtifactKey,
+                            layerJobs[i].PruneMode,
+                            stripSymbols,
+                            genericPolicy,
+                            layerJobs[i].IsDynamicCrate,
+                            collectBehaviourEntries: false,
+                            recycleRuntimeAfterJob: recycleRuntimeAfterJob);
                     }
-                    collectedUsageReports.Add(RilsHostUsageStore.ParseJson(res.HostUsageJson));
-                    BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
-                        job.ArtifactKey,
-                        succeeded: true,
-                        bytecodeLength: res.Bytecode.Length,
-                        elapsedMilliseconds: res.ElapsedMilliseconds,
-                        cacheHit: false,
-                        diskWritten: written,
-                        errorMessage: string.Empty);
-                    totalBytes += res.Bytecode.Length;
+
+                    RilsBatchCompileResult[] results = RilsEditorCompilerSession.CompileBatch(requests);
+                    for (int i = 0; i < layerJobs.Count; i++)
+                    {
+                        PendingCompileJob job = layerJobs[i];
+                        RilsBatchCompileResult res = results[i];
+                        if (!res.Succeeded)
+                        {
+                            Exception error = res.Error ?? new InvalidOperationException("Compilation failed");
+                            string formatted = RilsSourceDiagnostics.FormatCompileError(
+                                job.EntryAssetPath,
+                                error,
+                                out RilsSourceLocation? loc);
+                            string sourcePath = loc.HasValue ? loc.Value.DisplayPath : job.EntryAssetPath;
+                            int errLine = loc.HasValue ? loc.Value.Line : 0;
+                            int errCol = loc.HasValue ? loc.Value.Column : 0;
+                            if (job.UseFingerprintCache)
+                            {
+                                RilsCompileErrorStore.RecordFailure(
+                                    job.ImporterAssetPath,
+                                    job.ArtifactKey,
+                                    job.DisplayName,
+                                    formatted,
+                                    error.Message,
+                                    sourcePath,
+                                    errLine,
+                                    errCol);
+                            }
+                            else
+                            {
+                                Debug.LogError(formatted);
+                            }
+                            BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
+                                job.ArtifactKey,
+                                succeeded: false,
+                                bytecodeLength: 0,
+                                elapsedMilliseconds: res.ElapsedMilliseconds,
+                                cacheHit: false,
+                                diskWritten: false,
+                                errorMessage: error.Message,
+                                errorSourcePath: sourcePath,
+                                errorLine: errLine,
+                                errorColumn: errCol);
+                            failed++;
+                            continue;
+                        }
+
+                        bool written = WriteIfChanged(job.OutputPath, res.Bytecode);
+                        if (job.UseFingerprintCache)
+                        {
+                            RilsHostUsageStore.SaveSidecar(job.OutputPath, res.HostUsageJson);
+                            if (job.Fingerprint != null)
+                            {
+                                WriteTextIfChanged(job.FingerprintPath, job.Fingerprint);
+                            }
+                            RilsCompileErrorStore.ClearSuccess(job.ImporterAssetPath);
+                        }
+                        collectedUsageReports.Add(RilsHostUsageStore.ParseJson(res.HostUsageJson));
+                        BuildRecords[job.ArtifactKey] = new RilsCrateBuildRecord(
+                            job.ArtifactKey,
+                            succeeded: true,
+                            bytecodeLength: res.Bytecode.Length,
+                            elapsedMilliseconds: res.ElapsedMilliseconds,
+                            cacheHit: false,
+                            diskWritten: written,
+                            errorMessage: string.Empty);
+                        totalBytes += res.Bytecode.Length;
+                    }
                 }
             }
 
@@ -631,33 +952,31 @@ namespace Rils.Unity.Editor
             }
         }
 
-        private static string ComputeInputFingerprint(
+        internal static string ComputeInputFingerprint(
             string projectRoot,
             string entryFullPath,
             string? manifestAssetPath,
             RilsBytecodePruneSetting pruneMode,
             RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
             bool isDynamicCrate = false,
-            string? precomputedManifestSignature = null)
+            string? precomputedManifestSignature = null,
+            RilsBuildPassCrateCache? crateCache = null)
         {
-            var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            RilsBuildPassCrateCache cache = crateCache ?? new RilsBuildPassCrateCache();
+            string? manifestFullPath = null;
             if (!string.IsNullOrWhiteSpace(manifestAssetPath))
             {
-                string manifestFullPath = ResolveAssetPathToFullPath(projectRoot, manifestAssetPath!);
-                var visitedCrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                CollectCrateInputFiles(manifestFullPath, visitedCrates, files);
+                manifestFullPath = ResolveAssetPathToFullPath(projectRoot, manifestAssetPath!);
             }
             else
             {
-                if (File.Exists(entryFullPath)) files.Add(entryFullPath);
                 string? dir = Path.GetDirectoryName(entryFullPath);
                 while (!string.IsNullOrEmpty(dir))
                 {
                     string candidate = Path.Combine(dir, RilsProjectManifest.FileName);
                     if (File.Exists(candidate))
                     {
-                        var visitedCrates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        CollectCrateInputFiles(candidate, visitedCrates, files);
+                        manifestFullPath = candidate;
                         break;
                     }
                     if (string.Equals(Path.GetFullPath(dir), projectRoot, StringComparison.OrdinalIgnoreCase)) break;
@@ -665,59 +984,51 @@ namespace Rils.Unity.Editor
                 }
             }
 
-            var sb = new StringBuilder(files.Count * 64 + 128);
-            sb.Append("v7|dyn=").Append(isDynamicCrate ? '1' : '0')
+            var sb = new StringBuilder(512);
+            sb.Append("v8|dyn=").Append(isDynamicCrate ? '1' : '0')
                 .Append("|prune=").Append((int)pruneMode)
                 .Append("|gp=").Append((int)genericPolicy)
                 .Append("|inline=").Append(RilsProjectSettings.instance.DebugDisableInlining ? '0' : '1')
                 .Append('|');
             sb.Append(precomputedManifestSignature ?? RilsEditorCompilerSession.GetCurrentManifestSignature()).Append('\n');
-            foreach (string file in files)
+
+            if (!string.IsNullOrEmpty(manifestFullPath))
             {
-                var info = new FileInfo(file);
-                sb.Append(file)
+                List<RilsBuildPassCrateCache.CrateEntry> crates =
+                    cache.CollectTransitiveCratesSorted(manifestFullPath!);
+                for (int i = 0; i < crates.Count; i++)
+                {
+                    sb.Append(crates[i].ManifestFullPath)
+                        .Append('|')
+                        .Append(crates[i].OwnFilesDigest)
+                        .Append('\n');
+                }
+                if (string.IsNullOrWhiteSpace(manifestAssetPath) && File.Exists(entryFullPath))
+                {
+                    var info = new FileInfo(entryFullPath);
+                    sb.Append(Path.GetFullPath(entryFullPath))
+                        .Append('|')
+                        .Append(info.Length)
+                        .Append('|')
+                        .Append(info.LastWriteTimeUtc.Ticks)
+                        .Append('\n');
+                }
+            }
+            else if (File.Exists(entryFullPath))
+            {
+                var info = new FileInfo(entryFullPath);
+                sb.Append(Path.GetFullPath(entryFullPath))
                     .Append('|')
                     .Append(info.Length)
                     .Append('|')
                     .Append(info.LastWriteTimeUtc.Ticks)
                     .Append('\n');
             }
+
             return sb.ToString();
         }
 
-        private static void CollectCrateInputFiles(
-            string manifestFullPath,
-            HashSet<string> visitedCrates,
-            SortedSet<string> files)
-        {
-            manifestFullPath = Path.GetFullPath(manifestFullPath);
-            if (!visitedCrates.Add(manifestFullPath) || !File.Exists(manifestFullPath))
-            {
-                return;
-            }
-            files.Add(manifestFullPath);
-
-            string crateDir = Path.GetDirectoryName(manifestFullPath) ?? string.Empty;
-            string folderName = Path.GetFileName(crateDir);
-            RilsProjectManifest manifest = RilsProjectManifest.Parse(File.ReadAllText(manifestFullPath), folderName);
-
-            foreach (string relativeSourceDir in manifest.SourceDirectories)
-            {
-                string sourceRoot = Path.GetFullPath(Path.Combine(crateDir, relativeSourceDir));
-                if (!Directory.Exists(sourceRoot)) continue;
-                CollectRilsFilesUnder(sourceRoot, crateDir, files);
-            }
-
-            foreach (RilsDependencySpec dep in manifest.Dependencies)
-            {
-                if (string.IsNullOrWhiteSpace(dep.Path)) continue;
-                string depManifest = Path.GetFullPath(
-                    Path.Combine(crateDir, dep.Path, RilsProjectManifest.FileName));
-                CollectCrateInputFiles(depManifest, visitedCrates, files);
-            }
-        }
-
-        private static void CollectRilsFilesUnder(
+        internal static void CollectRilsFilesUnder(
             string directory,
             string owningCrateDir,
             SortedSet<string> files)

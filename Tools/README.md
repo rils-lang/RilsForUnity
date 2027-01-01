@@ -58,6 +58,16 @@ Editor). Common options include `--tiers`, `--topologies`, `--workers`, `--timeo
 archives, and output reports (`report.md`, `results.csv`, `results.json`) are written under ignored
 `Tools/.local/scale-bench/`.
 
+`python Tools/unity_batch_benchmark.py` runs an end-to-end Unity Editor BatchMode benchmark across
+configurable multi-crate eLOC tiers (default: `10w,20w`, via `--tiers`, `--unity`, `--output-dir`,
+`--timeout`). It temporarily stages synthetic workspaces into `Assets/_RilsBenchTmp`, invokes
+`Rils.Unity.Editor.RilsBatchModeBenchmark.RunFromCommandLine` inside Unity BatchMode to measure
+real `AssetDatabase.Refresh` import, topological `RilsCrateBuildPipeline.BuildAllEntryArtifacts`
+cold/warm/incremental builds, and Unity Editor RSS / worker reclamation, then removes all temporary
+assets from `Assets/_RilsBenchTmp`. Prerequisites: Unity `2022.3.62f3` closed for this project
+(configured in `Tools/.local/config.json` or passed via `--unity`). Logs and reports (`report.md`,
+`results.json`) are written under ignored `Tools/.local/unity-batch-bench/`.
+
 ## Maintenance
 
 - Implement reusable behavior in Python; keep `.bat` files as thin user-facing wrappers.

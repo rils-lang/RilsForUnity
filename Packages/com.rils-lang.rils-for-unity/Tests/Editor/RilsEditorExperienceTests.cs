@@ -897,5 +897,201 @@ namespace RilsForUnity.Tests
                 }
             }
         }
+
+        [Test]
+        public void TopologicalLayersOrderDagDependenciesBeforeDependentsAndHandleCycles()
+        {
+            var dagNodes = new[]
+            {
+                new RilsCrateDependencyNode("feat_b", new[] { "sys_a", "sys_b", "core" }),
+                new RilsCrateDependencyNode("feat_a", new[] { "sys_a", "core" }),
+                new RilsCrateDependencyNode("sys_b", new[] { "core" }),
+                new RilsCrateDependencyNode("sys_a", new[] { "core" }),
+                new RilsCrateDependencyNode("core", Array.Empty<string>()),
+                new RilsCrateDependencyNode("script:standalone", Array.Empty<string>()),
+            };
+
+            var layers = RilsCrateBuildPipeline.ComputeTopologicalLayers(dagNodes);
+            Assert.That(layers.Count, Is.EqualTo(3));
+            Assert.That(layers[0], Is.EqualTo(new[] { "core", "script:standalone" }));
+            Assert.That(layers[1], Is.EqualTo(new[] { "sys_a", "sys_b" }));
+            Assert.That(layers[2], Is.EqualTo(new[] { "feat_a", "feat_b" }));
+
+            var cyclicNodes = new[]
+            {
+                new RilsCrateDependencyNode("cycle_b", new[] { "cycle_a", "root" }),
+                new RilsCrateDependencyNode("cycle_a", new[] { "cycle_b" }),
+                new RilsCrateDependencyNode("root", Array.Empty<string>()),
+            };
+
+            var cyclicLayers = RilsCrateBuildPipeline.ComputeTopologicalLayers(cyclicNodes);
+            Assert.That(cyclicLayers.Count, Is.EqualTo(2));
+            Assert.That(cyclicLayers[0], Is.EqualTo(new[] { "root" }));
+            Assert.That(cyclicLayers[1], Is.EqualTo(new[] { "cycle_a", "cycle_b" }));
+        }
+
+        [Test]
+        public void BuildPassCrateCacheScansEachCrateOnceAndDetectsOwnAndDependencyEdits()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_fp_cache_test_" + Guid.NewGuid().ToString("N"));
+            var utf8 = new UTF8Encoding(false);
+            try
+            {
+                string WriteCrate(string name, string[] deps, string body)
+                {
+                    string crateDir = Path.Combine(tempDir, name);
+                    string srcDir = Path.Combine(crateDir, "src");
+                    Directory.CreateDirectory(srcDir);
+                    var sb = new StringBuilder();
+                    sb.AppendLine("[project]");
+                    sb.Append("name = \"").Append(name).AppendLine("\"");
+                    sb.AppendLine("src = [\"src\"]");
+                    foreach (string dep in deps)
+                    {
+                        sb.AppendLine();
+                        sb.Append("[dependencies.").Append(dep).AppendLine("]");
+                        sb.Append("path = \"../").Append(dep).AppendLine("\"");
+                    }
+                    string manifest = Path.Combine(crateDir, "rils.toml");
+                    File.WriteAllText(manifest, sb.ToString(), utf8);
+                    File.WriteAllText(Path.Combine(srcDir, "lib.rils"), body, utf8);
+                    return manifest;
+                }
+
+                string coreManifest = WriteCrate("core", Array.Empty<string>(), "pub fn c() -> i32 { 1 }\n");
+                string sysAManifest = WriteCrate("sys_a", new[] { "core" }, "pub fn a() -> i32 { 2 }\n");
+                string sysBManifest = WriteCrate("sys_b", new[] { "core" }, "pub fn b() -> i32 { 3 }\n");
+                string featManifest = WriteCrate("feat", new[] { "sys_a", "sys_b", "core" }, "pub fn f() -> i32 { 4 }\n");
+
+                string[] manifests = { coreManifest, sysAManifest, sysBManifest, featManifest };
+                string[] entries = manifests.Select(m => Path.Combine(Path.GetDirectoryName(m)!, "src", "lib.rils")).ToArray();
+
+                string[] ComputeAll(out int scanCount)
+                {
+                    var cache = new RilsBuildPassCrateCache();
+                    var fps = new string[manifests.Length];
+                    for (int i = 0; i < manifests.Length; i++)
+                    {
+                        fps[i] = RilsCrateBuildPipeline.ComputeInputFingerprint(
+                            tempDir,
+                            entries[i],
+                            manifests[i],
+                            RilsBytecodePruneSetting.None,
+                            RilsGenericPolicy.PreferTypeErased,
+                            isDynamicCrate: true,
+                            precomputedManifestSignature: "sig-v1",
+                            crateCache: cache);
+                    }
+                    scanCount = cache.ManifestScanCount;
+                    return fps;
+                }
+
+                string[] pass1 = ComputeAll(out int scans1);
+                Assert.That(scans1, Is.EqualTo(4), "Each crate manifest + directory must be scanned once per build pass (O(N)).");
+                StringAssert.StartsWith("v8|", pass1[3]);
+
+                string[] pass2 = ComputeAll(out int scans2);
+                Assert.That(scans2, Is.EqualTo(4));
+                Assert.That(pass2, Is.EqualTo(pass1));
+
+                // Edit leaf crate only -> only feat fingerprint changes.
+                File.WriteAllText(entries[3], "pub fn f() -> i32 { 400 }\n", utf8);
+                string[] pass3 = ComputeAll(out _);
+                Assert.That(pass3[0], Is.EqualTo(pass1[0]));
+                Assert.That(pass3[1], Is.EqualTo(pass1[1]));
+                Assert.That(pass3[2], Is.EqualTo(pass1[2]));
+                Assert.That(pass3[3], Is.Not.EqualTo(pass1[3]));
+
+                // Edit core crate -> all transitive dependents invalidate.
+                File.WriteAllText(entries[0], "pub fn c() -> i32 { 1000 }\n", utf8);
+                string[] pass4 = ComputeAll(out _);
+                Assert.That(pass4[0], Is.Not.EqualTo(pass3[0]));
+                Assert.That(pass4[1], Is.Not.EqualTo(pass3[1]));
+                Assert.That(pass4[2], Is.Not.EqualTo(pass3[2]));
+                Assert.That(pass4[3], Is.Not.EqualTo(pass3[3]));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
+        [Test]
+        public void CompilerSessionReclaimsWorkerRuntimesOnBulkRecycleAndExplicitRelease()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "rils_reclaim_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(tempDir, "src"));
+            var utf8 = new UTF8Encoding(false);
+            try
+            {
+                Assert.That(
+                    RilsProjectManifest.TryFindBuiltInRilsForUnityManifest(out _, out string builtInFull),
+                    Is.True);
+                string manifestFull = Path.Combine(tempDir, "rils.toml");
+                string relBuiltIn = RilsProjectManifest.ComputeRelativeDirectoryPath(manifestFull, builtInFull);
+                File.WriteAllText(
+                    manifestFull,
+                    $"[project]\nname = \"reclaim_probe\"\nsrc = [\"src\"]\n\n" +
+                    $"[dependencies.rils_for_unity]\npath = \"{relBuiltIn}\"\nprelude = true\n",
+                    utf8);
+                string entryFull = Path.Combine(tempDir, "src", "lib.rils");
+                File.WriteAllText(entryFull, "pub fn answer() -> i32 { 42 }\n", utf8);
+
+                RilsEditorCompilerSession.ReleaseIdleWorkerRuntimes();
+                Assert.That(RilsEditorCompilerSession.ActiveWorkerRuntimeCount, Is.EqualTo(0));
+
+                // Warm compile (recycleRuntimeAfterJob: false) retains 1 warm worker runtime.
+                var warmReq = new[]
+                {
+                    new RilsBatchCompileRequest(
+                        entryFull,
+                        "reclaim_probe.rilsbc",
+                        RilsBytecodePruneSetting.None,
+                        isDynamicCrate: true,
+                        collectBehaviourEntries: false,
+                        recycleRuntimeAfterJob: false),
+                };
+                RilsBatchCompileResult[] warmRes = RilsEditorCompilerSession.CompileBatch(warmReq);
+                Assert.That(warmRes[0].Succeeded, Is.True, warmRes[0].Error?.ToString());
+                Assert.That(warmRes[0].Bytecode.Length, Is.GreaterThan(0));
+                Assert.That(RilsEditorCompilerSession.ActiveWorkerRuntimeCount, Is.GreaterThanOrEqualTo(1));
+
+                // Explicit release disposes all worker runtimes cleanly on their owning threads.
+                RilsEditorCompilerSession.ReleaseIdleWorkerRuntimes();
+                Assert.That(RilsEditorCompilerSession.ActiveWorkerRuntimeCount, Is.EqualTo(0));
+
+                // Bulk-style compile (recycleRuntimeAfterJob: true) leaves 0 retained runtimes immediately.
+                var bulkReq = new[]
+                {
+                    new RilsBatchCompileRequest(
+                        entryFull,
+                        "reclaim_probe.rilsbc",
+                        RilsBytecodePruneSetting.None,
+                        isDynamicCrate: true,
+                        collectBehaviourEntries: false,
+                        recycleRuntimeAfterJob: true),
+                };
+                RilsBatchCompileResult[] bulkRes = RilsEditorCompilerSession.CompileBatch(bulkReq);
+                Assert.That(bulkRes[0].Succeeded, Is.True, bulkRes[0].Error?.ToString());
+                Assert.That(bulkRes[0].Bytecode.Length, Is.GreaterThan(0));
+                Assert.That(RilsEditorCompilerSession.ActiveWorkerRuntimeCount, Is.EqualTo(0));
+
+                // Subsequent warm compile seamlessly recreates the worker runtime.
+                RilsBatchCompileResult[] afterRes = RilsEditorCompilerSession.CompileBatch(warmReq);
+                Assert.That(afterRes[0].Succeeded, Is.True, afterRes[0].Error?.ToString());
+                Assert.That(RilsEditorCompilerSession.ActiveWorkerRuntimeCount, Is.GreaterThanOrEqualTo(1));
+            }
+            finally
+            {
+                RilsEditorCompilerSession.ReleaseIdleWorkerRuntimes();
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
     }
 }

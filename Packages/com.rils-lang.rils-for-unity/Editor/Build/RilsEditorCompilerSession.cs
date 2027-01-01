@@ -21,6 +21,8 @@ namespace Rils.Unity.Editor
         internal readonly bool StripSymbols;
         internal readonly RilsGenericPolicy GenericPolicy;
         internal readonly bool IsDynamicCrate;
+        internal readonly bool CollectBehaviourEntries;
+        internal readonly bool RecycleRuntimeAfterJob;
 
         internal RilsBatchCompileRequest(
             string entryFullPath,
@@ -28,7 +30,9 @@ namespace Rils.Unity.Editor
             RilsBytecodePruneSetting pruneSetting,
             bool stripSymbols = false,
             RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
-            bool isDynamicCrate = false)
+            bool isDynamicCrate = false,
+            bool collectBehaviourEntries = true,
+            bool recycleRuntimeAfterJob = false)
         {
             EntryFullPath = entryFullPath;
             ShardKey = shardKey;
@@ -36,6 +40,8 @@ namespace Rils.Unity.Editor
             StripSymbols = stripSymbols;
             GenericPolicy = genericPolicy;
             IsDynamicCrate = isDynamicCrate;
+            CollectBehaviourEntries = collectBehaviourEntries;
+            RecycleRuntimeAfterJob = recycleRuntimeAfterJob;
         }
     }
 
@@ -86,6 +92,11 @@ namespace Rils.Unity.Editor
         private static readonly int WorkerShardCount =
             Math.Max(2, Math.Min(8, Environment.ProcessorCount / 2));
 
+        // Automatically reclaim idle warm worker runtimes so Unity Editor memory returns to baseline
+        // after the user finishes editing Rils scripts.
+        internal const double IdleReclaimSeconds = 60.0;
+        private const double IdleCheckIntervalSeconds = 5.0;
+
         private sealed class HostSessionSnapshot
         {
             internal readonly int Version;
@@ -111,14 +122,17 @@ namespace Rils.Unity.Editor
 
         private sealed class CompileWorkItem
         {
-            internal readonly HostSessionSnapshot Snapshot;
+            internal readonly bool ReclaimOnly;
+            internal readonly HostSessionSnapshot? Snapshot;
             internal readonly string EntryFullPath;
             internal readonly RilsBytecodePruneSetting PruneSetting;
             internal readonly bool StripSymbols;
             internal readonly RilsGenericPolicy GenericPolicy;
             internal readonly bool IsDynamicCrate;
             internal readonly bool EnableInline;
-            internal readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
+            internal readonly bool CollectBehaviourEntries;
+            internal readonly bool RecycleRuntimeAfterJob;
+            internal readonly ManualResetEventSlim? Completed;
             internal RilsBatchCompileResult Result;
 
             internal CompileWorkItem(
@@ -128,8 +142,11 @@ namespace Rils.Unity.Editor
                 bool stripSymbols,
                 RilsGenericPolicy genericPolicy,
                 bool isDynamicCrate,
-                bool enableInline)
+                bool enableInline,
+                bool collectBehaviourEntries,
+                bool recycleRuntimeAfterJob)
             {
+                ReclaimOnly = false;
                 Snapshot = snapshot;
                 EntryFullPath = entryFullPath;
                 PruneSetting = pruneSetting;
@@ -137,7 +154,27 @@ namespace Rils.Unity.Editor
                 GenericPolicy = genericPolicy;
                 IsDynamicCrate = isDynamicCrate;
                 EnableInline = enableInline;
+                CollectBehaviourEntries = collectBehaviourEntries;
+                RecycleRuntimeAfterJob = recycleRuntimeAfterJob;
+                Completed = new ManualResetEventSlim(false);
             }
+
+            private CompileWorkItem(bool waitable)
+            {
+                ReclaimOnly = true;
+                Snapshot = null;
+                EntryFullPath = string.Empty;
+                PruneSetting = RilsBytecodePruneSetting.None;
+                StripSymbols = false;
+                GenericPolicy = RilsGenericPolicy.PreferTypeErased;
+                IsDynamicCrate = false;
+                EnableInline = false;
+                CollectBehaviourEntries = false;
+                RecycleRuntimeAfterJob = true;
+                Completed = waitable ? new ManualResetEventSlim(false) : null;
+            }
+
+            internal static CompileWorkItem CreateReclaim(bool waitable) => new CompileWorkItem(waitable);
         }
 
         private sealed class CompilerWorker : IDisposable
@@ -164,7 +201,9 @@ namespace Rils.Unity.Editor
                 bool stripSymbols = false,
                 RilsGenericPolicy genericPolicy = RilsGenericPolicy.PreferTypeErased,
                 bool isDynamicCrate = false,
-                bool enableInline = true)
+                bool enableInline = true,
+                bool collectBehaviourEntries = true,
+                bool recycleRuntimeAfterJob = false)
             {
                 var item = new CompileWorkItem(
                     snapshot,
@@ -173,9 +212,27 @@ namespace Rils.Unity.Editor
                     stripSymbols,
                     genericPolicy,
                     isDynamicCrate,
-                    enableInline);
+                    enableInline,
+                    collectBehaviourEntries,
+                    recycleRuntimeAfterJob);
                 _queue.Add(item);
                 return item;
+            }
+
+            internal CompileWorkItem? EnqueueReclaim(bool waitable)
+            {
+                if (_disposed) return null;
+                var item = CompileWorkItem.CreateReclaim(waitable);
+                try
+                {
+                    _queue.Add(item);
+                    return item;
+                }
+                catch (InvalidOperationException)
+                {
+                    item.Completed?.Dispose();
+                    return null;
+                }
             }
 
             private void RunLoop()
@@ -183,6 +240,7 @@ namespace Rils.Unity.Editor
                 RilsRuntime? runtime = null;
                 RilsHostRegistry? hosts = null;
                 int loadedVersion = -1;
+                bool hasRuntime = false;
 
                 void DisposeLocal()
                 {
@@ -192,6 +250,11 @@ namespace Rils.Unity.Editor
                     hosts?.Dispose();
                     hosts = null;
                     loadedVersion = -1;
+                    if (hasRuntime)
+                    {
+                        hasRuntime = false;
+                        Interlocked.Decrement(ref _activeRuntimeCount);
+                    }
                 }
 
                 try
@@ -200,14 +263,30 @@ namespace Rils.Unity.Editor
                     {
                         if (item == null) break;
 
+                        if (item.ReclaimOnly)
+                        {
+                            try
+                            {
+                                DisposeLocal();
+                            }
+                            finally
+                            {
+                                item.Completed?.Set();
+                            }
+                            continue;
+                        }
+
                         var stopwatch = Stopwatch.StartNew();
                         try
                         {
-                            if (runtime == null || loadedVersion != item.Snapshot.Version)
+                            HostSessionSnapshot snapshot = item.Snapshot!;
+                            if (runtime == null || loadedVersion != snapshot.Version)
                             {
                                 DisposeLocal();
-                                CreateWorkerRuntime(item.Snapshot, out runtime, out hosts);
-                                loadedVersion = item.Snapshot.Version;
+                                CreateWorkerRuntime(snapshot, out runtime, out hosts);
+                                loadedVersion = snapshot.Version;
+                                hasRuntime = true;
+                                Interlocked.Increment(ref _activeRuntimeCount);
                             }
 
                             runtime.SetPassOptions(new RilsPassOptions(
@@ -221,12 +300,14 @@ namespace Rils.Unity.Editor
                             using (RilsModule module = item.IsDynamicCrate
                                        ? runtime.CompileDynamicCrateCached(
                                            item.EntryFullPath,
-                                           item.Snapshot.CacheDirectory)
+                                           snapshot.CacheDirectory)
                                        : runtime.CompileFileCached(
                                            item.EntryFullPath,
-                                           item.Snapshot.CacheDirectory))
+                                           snapshot.CacheDirectory))
                             {
-                                behaviourEntries = module.GetTraitImplementations("RilsBehaviour", null);
+                                behaviourEntries = item.CollectBehaviourEntries
+                                    ? module.GetTraitImplementations("RilsBehaviour", null)
+                                    : Array.Empty<string>();
                                 if (item.IsDynamicCrate || item.PruneSetting == RilsBytecodePruneSetting.None)
                                 {
                                     // Dynamic library crates already externalized dependency code & statics
@@ -276,7 +357,11 @@ namespace Rils.Unity.Editor
                         }
                         finally
                         {
-                            item.Completed.Set();
+                            if (item.RecycleRuntimeAfterJob)
+                            {
+                                DisposeLocal();
+                            }
+                            item.Completed?.Set();
                         }
                     }
                 }
@@ -347,6 +432,12 @@ namespace Rils.Unity.Editor
         private static int _nextShard;
         private static HostSessionSnapshot? _snapshot;
         private static int _nextVersion;
+        private static int _activeRuntimeCount;
+        private static int _inFlightBatches;
+        private static long _lastActivityUtcTicks;
+        private static double _nextIdleCheckTime;
+
+        internal static int ActiveWorkerRuntimeCount => Volatile.Read(ref _activeRuntimeCount);
 
         static RilsEditorCompilerSession()
         {
@@ -354,6 +445,8 @@ namespace Rils.Unity.Editor
             AssemblyReloadEvents.beforeAssemblyReload += DisposeSession;
             EditorApplication.quitting -= DisposeSession;
             EditorApplication.quitting += DisposeSession;
+            EditorApplication.update -= OnEditorUpdate;
+            EditorApplication.update += OnEditorUpdate;
         }
 
         internal static string GetCurrentManifestSignature()
@@ -419,47 +512,133 @@ namespace Rils.Unity.Editor
                 return Array.Empty<RilsBatchCompileResult>();
             }
 
-            HostSessionSnapshot snapshot;
-            CompilerWorker[] assignedWorkers = new CompilerWorker[requests.Count];
-            lock (SessionLock)
+            Interlocked.Increment(ref _inFlightBatches);
+            try
             {
-                snapshot = EnsureSnapshotReadyLocked();
+                HostSessionSnapshot snapshot;
+                CompilerWorker[] assignedWorkers = new CompilerWorker[requests.Count];
+                lock (SessionLock)
+                {
+                    snapshot = EnsureSnapshotReadyLocked();
+                    for (int i = 0; i < requests.Count; i++)
+                    {
+                        int shard = SelectShard(requests[i].ShardKey);
+                        CompilerWorker? worker = Workers[shard];
+                        if (worker == null)
+                        {
+                            worker = new CompilerWorker(shard);
+                            Workers[shard] = worker;
+                        }
+                        assignedWorkers[i] = worker;
+                    }
+                }
+
+                bool editorDisableInlining = RilsProjectSettings.instance.DebugDisableInlining;
+                var items = new CompileWorkItem[requests.Count];
                 for (int i = 0; i < requests.Count; i++)
                 {
-                    int shard = SelectShard(requests[i].ShardKey);
-                    CompilerWorker? worker = Workers[shard];
-                    if (worker == null)
+                    bool enableInline = requests[i].StripSymbols || !editorDisableInlining;
+                    items[i] = assignedWorkers[i].Enqueue(
+                        snapshot,
+                        requests[i].EntryFullPath,
+                        requests[i].PruneSetting,
+                        requests[i].StripSymbols,
+                        requests[i].GenericPolicy,
+                        requests[i].IsDynamicCrate,
+                        enableInline,
+                        requests[i].CollectBehaviourEntries,
+                        requests[i].RecycleRuntimeAfterJob);
+                }
+
+                var results = new RilsBatchCompileResult[requests.Count];
+                for (int i = 0; i < items.Length; i++)
+                {
+                    items[i].Completed!.Wait();
+                    results[i] = items[i].Result;
+                    items[i].Completed!.Dispose();
+                }
+                return results;
+            }
+            finally
+            {
+                Volatile.Write(ref _lastActivityUtcTicks, DateTime.UtcNow.Ticks);
+                Interlocked.Decrement(ref _inFlightBatches);
+            }
+        }
+
+        /// Synchronously disposes native `RilsRuntime` + `RilsHostRegistry` instances held by all
+        /// compiler worker threads (on each worker's owning thread) while keeping worker threads
+        /// ready for subsequent compiles. Frees cold/warm native compiler RAM cleanly.
+        internal static void ReleaseIdleWorkerRuntimes()
+        {
+            var liveWorkers = new List<CompilerWorker>(WorkerShardCount);
+            lock (SessionLock)
+            {
+                for (int i = 0; i < Workers.Length; i++)
+                {
+                    if (Workers[i] != null)
                     {
-                        worker = new CompilerWorker(shard);
-                        Workers[shard] = worker;
+                        liveWorkers.Add(Workers[i]!);
                     }
-                    assignedWorkers[i] = worker;
                 }
             }
 
-            bool editorDisableInlining = RilsProjectSettings.instance.DebugDisableInlining;
-            var items = new CompileWorkItem[requests.Count];
-            for (int i = 0; i < requests.Count; i++)
+            if (liveWorkers.Count == 0)
             {
-                bool enableInline = requests[i].StripSymbols || !editorDisableInlining;
-                items[i] = assignedWorkers[i].Enqueue(
-                    snapshot,
-                    requests[i].EntryFullPath,
-                    requests[i].PruneSetting,
-                    requests[i].StripSymbols,
-                    requests[i].GenericPolicy,
-                    requests[i].IsDynamicCrate,
-                    enableInline);
+                return;
             }
 
-            var results = new RilsBatchCompileResult[requests.Count];
-            for (int i = 0; i < items.Length; i++)
+            var items = new List<CompileWorkItem>(liveWorkers.Count);
+            for (int i = 0; i < liveWorkers.Count; i++)
             {
-                items[i].Completed.Wait();
-                results[i] = items[i].Result;
-                items[i].Completed.Dispose();
+                CompileWorkItem? item = liveWorkers[i].EnqueueReclaim(waitable: true);
+                if (item != null)
+                {
+                    items.Add(item);
+                }
             }
-            return results;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                items[i].Completed!.Wait();
+                items[i].Completed!.Dispose();
+            }
+        }
+
+        private static void OnEditorUpdate()
+        {
+            if (Volatile.Read(ref _activeRuntimeCount) == 0
+                || Volatile.Read(ref _inFlightBatches) > 0)
+            {
+                return;
+            }
+
+            double now = EditorApplication.timeSinceStartup;
+            if (now < _nextIdleCheckTime)
+            {
+                return;
+            }
+            _nextIdleCheckTime = now + IdleCheckIntervalSeconds;
+
+            long lastTicks = Volatile.Read(ref _lastActivityUtcTicks);
+            if (lastTicks == 0)
+            {
+                return;
+            }
+
+            double idleSeconds = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - lastTicks).TotalSeconds;
+            if (idleSeconds < IdleReclaimSeconds)
+            {
+                return;
+            }
+
+            lock (SessionLock)
+            {
+                for (int i = 0; i < Workers.Length; i++)
+                {
+                    Workers[i]?.EnqueueReclaim(waitable: false);
+                }
+            }
         }
 
         internal static byte[] GetMergedHostManifestBytes()
